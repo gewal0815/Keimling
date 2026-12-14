@@ -31,8 +31,10 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
           Expand-Archive pv.zip -DestinationPath pv
-          .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog "build\Keimling_artefacts\Release\VST3\Keimling.vst3"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = & .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog "build\Keimling_artefacts\Release\VST3\Keimling.vst3" 2>&1 | Out-String
+          Write-Output $out
+          # pluginval liefert unter Windows nicht immer einen verlässlichen Exit-Code: Ausgabe auswerten
+          if ($out -match 'SUCCESS' -and $out -notmatch 'FAILED') { exit 0 } else { exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -43,7 +45,7 @@ jobs:
 
   macos:
     name: macOS Universal (VST3 + AU + Standalone)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
