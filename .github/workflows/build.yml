@@ -10,7 +10,7 @@ jobs:
     name: Windows x64 (VST3 + Standalone)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: WebView2-SDK laden
         shell: pwsh
@@ -18,7 +18,7 @@ jobs:
           nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
 
       - name: Konfigurieren
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
+        run: cmake -S . -B build -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
 
       - name: Bauen
         run: cmake --build build --config Release --parallel
@@ -45,7 +45,7 @@ jobs:
     name: macOS Universal (VST3 + AU + Standalone)
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Konfigurieren
         run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"

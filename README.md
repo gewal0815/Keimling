@@ -43,7 +43,7 @@ Unter Windows nutzt die Oberfläche WebView2. Das ist in Windows 10 und 11 norma
 
 ## Selbst bauen
 
-Voraussetzungen: CMake ab 3.22 und ein C++20-Compiler (Visual Studio 2022 oder Xcode). JUCE 8 wird automatisch geladen.
+Voraussetzungen: CMake ab 3.22 und ein C++20-Compiler (Visual Studio 2022 oder neuer, oder Xcode). JUCE 8 wird automatisch geladen.
 
 ```
 cmake -S . -B build
