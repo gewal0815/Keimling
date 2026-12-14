@@ -37,9 +37,9 @@ public:
 
     static path defaultDirectory() {
 #if defined(_WIN32)
-        if (const wchar_t* appData = _wgetenv(L"APPDATA"); appData && *appData)
+        if (auto appData = winEnv(L"APPDATA"); !appData.empty())
             return path(appData) / L"Keimling" / L"Seeds";
-        if (const wchar_t* home = _wgetenv(L"USERPROFILE"); home && *home)
+        if (auto home = winEnv(L"USERPROFILE"); !home.empty())
             return path(home) / L"AppData" / L"Roaming" / L"Keimling" / L"Seeds";
         return std::filesystem::temp_directory_path() / "Keimling" / "Seeds";
 #elif defined(__APPLE__)
@@ -120,6 +120,17 @@ public:
     }
 
 private:
+#if defined(_WIN32)
+    // _wdupenv_s instead of _wgetenv (MSVC C4996 with /WX).
+    static std::wstring winEnv(const wchar_t* name) {
+        wchar_t* buf = nullptr;
+        size_t len = 0;
+        std::wstring result;
+        if (_wdupenv_s(&buf, &len, name) == 0 && buf) result = buf;
+        std::free(buf);
+        return result;
+    }
+#endif
     static bool fail(std::string* error, const std::string& m) { if (error) *error = m; return false; }
     static std::string toLower(std::string s) {
         for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
