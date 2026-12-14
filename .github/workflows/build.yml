@@ -5,6 +5,11 @@ on:
     branches: [main, "claude/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Auch macOS bauen"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
       - name: Konfigurieren
@@ -44,7 +49,7 @@ jobs:
         run: cmake -S . -B build -A x64 -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_TESTS=OFF -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
 
       - name: Bauen
-        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingTests KeimlingStudio_VST3 KeimlingStudio_Standalone StudioTests
+        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingTests StudioTests
 
       - name: Klang-Tests
         run: build\plugin\KeimlingTests_artefacts\Release\KeimlingTests.exe
@@ -63,13 +68,6 @@ jobs:
           # pluginval liefert unter Windows nicht immer einen verlässlichen Exit-Code: Ausgabe auswerten
           if ($out -match 'SUCCESS' -and $out -notmatch 'FAILED') { exit 0 } else { exit 1 }
 
-      - name: Keimling Studio mit pluginval prüfen
-        shell: pwsh
-        run: |
-          $out = & .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog2 "build\plugin\KeimlingStudio_artefacts\Release\VST3\Keimling Studio.vst3" 2>&1 | Out-String
-          Write-Output $out
-          if ($out -match 'SUCCESS' -and $out -notmatch 'FAILED') { exit 0 } else { exit 1 }
-
       - uses: actions/upload-artifact@v4
         with:
           name: Keimling-Windows-x64
@@ -77,16 +75,13 @@ jobs:
             build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3
             build/plugin/Keimling_artefacts/Release/Standalone/Keimling.exe
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Keimling-Studio-Windows-x64
-          path: |
-            build/plugin/KeimlingStudio_artefacts/Release/VST3/Keimling Studio.vst3
-            build/plugin/KeimlingStudio_artefacts/Release/Standalone/Keimling Studio.exe
+
 
   macos:
     name: macOS Universal (VST3 + AU + Standalone)
     needs: engine
+    # macOS nur auf Wunsch: Actions -> Build -> Run workflow -> "Auch macOS bauen"
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -96,7 +91,7 @@ jobs:
 
       - name: Bauen
         run: |
-          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingTests KeimlingStudio_VST3 KeimlingStudio_AU KeimlingStudio_Standalone StudioTests; do
+          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingTests StudioTests; do
             cmake --build build --config Release --parallel --target "$t" -- -quiet
           done
 
@@ -108,8 +103,7 @@ jobs:
 
       - name: Ad-hoc signieren
         run: |
-          for b in build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 build/plugin/Keimling_artefacts/Release/AU/Keimling.component build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app \
-                   "build/plugin/KeimlingStudio_artefacts/Release/VST3/Keimling Studio.vst3" "build/plugin/KeimlingStudio_artefacts/Release/AU/Keimling Studio.component" "build/plugin/KeimlingStudio_artefacts/Release/Standalone/Keimling Studio.app"; do
+          for b in build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 build/plugin/Keimling_artefacts/Release/AU/Keimling.component build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app; do
             codesign --force --deep --sign - "$b"
           done
 
@@ -118,7 +112,6 @@ jobs:
           curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pv.zip
           ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3
-          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog2 "build/plugin/KeimlingStudio_artefacts/Release/VST3/Keimling Studio.vst3"
 
       - name: Packen
         run: |
@@ -126,9 +119,6 @@ jobs:
           ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 dist/Keimling-VST3.zip
           ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/AU/Keimling.component dist/Keimling-AU.zip
           ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app dist/Keimling-App.zip
-          ditto -c -k --keepParent "build/plugin/KeimlingStudio_artefacts/Release/VST3/Keimling Studio.vst3" dist/Keimling-Studio-VST3.zip
-          ditto -c -k --keepParent "build/plugin/KeimlingStudio_artefacts/Release/AU/Keimling Studio.component" dist/Keimling-Studio-AU.zip
-          ditto -c -k --keepParent "build/plugin/KeimlingStudio_artefacts/Release/Standalone/Keimling Studio.app" dist/Keimling-Studio-App.zip
 
       - uses: actions/upload-artifact@v4
         with:

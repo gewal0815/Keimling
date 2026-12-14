@@ -112,6 +112,8 @@ var trackToVar (const Track& t)
     juce::Array<var> dr; for (auto x : t.drum) dr.add (r4 (x)); set (o, "drum", dr);
     set (o, "pluginXml", juce::String (t.pluginXml)); set (o, "pluginState", juce::String (t.pluginState));
     set (o, "pluginName", juce::String (t.pluginName));
+    if (! t.keimState.empty()) set (o, "keimState", juce::String (t.keimState));
+    if (! t.midiSrc.empty()) set (o, "midiSrc", juce::String (t.midiSrc));
     set (o, "vol", r4 (t.vol)); set (o, "pan", r4 (t.pan)); set (o, "sendA", r4 (t.sendA)); set (o, "sendB", r4 (t.sendB));
     set (o, "mute", t.mute); set (o, "solo", t.solo); set (o, "arm", t.arm); set (o, "midiCh", t.midiCh);
     juce::Array<var> fx; for (auto& f : t.fx) fx.add (fxToVar (f)); set (o, "fx", fx);
@@ -124,6 +126,12 @@ var trackToVar (const Track& t)
         juce::Array<var> notes;   // kompakt: [t, len, pitch, vel]
         for (auto& n : c.notes) { juce::Array<var> a { r4 (n.t), r4 (n.len), n.pitch, r4 (n.vel) }; notes.add (a); }
         set (co, "notes", notes);
+        if (! c.ctl.empty())
+        {
+            juce::Array<var> ctl;   // [t, num, val]
+            for (auto& e : c.ctl) { juce::Array<var> a { r4 (e.t), e.num, r4 (e.val) }; ctl.add (a); }
+            set (co, "ctl", ctl);
+        }
         clips.add (co);
     }
     set (o, "clips", clips);
@@ -135,7 +143,8 @@ bool trackFromVar (const var& v, Track& t)
     if (! v.isObject()) return false;
     t = Track {};
     t.id = str (v, "id", newId().toStdString()); t.name = str (v, "name", "Spur"); t.colour = (int) num (v, "colour", 0);
-    t.inst = (Inst) juce::jlimit (0, 2, (int) num (v, "inst", 0));
+    t.inst = (Inst) juce::jlimit (0, 3, (int) num (v, "inst", 0));
+    t.keimState = str (v, "keimState"); t.midiSrc = str (v, "midiSrc");
     t.genes = genesFromVar (v["genes"]); t.preset = str (v, "preset", "Init");
     for (int i = 0; i < Drums::NumParams; ++i) t.drum[(size_t) i] = Drums::paramDefault (i);
     if (auto* a = v["drum"].getArray()) for (int i = 0; i < a->size() && i < Drums::NumParams; ++i) t.drum[(size_t) i] = (float) (double) (*a)[i];
@@ -159,6 +168,10 @@ bool trackFromVar (const var& v, Track& t)
                                  juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]) };
                         c.notes.push_back (n);
                     }
+            if (auto* cs = cv["ctl"].getArray())
+                for (auto& ev : *cs)
+                    if (auto* q = ev.getArray(); q && q->size() >= 3)
+                        c.ctl.push_back ({ (double) (*q)[0], juce::jlimit (0, 129, (int) (*q)[1]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[2]) });
             t.clips.push_back (std::move (c));
         }
     return true;
@@ -177,6 +190,14 @@ var toVar (const Project& p)
     juce::Array<var> maps;
     for (auto& m : p.maps) { auto mo = obj(); set (mo, "ch", m.ch); set (mo, "cc", m.cc); set (mo, "target", juce::String (m.target)); maps.add (mo); }
     set (o, "maps", maps);
+    juce::Array<var> au;
+    for (auto& l : p.autom)
+    {
+        auto lo = obj(); set (lo, "target", juce::String (l.target)); set (lo, "on", l.on);
+        juce::Array<var> pts; for (auto& x : l.pts) { juce::Array<var> a { r4 (x.first), r4 (x.second) }; pts.add (a); }
+        set (lo, "pts", pts); au.add (lo);
+    }
+    set (o, "autom", au);
     juce::Array<var> mac; for (auto& m : p.macros) mac.add (juce::String (m)); set (o, "macros", mac);
     return o;
 }
@@ -196,6 +217,15 @@ bool fromVar (const var& v, Project& out)
     busFromVar (v["busA"], p.busA); busFromVar (v["busB"], p.busB); busFromVar (v["master"], p.master);
     if (auto* a = v["maps"].getArray())
         for (auto& mv : *a) p.maps.push_back ({ (int) num (mv, "ch", 1), (int) num (mv, "cc", 0), str (mv, "target") });
+    if (auto* a = v["autom"].getArray())
+        for (auto& lv : *a)
+        {
+            AutoLane l; l.target = str (lv, "target"); l.on = flag (lv, "on", true);
+            if (auto* pts = lv["pts"].getArray())
+                for (auto& x : *pts) if (auto* q = x.getArray(); q && q->size() >= 2) l.pts.push_back ({ (double) (*q)[0], (float) (double) (*q)[1] });
+            std::sort (l.pts.begin(), l.pts.end());
+            if (! l.target.empty()) p.autom.push_back (std::move (l));
+        }
     if (auto* a = v["macros"].getArray())
         for (int i = 0; i < a->size() && i < numMacros; ++i) p.macros[(size_t) i] = (*a)[i].toString().toStdString();
     p.sel = juce::jlimit (0, std::max (0, (int) p.tracks.size() - 1), p.sel);

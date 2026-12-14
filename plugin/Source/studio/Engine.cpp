@@ -20,9 +20,21 @@ std::shared_ptr<const EventList> buildEvents (const Track& t)
             e->ev.push_back ({ on, 1, (uint8_t) n.pitch, vel });
             e->ev.push_back ({ std::max (on + 0.001, off - 0.0005), 0, (uint8_t) n.pitch, 0 });
         }
+        for (auto& x : c.ctl)
+        {
+            if (x.t >= c.len || x.t < 0) continue;
+            const double b = c.start + x.t;
+            if (x.num == 128)
+            {
+                const int v = juce::jlimit (0, 16383, (int) std::lround (x.val * 16383));
+                e->ev.push_back ({ b, 3, (uint8_t) (v & 127), (uint8_t) (v >> 7) });
+            }
+            else if (x.num == 129) e->ev.push_back ({ b, 4, (uint8_t) juce::jlimit (0, 127, (int) std::lround (x.val * 127)), 0 });
+            else e->ev.push_back ({ b, 2, (uint8_t) x.num, (uint8_t) juce::jlimit (0, 127, (int) std::lround (x.val * 127)) });
+        }
     }
     std::sort (e->ev.begin(), e->ev.end(), [] (const Ev& a, const Ev& b)
-               { return a.beat != b.beat ? a.beat < b.beat : a.on < b.on; });
+               { return a.beat != b.beat ? a.beat < b.beat : (a.on == 0 ? 0 : a.on == 1 ? 2 : 1) < (b.on == 0 ? 0 : b.on == 1 ? 2 : 1); });
     return e;
 }
 
@@ -74,18 +86,33 @@ void TrackRT::prepare (double sr, int block)
     drums.prepare (sr);
     bev.reserve (4096);
     midi.ensureSize (8192);
-    if (plug)
+    if (auto* p = proc())
     {
-        plug->setRateAndBufferSizeDetails (sr, block);
-        plug->prepareToPlay (sr, block);
-        pbuf.setSize (std::max (2, std::max (plug->getTotalNumInputChannels(), plug->getTotalNumOutputChannels())), block);
+        p->setRateAndBufferSizeDetails (sr, block);
+        p->prepareToPlay (sr, block);
+        pbuf.setSize (std::max (2, std::max (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels())), block);
     }
     for (auto& f : fx) f->prepare (sr, block);
     sounding.reset(); sustained.reset(); sustain = false;
 }
 
 // ---------- Engine ----------
-Engine::Engine() { for (auto& c : ccMap) c.store (-1); }
+Engine::Engine()
+{
+    for (auto& c : ccMap) c.store (-1);
+    exL.assign ((size_t) exFifo.getTotalSize(), 0.0f);
+    exR.assign ((size_t) exFifo.getTotalSize(), 0.0f);
+}
+
+int Engine::readExport (float* l, float* r, int max)
+{
+    int s1, n1, s2, n2;
+    exFifo.prepareToRead (max, s1, n1, s2, n2);
+    std::copy (exL.begin() + s1, exL.begin() + s1 + n1, l); std::copy (exR.begin() + s1, exR.begin() + s1 + n1, r);
+    std::copy (exL.begin() + s2, exL.begin() + s2 + n2, l + n1); std::copy (exR.begin() + s2, exR.begin() + s2 + n2, r + n1);
+    exFifo.finishedRead (n1 + n2);
+    return n1 + n2;
+}
 
 void Engine::prepare (double rate, int block)
 {
@@ -157,6 +184,11 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     }
     for (int c = 2; c < out.getNumChannels(); ++c) out.clear (c, 0, n);
     position.store (beat);
+    if (capture.load() && ! playing.load() && tailLeft > 0)
+    {
+        tailLeft -= n;
+        if (tailLeft <= 0) { capture.store (false); exportDone.store (true); }
+    }
 }
 
 void Engine::routeMidi (const juce::MidiMessage& m, int off, const Seg* segs, int nseg)
@@ -176,26 +208,37 @@ void Engine::routeMidi (const juce::MidiMessage& m, int off, const Seg* segs, in
     }
 
     // Ziel: Spuren mit passendem Kanal, sonst die gewählte Spur
+    const auto* raw = m.getRawData();
+    const int size = m.getRawDataSize();
     int hits = 0;
-    const int selIdx = sel.load();
-    auto deliver = [&] (int idx)
-    {
-        auto& t = *tracks[(size_t) idx];
-        const auto* raw = m.getRawData();
-        if (m.isProgramChange()) push ({ Program, idx, m.getProgramChangeNumber() });
-        t.bev.push_back ({ off, raw[0], m.getRawDataSize() > 1 ? raw[1] : (uint8_t) 0, m.getRawDataSize() > 2 ? raw[2] : (uint8_t) 0 });
-        if ((m.isNoteOn() || m.isNoteOff()) && recording.load() && (playing.load() || hostDriving.load()) && t.arm.load())
-        {
-            double b = segs[0].b0;
-            for (int k = 0; k < nseg; ++k)
-                if (off >= segs[k].s0 && off < segs[k].s1)
-                    b = segs[k].b0 + (segs[k].b1 - segs[k].b0) * (off - segs[k].s0) / std::max (1, segs[k].s1 - segs[k].s0);
-            push ({ RecNote, idx, m.getNoteNumber(), 0, m.isNoteOn() ? m.getFloatVelocity() : 0.0f, b });
-        }
-    };
     for (int i = 0; i < (int) tracks.size(); ++i)
-        if (tracks[(size_t) i]->midiCh.load() == ch) { deliver (i); ++hits; }
-    if (hits == 0 && selIdx >= 0 && selIdx < (int) tracks.size() && tracks[(size_t) selIdx]->midiCh.load() == 0) deliver (selIdx);
+        if (tracks[(size_t) i]->midiCh.load() == ch) { deliver (i, raw, size, off, segs, nseg); ++hits; }
+    const int selIdx = sel.load();
+    if (hits == 0 && selIdx >= 0 && selIdx < (int) tracks.size() && tracks[(size_t) selIdx]->midiCh.load() == 0)
+        deliver (selIdx, raw, size, off, segs, nseg);
+}
+
+void Engine::deliver (int idx, const uint8_t* raw, int size, int off, const Seg* segs, int nseg)
+{
+    auto& t = *tracks[(size_t) idx];
+    if (size < 1 || size > 3) return;
+    const uint8_t st = raw[0];
+    const int type = st & 0xF0;
+    if (type == 0xC0) push ({ Program, idx, size > 1 ? raw[1] : 0 });
+    t.bev.push_back ({ off, st, size > 1 ? raw[1] : (uint8_t) 0, size > 2 ? raw[2] : (uint8_t) 0 });
+    if (! (recording.load() && (playing.load() || hostDriving.load()) && t.arm.load())) return;
+    double b = segs[0].b0;
+    for (int k = 0; k < nseg; ++k)
+        if (off >= segs[k].s0 && off < segs[k].s1)
+            b = segs[k].b0 + (segs[k].b1 - segs[k].b0) * (off - segs[k].s0) / std::max (1, segs[k].s1 - segs[k].s0);
+    if (type == 0x90 || type == 0x80)
+    {
+        const bool on = type == 0x90 && size > 2 && raw[2] > 0;
+        push ({ RecNote, idx, raw[1], 0, on ? raw[2] / 127.0f : 0.0f, b });
+    }
+    else if (type == 0xB0 && size > 2) push ({ RecCtl, idx, raw[1], 0, raw[2] / 127.0f, b });
+    else if (type == 0xE0 && size > 2) push ({ RecCtl, idx, 128, 0, (float) ((raw[2] << 7) | raw[1]) / 16383.0f, b });
+    else if (type == 0xD0 && size > 1) push ({ RecCtl, idx, 129, 0, raw[1] / 127.0f, b });
 }
 
 void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuffer& midi, int midiOffset)
@@ -240,8 +283,9 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
                 for (; it != v.end() && it->beat < segs[k].b1; ++it)
                 {
                     const int off = juce::jlimit (segs[k].s0, segs[k].s1 - 1, segs[k].s0 + (int) ((it->beat - segs[k].b0) / bps));
-                    t->bev.push_back ({ off, (uint8_t) (it->on ? 0x90 : 0x80), it->note, it->vel });
-                    t->sounding[it->note] = it->on != 0;
+                    static const uint8_t status[] = { 0x80, 0x90, 0xB0, 0xE0, 0xD0 };
+                    t->bev.push_back ({ off, status[std::min<int> (it->on, 4)], it->note, it->vel });
+                    if (it->on <= 1) t->sounding[it->note] = it->on != 0;
                 }
             }
         }
@@ -275,12 +319,33 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
             }
         }
 
+    // Transport für eingebettete Instrumente
+    playHead.ppq = segs[0].b0; playHead.bpm = bpmNow; playHead.playing = play;
+
+    // Reihenfolge: MIDI-Quellen (z. B. Keimling) zuerst, damit ihre Noten im selben Block ankommen
+    const int nt = (int) tracks.size();
+    isSource.assign ((size_t) nt, 0);
+    for (auto* t : tracks) { const int s = t->srcIdx.load(); if (s >= 0 && s < nt) isSource[(size_t) s] = 1; }
+    order.clear();
+    for (int i = 0; i < nt; ++i) if (isSource[(size_t) i]) order.push_back (i);
+    for (int i = 0; i < nt; ++i) if (! isSource[(size_t) i]) order.push_back (i);
+
     // Spuren
     bool anySolo = false;
     for (auto* t : tracks) anySolo |= t->solo.load();
-    for (auto* t : tracks)
+    for (int idx : order)
     {
+        auto* t = tracks[(size_t) idx];
         renderTrack (*t, tL.data(), tR.data(), n);
+        if (isSource[(size_t) idx] && t->proc())
+            for (const auto meta : t->midi)
+            {
+                const auto& m = meta.getMessage();
+                if (m.getRawDataSize() > 3 || m.isSysEx()) continue;
+                for (int j = 0; j < nt; ++j)
+                    if (tracks[(size_t) j]->srcIdx.load() == idx)
+                        deliver (j, m.getRawData(), m.getRawDataSize(), juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
+            }
         t->runFx (tL.data(), tR.data(), n, bpmNow);
         const bool audible = ! t->mute.load() && (! anySolo || t->solo.load());
         const float g = audible ? faderGain (t->vol.load()) : 0.0f, p = t->pan.load();
@@ -323,7 +388,22 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
     }
     master.meter (outL, outR, n);
 
+    if (capture.load())
+    {
+        int s1, n1, s2, n2;
+        exFifo.prepareToWrite (n, s1, n1, s2, n2);
+        std::copy (outL, outL + n1, exL.begin() + s1); std::copy (outR, outR + n1, exR.begin() + s1);
+        std::copy (outL + n1, outL + n1 + n2, exL.begin() + s2); std::copy (outR + n1, outR + n1 + n2, exR.begin() + s2);
+        exFifo.finishedWrite (n1 + n2);
+    }
+
     if (play) beat = segs[nseg - 1].b1;
+    const double xe = exportEnd.load();
+    if (xe >= 0 && play && ! host && beat >= xe)
+    {
+        playing.store (false); exportEnd.store (-1); killNotes = true;
+        tailLeft = (long) (sr * 2.5);     // Ausklingen von Hall und Delay mitschneiden
+    }
 }
 
 void Engine::renderTrack (TrackRT& t, float* L, float* R, int n)
@@ -331,10 +411,11 @@ void Engine::renderTrack (TrackRT& t, float* L, float* R, int n)
     auto& ev = t.bev;
     std::stable_sort (ev.begin(), ev.end(), [] (const TrackRT::BEv& a, const TrackRT::BEv& b) { return a.off < b.off; });
 
-    if (t.inst == Inst::Plugin)
+    if (t.inst == Inst::Plugin || t.inst == Inst::Keimling)
     {
         std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f);
-        if (! t.plug || n > t.pbuf.getNumSamples()) return;
+        auto* p = t.proc();
+        if (! p || n > t.pbuf.getNumSamples()) { t.midi.clear(); return; }
         t.midi.clear();
         for (auto& e : ev)
         {
@@ -344,9 +425,9 @@ void Engine::renderTrack (TrackRT& t, float* L, float* R, int n)
         }
         t.pbuf.clear();
         juce::AudioBuffer<float> view (t.pbuf.getArrayOfWritePointers(), t.pbuf.getNumChannels(), n);
-        t.plug->processBlock (view, t.midi);
+        p->processBlock (view, t.midi);      // danach enthält t.midi die MIDI-Ausgabe (z. B. Keimling-Noten)
         std::copy (t.pbuf.getReadPointer (0), t.pbuf.getReadPointer (0) + n, L);
-        if (t.pbuf.getNumChannels() > 1 && t.plug->getTotalNumOutputChannels() > 1) std::copy (t.pbuf.getReadPointer (1), t.pbuf.getReadPointer (1) + n, R);
+        if (t.pbuf.getNumChannels() > 1 && p->getTotalNumOutputChannels() > 1) std::copy (t.pbuf.getReadPointer (1), t.pbuf.getReadPointer (1) + n, R);
         else std::copy (L, L + n, R);
         return;
     }
