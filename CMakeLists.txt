@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.16)
+project(keimling_chords LANGUAGES CXX)
+
+# Header-only chord engine. Link `keimling::chords` from the plugin target.
+add_library(keimling_chords INTERFACE)
+add_library(keimling::chords ALIAS keimling_chords)
+target_include_directories(keimling_chords INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(keimling_chords INTERFACE cxx_std_17)
+
+option(KEIMLING_BUILD_TESTS "Build chord engine tests" ON)
+if(KEIMLING_BUILD_TESTS)
+  enable_testing()
+  add_executable(test_chords tests/test_chords.cpp)
+  target_link_libraries(test_chords PRIVATE keimling::chords)
+  if(MSVC)
+    target_compile_options(test_chords PRIVATE /W4 /WX /permissive-)
+  else()
+    target_compile_options(test_chords PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
+  endif()
+  add_test(NAME test_chords COMMAND test_chords)
+endif()
