@@ -31,6 +31,41 @@ Ein **Keimling** (Slot) besteht aus beiden plus 3 Phasen (Keimen, Wachsen, Blüh
 - **Undo/Redo** (3 Stufen, bis 100 einstellbar), **Klang-Bibliothek** für reine Klänge.
 - Klaviatur und MIDI-Eingang spielen live mit dem Pad-Klang.
 
+## Keimling Studio (Arrangement, Mixer, Effekte, VST3-Host)
+
+Zweites Plugin im selben Repo, als **VST3**, **AU** (macOS) und **Standalone**. Plan und Stand: `docs/studio-plan.md`.
+
+**Arrangement wie in Cubase**
+- Bis zu **64 Spuren**: Keimling-Synth, eingebaute Drums oder ein beliebiges **VST3-Instrument**.
+- Zeitleiste mit Lineal und Cycle (im Lineal ziehen), Raster, Zoom (Strg+Mausrad).
+- Werkzeuge: Auswahl, Stift, Radierer, Schere (Tasten 1–4).
+- Clips verschieben, mit Alt kopieren, Länge am rechten Rand, teilen, duplizieren (Strg+D), stummschalten.
+- Ein Doppelklick auf einen Clip öffnet den **Key-Editor**: Noten zeichnen, verschieben, Länge ändern, löschen, Anschlag, Quantisieren.
+- **Undo/Redo** für alles (Strg+Z / Strg+Y, 100 Schritte).
+
+**Klang und Effekte**
+- Jede Synth-Spur hat **66 Gene als Drehregler** und **36 Werks-Presets** in 8 Kategorien (Bass, Lead, Pad, Keys, Pluck, Glocke, Blech, FX).
+- Neu im Klang: Filter mit 24 dB, Analog-Drift, Anschlag → Filter.
+- **8 Inserts pro Spur** mit 12 eingebauten Effekten (EQ, Kompressor, Gate, Sättigung, Chorus, Phaser, Delay mit Tempo-Sync, Hall, Filter, Bitcrusher, Stereo, Limiter) oder **VST3-Effekten**.
+- **Mixer** (F3) mit Fader, Pan, Mute/Solo, Pegelanzeige, Sends auf FX A (Hall) und FX B (Delay) und Master mit Limiter.
+
+**MIDI**
+- Noten spielen die gewählte Spur oder Spuren mit festem MIDI-Kanal. Aufnahme in Clips (R).
+- Programmwechsel wählt Presets, Start/Stop/Continue steuert den Transport, CC 64 ist Haltepedal.
+- **Jeder Drehregler und Fader**: Rechtsklick → *MIDI lernen*, dann am Controller bewegen. Transport und Spurwahl lassen sich ebenfalls lernen.
+- **16 Makros** erscheinen in der DAW als automatisierbare Parameter und können jedem Regler zugewiesen werden.
+
+**Akkorde**: Der Akkord-Generator (Tab „Akkorde“) schreibt spielbare Akkorde in Tonart und Skala als Bass-, Akkord- und Arpeggio-Clips (1–128 Takte).
+
+**Projekte**: Speichern als `<uuid>.json`, Laden aus der Liste, Export und Import als JSON. Plugin-Zustände sind enthalten. In der DAW wird das ganze Projekt im DAW-Projekt gespeichert.
+
+| | Projekte | Plugin-Liste |
+|---|---|---|
+| Windows | `%APPDATA%\Keimling\Projekte` | `%APPDATA%\Keimling\Studio\plugins.xml` |
+| macOS | `~/Library/Keimling/Projekte` | `~/Library/Keimling/Studio/plugins.xml` |
+
+Plugins sucht **Plugins → Plugins suchen** in den üblichen VST3-Ordnern. Ein Plugin, das beim Suchen abstürzt, wird beim nächsten Mal übersprungen.
+
 ## Ordner
 
 | | Keimlinge | Klänge |
@@ -44,7 +79,7 @@ Fertige Builds liegen nach jedem Push unter **Actions → Build → Artifacts**.
 
 | System | Datei | Zielordner |
 |---|---|---|
-| Windows | `Keimling.vst3` | `C:\Program Files\Common Files\VST3\` |
+| Windows | `Keimling.vst3`, `Keimling Studio.vst3` | `C:\Program Files\Common Files\VST3\` |
 | macOS | `Keimling.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
 | macOS | `Keimling.component` | `~/Library/Audio/Plug-Ins/Components/` |
 
@@ -75,6 +110,9 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 | `plugin/Source/SoundSeed.*` | Klang-Samen, Äste, Undo/Redo, Klang-Bibliothek |
 | `plugin/Source/PluginProcessor.*` | Plugin: Takt, drei Klang-Ebenen, MIDI-Ausgang, Befehle der Oberfläche |
 | `plugin/ui/index.html` | Oberfläche (Akkorde + Klang) |
+| `plugin/Source/Presets.*` | 36 Werks-Presets |
+| `plugin/Source/studio/` | Keimling Studio: Projekt, Engine, Effekte, Drums, VST3-Host, Prozessor, Editor |
+| `plugin/ui/studio.html` | Oberfläche von Keimling Studio |
 | `tests/`, `plugin/tests/` | Tests |
 | `docs/` | Details und offene Annahmen |
 | `prototype/` | ursprünglicher Browser-Prototyp |
