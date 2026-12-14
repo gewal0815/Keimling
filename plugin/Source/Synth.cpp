@@ -171,7 +171,8 @@ void Synth::noteOn (int note, float velocity)
         v->ph2 = v->ph3 = v->phs = 0;
         v->l1ph = v->l2ph = 0;
         v->nlp = 0;
-        v->f1 = Svf {}; v->f2 = Svf {};
+        v->f1 = Svf {}; v->f1b = Svf {}; v->f2 = Svf {};
+        for (int o = 0; o < 3; ++o) { v->drift[o] = 0; v->driftFix[o] = (randf (v->rng) * 2 - 1); }
     }
     v->amp.on(); v->fenv.on(); v->menv.on();
     v->ctr = 0;
@@ -207,9 +208,13 @@ void Synth::control (Voice& v)
 
     const float pm = me * m[MP] + v.l1v * m[L1P] / 100.0f;      // Halbtöne
     const float base = 440.0f * std::pow (2.0f, (v.pitch + pm - 69.0f) / 12.0f);
-    auto oscF = [&] (int o, int s, int f) { return base * std::pow (2.0f, m[o] + m[s] / 12.0f + m[f] / 1200.0f); };
+    // Analog-Drift: fester Versatz pro Note plus langsames Wandern, bis ±8 Cent
+    for (int o = 0; o < 3; ++o)
+        v.drift[o] = std::clamp (v.drift[o] + (randf (v.rng) - 0.5f) * 0.06f, -1.0f, 1.0f);
+    auto dr = [&] (int o) { return m[DFT] * (v.driftFix[o] * 5.0f + v.drift[o] * 3.0f); };
+    auto oscF = [&] (int o, int s, int f, int k) { return base * std::pow (2.0f, m[o] + m[s] / 12.0f + (m[f] + dr (k)) / 1200.0f); };
 
-    const float f1 = oscF (O1O, O1S, O1F), f2 = oscF (O2O, O2S, O2F), f3 = oscF (O3O, O3S, O3F);
+    const float f1 = oscF (O1O, O1S, O1F, 0), f2 = oscF (O2O, O2S, O2F, 1), f3 = oscF (O3O, O3S, O3F, 2);
     const int nU = std::clamp ((int) m[O1U], 1, 7);
     for (int i = 0; i < nU; ++i)
     {
@@ -227,7 +232,10 @@ void Synth::control (Voice& v)
     v.w2 = m[O2W]; v.w3 = m[O3W];
 
     const float kt = m[F1K] * ((float) v.note - 60.0f) / 12.0f;
-    v.f1.set (m[F1C] * std::pow (2.0f, fe * m[F1E] + v.l1v * m[L1C] + kt), m[F1R], rate);
+    const float velOct = m[VF] * (v.vel - 0.7f) * 3.0f;     // Anschlag öffnet das Filter
+    const float fc1 = m[F1C] * std::pow (2.0f, fe * m[F1E] + v.l1v * m[L1C] + kt + velOct);
+    v.f1.set (fc1, m[F1R], rate);
+    if (m[F1S] > 0.5f) v.f1b.set (fc1, m[F1R] * 0.35f, rate);
     v.f2.set (m[F2C] * std::pow (2.0f, kt), m[F2R], rate);
 
     v.ampMod = 1.0f - m[L1A] * (0.5f - 0.5f * v.l1v);
@@ -247,6 +255,7 @@ void Synth::render (float* L, float* R, int n)
         auto& m = v.p.m;
         const int nU = std::clamp ((int) m[O1U], 1, 7);
         const int t1 = (int) m[F1T], t2 = (int) m[F2T];
+        const bool steep = m[F1S] > 0.5f;
         const float drive = m[F1D], f2mix = m[F2M];
         const float nc = 0.05f + 0.95f * m[NC];
 
@@ -281,6 +290,7 @@ void Synth::render (float* L, float* R, int n)
                 sr2 = std::tanh (sr2 * dg) / std::sqrt (dg);
             }
             float yl = v.f1.proc (sl, 0, t1), yr = v.f1.proc (sr2, 1, t1);
+            if (steep) { yl = v.f1b.proc (yl, 0, t1); yr = v.f1b.proc (yr, 1, t1); }
             if (f2mix > 0.001f)
             {
                 yl += (v.f2.proc (yl, 0, t2) - yl) * f2mix;

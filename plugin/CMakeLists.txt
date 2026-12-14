@@ -95,3 +95,68 @@ if(KEIMLING_BUILD_RENDER_TOOL)
     juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_basics
     juce::juce_recommended_config_flags)
 endif()
+
+# ==================================================================================
+# Keimling Studio: Arrangement mit bis zu 64 Spuren, Mixer, Effekten und VST3-Host
+# ==================================================================================
+juce_add_plugin(KeimlingStudio
+  VERSION ${PROJECT_VERSION}
+  COMPANY_NAME "Keimling"
+  COMPANY_WEBSITE "https://github.com/gewal0815/keimling"
+  PRODUCT_NAME "Keimling Studio"
+  BUNDLE_ID "de.keimling.studio"
+  PLUGIN_MANUFACTURER_CODE Kmlg
+  PLUGIN_CODE Kms1
+  DESCRIPTION "Arrangement, mixer, effects and plugin host with the Keimling synth"
+  FORMATS ${KEIMLING_FORMATS}
+  IS_SYNTH TRUE
+  NEEDS_MIDI_INPUT TRUE
+  NEEDS_MIDI_OUTPUT FALSE
+  IS_MIDI_EFFECT FALSE
+  EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Instrument Synth
+  AU_MAIN_TYPE kAudioUnitType_MusicDevice
+  NEEDS_WEB_BROWSER TRUE
+  NEEDS_WEBVIEW2 TRUE)
+
+juce_add_binary_data(KeimlingStudioUI SOURCES ui/studio.html)
+
+set(KEIMLING_STUDIO_CORE
+  Source/Genes.cpp Source/Synth.cpp Source/Presets.cpp
+  Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
+  Source/studio/Engine.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp)
+set(KEIMLING_STUDIO_DEFS
+  JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+  JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0
+  JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+
+target_sources(KeimlingStudio PRIVATE ${KEIMLING_STUDIO_CORE} Source/studio/StudioEditor.cpp Source/studio/StudioPlugin.cpp)
+target_include_directories(KeimlingStudio PRIVATE Source)
+target_compile_definitions(KeimlingStudio PUBLIC ${KEIMLING_STUDIO_DEFS} JUCE_WEB_BROWSER=1)
+if(MSVC)
+  target_compile_options(KeimlingStudio PRIVATE /utf-8)
+endif()
+target_link_libraries(KeimlingStudio
+  PRIVATE
+    KeimlingStudioUI
+    keimling::seed
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_dsp
+  PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags)
+
+option(KEIMLING_STUDIO_TESTS "Build the studio engine test" ON)
+if(KEIMLING_STUDIO_TESTS)
+  juce_add_console_app(StudioTests PRODUCT_NAME "StudioTests")
+  target_sources(StudioTests PRIVATE ${KEIMLING_STUDIO_CORE} tests/StudioTest.cpp)
+  target_include_directories(StudioTests PRIVATE Source)
+  target_compile_definitions(StudioTests PRIVATE ${KEIMLING_STUDIO_DEFS} JUCE_WEB_BROWSER=0)
+  if(MSVC)
+    target_compile_options(StudioTests PRIVATE /utf-8)
+  endif()
+  target_link_libraries(StudioTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_recommended_config_flags)
+endif()

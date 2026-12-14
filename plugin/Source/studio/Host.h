@@ -1,0 +1,49 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <map>
+#include <memory>
+
+namespace st
+{
+// Sucht und lädt VST3-Plugins (unter macOS auch AU). Läuft auf dem Message-Thread.
+class PluginHost
+{
+public:
+    PluginHost();
+    ~PluginHost();
+
+    // Suche schrittweise (ein Plugin pro Aufruf), damit die Oberfläche flüssig bleibt
+    void startScan (const juce::StringArray& extraFolders = {});
+    void scanStep();
+    bool isScanning() const { return scanning; }
+    float scanProgress() const { return progress; }
+    juce::String scanCurrent() const { return current; }
+
+    juce::var listVar() const;                      // [{id, name, vendor, format, instrument, xml}]
+    juce::String descriptionXml (const juce::String& id) const;
+    std::unique_ptr<juce::AudioPluginInstance> create (const juce::String& xml, double sr, int block, juce::String& error);
+    void addFile (const juce::File& f);             // einzelne Plugin-Datei hinzufügen
+
+    static juce::String stateOf (juce::AudioPluginInstance&);
+    static void restoreState (juce::AudioPluginInstance&, const juce::String& base64);
+
+    void openEditor (juce::AudioPluginInstance*, const juce::String& title);
+    void closeEditor (juce::AudioPluginInstance*);
+    void closeAll();
+
+    juce::AudioPluginFormatManager formats;
+    juce::KnownPluginList known;
+
+private:
+    void save() const;
+    juce::File dataDir() const;
+    std::vector<std::unique_ptr<juce::PluginDirectoryScanner>> scanners;
+    size_t scanIndex = 0;
+    bool scanning = false;
+    float progress = 0;
+    juce::String current;
+    struct Window;
+    std::map<juce::AudioPluginInstance*, std::unique_ptr<Window>> windows;
+};
+} // namespace st

@@ -29,6 +29,7 @@ enum G
     AA, AD, AS, AR, FA, FD, FS, FR, MA, MD, MS, MR, MP, MF,
     L1R, L1S, L1P, L1C, L1A, L2R, L2S, L2N, L2W, GL, VEL,
     SP, DR, CH, EM, ET, EF, VO,
+    F1S, DFT, VF,   // ab Version 2 angehängt: Indizes oben bleiben gleich
     NG
 };
 
@@ -49,6 +50,21 @@ inline float mapGene (const GeneDef& g, float v)
         case Map::Bip:  return (v - 0.5f) * 2.0f * g.a;
     }
     return v;
+}
+
+// Umkehrung von mapGene: echter Wert -> Gen-Wert 0..1 (für Presets)
+inline float unmapGene (const GeneDef& g, float r)
+{
+    float v = 0.5f;
+    switch (g.map)
+    {
+        case Map::Lin:  v = (r - g.a) / (g.b - g.a); break;
+        case Map::Exp:  v = std::log (r / g.a) / std::log (g.b / g.a); break;
+        case Map::Sq:   v = std::sqrt (std::max (0.0f, (r - g.a) / (g.b - g.a))); break;
+        case Map::Step: v = (r - g.a) / std::max (1.0f, g.b - 1.0f); break;
+        case Map::Bip:  v = r / (2.0f * g.a) + 0.5f; break;
+    }
+    return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 
 inline float fold01 (float x)

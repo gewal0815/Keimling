@@ -48,7 +48,8 @@ private:
         float pitch = 60, l1ph = 0, l2ph = 0, l1v = 0, l2v = 0, sh1 = 0, sh2 = 0;
         float ampMod = 1, panL = 1, panR = 1, velGain = 1, nlp = 0;
         int ctr = 0; uint32_t rng = 1;
-        Env amp, fenv, menv; Svf f1, f2;
+        Env amp, fenv, menv; Svf f1, f1b, f2;
+        float drift[3] {}, driftFix[3] {};
     };
 
     void control (Voice&);

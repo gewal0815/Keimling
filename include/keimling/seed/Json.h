@@ -196,9 +196,9 @@ struct Parser {
                 case 'b': out += '\b'; break; case 'f': out += '\f'; break; case 'n': out += '\n'; break;
                 case 'r': out += '\r'; break; case 't': out += '\t'; break;
                 case 'u': {
-                    unsigned cp; if (!hex4(cp)) return false;
+                    unsigned cp = 0; if (!hex4(cp)) return false;
                     if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < s.size() && s[i] == '\\' && s[i + 1] == 'u') {
-                        i += 2; unsigned lo; if (!hex4(lo)) return false;
+                        i += 2; unsigned lo = 0; if (!hex4(lo)) return false;
                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                     }
                     utf8(out, cp); break;

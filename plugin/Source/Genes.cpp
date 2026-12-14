@@ -72,6 +72,9 @@ const std::array<GeneDef, NG>& geneDefs()
         { "et",  "Echo-Zeit",            4, 0.35f,  Map::Exp,  20, 1500,  "ms",   true },
         { "ef",  "Echo-Rückkopplung",    4, 0.4f,   Map::Lin,  0, 0.95f,  "%",    true },
         { "vo",  "Lautstärke",           4, 0.7f,   Map::Lin,  0, 1,      "%",    false },
+        { "f1s", "Filter 1 Steilheit",   1, 0.0f,   Map::Step, 0, 2,      "slope", true },
+        { "dft", "Analog-Drift",         0, 0.15f,  Map::Lin,  0, 1,      "%",    true },
+        { "vf",  "Anschlag → Filter",    1, 0.25f,  Map::Lin,  0, 1,      "%",    true },
     }};
     return d;
 }
