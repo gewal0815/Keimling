@@ -1,0 +1,69 @@
+#pragma once
+#include "Genes.h"
+#include <vector>
+#include <cstdint>
+
+namespace km
+{
+struct Mapped { float m[NG]; };
+Mapped mapGenome (const Genome&);
+
+// Klangerzeugung: 16 Stimmen, 3 Oszillatoren + Sub + Rauschen, 2 Filter,
+// 3 Hüllkurven, 2 LFOs, danach Sättigung, Chorus, Echo, Lautstärke.
+class Synth
+{
+public:
+    static constexpr int numVoices = 16;
+    void prepare (double sampleRate);
+    void setPatch (const Genome&);              // gilt für neue Noten und die Effekte
+    void noteOn (int note, float velocity);
+    void noteOff (int note);
+    void allNotesOff();
+    void render (float* L, float* R, int numSamples);   // addiert nicht, überschreibt
+    int activeVoices() const;
+
+private:
+    struct Env
+    {
+        int st = 0; float v = 0, ai = 0, dc = 0, rc = 0, s = 0;
+        void set (float A, float D, float S, float R, float rate);
+        void on()  { st = 1; }
+        void off() { if (st) st = 4; }
+        float tick();
+    };
+    struct Svf
+    {
+        float g = 0, k = 2, a1 = 0, a2 = 0, a3 = 0, s1[2] {}, s2[2] {};
+        void set (float fc, float res, float sr);
+        float proc (float x, int ch, int type);
+    };
+    struct Voice
+    {
+        bool active = false; int note = 0; float vel = 0; uint64_t age = 0;
+        Mapped p {};
+        float ph1[7] {}, ph2 = 0, ph3 = 0, phs = 0;
+        float inc1[7] {}, inc2 = 0, inc3 = 0, incs = 0, fmIdx = 0;
+        float w1 = 0, w2 = 0, w3 = 0;
+        float uL[7] {}, uR[7] {}, uNorm = 1;
+        float pitch = 60, l1ph = 0, l2ph = 0, l1v = 0, l2v = 0, sh1 = 0, sh2 = 0;
+        float ampMod = 1, panL = 1, panR = 1, velGain = 1, nlp = 0;
+        int ctr = 0; uint32_t rng = 1;
+        Env amp, fenv, menv; Svf f1, f2;
+    };
+
+    void control (Voice&);
+    float lfoShape (int shape, float ph, float& sh, uint32_t& rng, bool wrapped);
+    float randf (uint32_t& s) { s = s * 1664525u + 1013904223u; return (float) (s >> 8) / 16777216.0f; }
+
+    double sr = 44100;
+    Mapped cur {};
+    Voice voices[numVoices];
+    uint64_t counter = 0;
+    float lastPitch = -1;
+
+    // Effekte
+    std::vector<float> chBuf[2], echoBuf[2];
+    int chPos = 0, echoPos = 0;
+    float chPh = 0, echoTime = 0, echoLp[2] {};
+};
+} // namespace km

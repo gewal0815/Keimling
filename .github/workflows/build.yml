@@ -1,0 +1,81 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows x64 (VST3 + Standalone)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: WebView2-SDK laden
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
+
+      - name: Konfigurieren
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
+
+      - name: Bauen
+        run: cmake --build build --config Release --parallel
+
+      - name: Engine-Tests
+        run: build\KeimlingTests_artefacts\Release\KeimlingTests.exe
+
+      - name: Plugin mit pluginval prüfen
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
+          Expand-Archive pv.zip -DestinationPath pv
+          .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog "build\Keimling_artefacts\Release\VST3\Keimling.vst3"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keimling-Windows-x64
+          path: |
+            build/Keimling_artefacts/Release/VST3/Keimling.vst3
+            build/Keimling_artefacts/Release/Standalone/Keimling.exe
+
+  macos:
+    name: macOS Universal (VST3 + AU + Standalone)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Konfigurieren
+        run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Bauen
+        run: cmake --build build --config Release --parallel -- -quiet
+
+      - name: Engine-Tests
+        run: build/KeimlingTests_artefacts/Release/KeimlingTests
+
+      - name: Ad-hoc signieren
+        run: |
+          for b in build/Keimling_artefacts/Release/VST3/Keimling.vst3 build/Keimling_artefacts/Release/AU/Keimling.component build/Keimling_artefacts/Release/Standalone/Keimling.app; do
+            codesign --force --deep --sign - "$b"
+          done
+
+      - name: Plugin mit pluginval prüfen
+        run: |
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pv.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog build/Keimling_artefacts/Release/VST3/Keimling.vst3
+
+      - name: Packen
+        run: |
+          mkdir dist
+          ditto -c -k --keepParent build/Keimling_artefacts/Release/VST3/Keimling.vst3 dist/Keimling-VST3.zip
+          ditto -c -k --keepParent build/Keimling_artefacts/Release/AU/Keimling.component dist/Keimling-AU.zip
+          ditto -c -k --keepParent build/Keimling_artefacts/Release/Standalone/Keimling.app dist/Keimling-App.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keimling-macOS-Universal
+          path: dist/*.zip
