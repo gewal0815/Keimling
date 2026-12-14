@@ -66,6 +66,9 @@ struct Seed {
     uint64_t randomSeed = 0;          // for the arranger's "Randomise"
     int64_t createdAt = 0;            // unix seconds
     int64_t modifiedAt = 0;
+    // Sound of this seed (the plugin's 63-gene sound seed) as JSON text. Opaque
+    // here so the engine stays independent of the synth. Empty = synth defaults.
+    std::string soundJson;
 
     StageSettings& stage(Stage s) { return stages[size_t(s)]; }
     const StageSettings& stage(Stage s) const { return stages[size_t(s)]; }
@@ -211,6 +214,8 @@ inline json::Value toJson(const Seed& s) {
         stages.push(std::move(j));
     }
     o["stages"] = std::move(stages);
+    if (!s.soundJson.empty())
+        if (auto snd = json::parse(s.soundJson); snd && snd->isObject()) o["sound"] = std::move(*snd);
     return o;
 }
 
@@ -262,6 +267,7 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
             readFloats(j.find("geneOffsets"), st.geneOffsets.data(), kNumGenes);
         }
     }
+    if (auto* snd = o.find("sound"); snd && snd->isObject()) s.soundJson = snd->dump(0);
     if (!isValidUuid(s.uuid)) s.uuid = newUuid;
     sanitise(s);
     return s;

@@ -51,12 +51,18 @@ static void testRoundTrip() {
     s.currentStage = Stage::Wachsen;
     s.stage(Stage::Bluehen).lengthBars = 128;
     s.stage(Stage::Keimen).geneOffsets[23] = -0.25f;
+    s.soundJson = "{\"name\":\"Klang\",\"genes\":{\"o1w\":0.5,\"f1c\":0.25}}";
     std::string err;
     auto back = seedFromJsonText(toJson(s).dump(), &err);
     CHECK(back.has_value());
     if (!back) { std::printf("  %s\n", err.c_str()); return; }
     CHECK(back->uuid == s.uuid);
     CHECK(back->name == s.name);
+    {
+        auto snd = json::parse(back->soundJson);
+        CHECK(snd && snd->isObject());
+        if (snd) CHECK(snd->find("genes") && snd->find("genes")->find("f1c") && snd->find("genes")->find("f1c")->asNumber() == 0.25);
+    }
     CHECK(back->genome[3] == 0.125f);
     CHECK(back->randomSeed == s.randomSeed);
     CHECK(back->currentStage == Stage::Wachsen);

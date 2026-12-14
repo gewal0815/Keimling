@@ -1,50 +1,38 @@
-# Keimling plugin (VST3 / AU / Standalone)
+# Keimling plugin
 
-JUCE 9 plugin around the header-only engine. Source in `plugin/Source/`.
+The chord engine (`include/keimling`, JUCE-free) drives the 63-gene synth (`plugin/Source`).
 
-| File | What it does |
-|---|---|
-| `include/keimling/Sequencer.h` | JUCE-free: `buildSnapshot(seed)` turns a seed in its current stage into a note list (stage settings applied); `Sequencer` loops it against a beat clock. Real-time safe, tested in `tests/test_sequencer.cpp`. |
-| `plugin/Source/PluginProcessor.*` | Clock (DAW transport or own clock), MIDI output, built-in synth, stage clock, mutation, DAW state. |
-| `plugin/Source/SynthVoice.h` | Small synth: ch 1 bass, ch 2 pad, ch 3 arp. |
-| `plugin/Source/PluginEditor.*` | UI: 8 slots, name/strain/UUID, stages, bar selector 1-128, new variation, random genes, base values, save/load by UUID, stage knobs, 24 gene sliders, loop view. |
-| `tools/render_demo.cpp` | Dev tool: hosts the built VST3 and renders a WAV (and checks it makes notes). |
+## How it fits together
+- A slot = `keimling::Seed`: 24 harmony genes, 3 stages, loop length, variation seed, and its sound
+  (the `km::Seed` sound seed, stored as JSON in the field `sound`).
+- `buildSnapshot(seed)` turns the current stage into a note list (stage settings applied).
+  The audio thread plays it with `Sequencer`, following the DAW transport or the own clock.
+- Three synth instances with the same sound genome: bass (MIDI ch 1), pad (ch 2), arp (ch 3),
+  mixed with the Bass/Pad/Arpeggio levels. Live notes (MIDI in, on-screen keyboard) play the pad synth.
+- The generated notes also go to the MIDI output.
+- Switching slots stores the current sound in the old slot and loads the new slot's sound.
+- DAW project state keeps all 8 slots with their sounds and the parameters. New instances start with base values.
 
-## How it plays
-- DAW playing: follows the DAW's beat position and tempo, so all bars loop in sync.
-- DAW stopped: silent, unless **Eigener Takt** is on (needed in the standalone app). Tempo then comes from the DAW, else from the Tempo slider.
-- The notes go to the MIDI output (bass ch 1, pad ch 2, arp ch 3) and to the built-in synth. Switch **Interner Klang** off to use only MIDI.
-- Stage clock: after `lengthBars` bars the seed moves Keimen -> Wachsen -> Blühen (if "Phasen automatisch" is on).
-- DAW project save/restore keeps all 8 slots and parameters. A new instance starts with base values.
+## UI commands
+The web UI calls `cmd(name, args)`. Sound commands are unchanged (`state`, `setGene`, `plant`, `lib.*`, ...).
+Harmony commands start with `h.`: `h.state`, `h.slot`, `h.stage`, `h.set`, `h.stageSet`, `h.gene`,
+`h.variation`, `h.randomGenes`, `h.reset`, `h.dup`, `h.save`, `h.list`, `h.load`, `h.delete`, `h.play`,
+`h.tempo`, `h.level`. Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 
-## Build
-    cmake -S . -B build -DKEIMLING_BUILD_PLUGIN=ON -DCMAKE_BUILD_TYPE=Release
-    cmake --build build --config Release --target Keimling_VST3 Keimling_Standalone
-JUCE is downloaded at configure time (or `-DKEIMLING_JUCE_DIR=...`). Output:
-`build/plugin/Keimling_artefacts/Release/`. On Linux install the packages listed in
-`.github/workflows/build.yml`.
+## Dev tool
+`-DKEIMLING_BUILD_RENDER_TOOL=ON` builds `keimling_render`, which hosts the built VST3 and writes a WAV.
 
-CI (`.github/workflows/build.yml`) builds Windows (VST3 + exe), macOS (universal
-VST3 + AU + app, ad-hoc signed) and Linux, runs the tests and pluginval, and
-uploads the builds as workflow artifacts.
-
-## Install
-- Windows: copy `Keimling.vst3` to `C:\Program Files\Common Files\VST3\`.
-- macOS: copy `Keimling.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (AU: `Keimling.component` to
-  `~/Library/Audio/Plug-Ins/Components/`). The builds are not notarised, so run once:
-  `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Keimling.vst3`
-
-## Licence
-JUCE is AGPLv3 or commercial. Open source under AGPLv3 is fine; a closed-source or paid
-release needs a commercial JUCE licence.
-
-## [ANNAHME] guesses in the plugin
+## [ANNAHME] guesses to confirm
+- Each slot has its own sound; the sound library stays as a separate library for sounds only.
+- One sound for all three layers (bass, pad, arp), only their levels differ.
+- Stage brightness moves filter 1 of the sound (0.5 = as designed). Stage attack/release are not used
+  any more, the sound's own envelopes decide.
 - Density thins pad chords and arp notes; bass always plays.
 - Stage velocity 0.7 = unchanged (range 40 %..125 %).
 - Stage chordComplexity is mixed 50/50 with the complexity gene.
 - Swing delays off-beat 8ths/16ths by up to half a grid step.
-- Mutation: chance per loop that one random gene drifts by up to ±0.12; it changes the seed itself.
-- Each slot gets its own variation seed at start (otherwise all 8 base slots would sound the same).
-- Incoming MIDI is ignored.
+- Mutation: chance per loop that one random harmony gene drifts by up to ±0.12; it changes the seed.
+- Each slot gets its own variation seed at start, so the 8 base slots do not all sound the same.
+- Live notes (MIDI in, keyboard) play with the pad sound.
 - 4/4 only; the DAW's time signature is not read yet.
-- Built-in sound is a placeholder (saw/square/triangle + filter + envelope).
+- Folder names: `Keimling/Seeds` for Keimlinge, `Keimling/Klaenge` for sounds.

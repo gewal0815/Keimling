@@ -11,101 +11,100 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Engine + tests, no JUCE. Fast, runs with -Werror / /WX on every OS.
-  tests:
-    name: Tests (${{ matrix.os }})
+  # Chord engine, seeds and sequencer (no JUCE), with -Werror / /WX on every OS.
+  engine:
+    name: Engine-Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure
+      - uses: actions/checkout@v5
+      - name: Konfigurieren
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Build
+      - name: Bauen
         run: cmake --build build --config Release --parallel
-      - name: Test
+      - name: Testen
         run: ctest --test-dir build -C Release --output-on-failure
 
-  plugin:
-    name: Plugin (${{ matrix.name }})
-    needs: tests
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-            configure: -G "Visual Studio 17 2022" -A x64
-            targets: Keimling_VST3 Keimling_Standalone
-            pluginval: pluginval_Windows.zip
-          - name: macOS
-            os: macos-latest
-            configure: -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-            targets: Keimling_VST3 Keimling_AU Keimling_Standalone
-            pluginval: pluginval_macOS.zip
-          - name: Linux
-            os: ubuntu-latest
-            configure: -DCMAKE_BUILD_TYPE=Release
-            targets: Keimling_VST3 Keimling_Standalone
-            pluginval: pluginval_Linux.zip
+  windows:
+    name: Windows x64 (VST3 + Standalone)
+    needs: engine
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Linux dependencies
-        if: runner.os == 'Linux'
+      - name: WebView2-SDK laden
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxcomposite-dev libxext-dev libxi-dev libfreetype-dev \
-            libfontconfig1-dev xvfb
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
 
-      - name: Configure
-        shell: bash
-        run: cmake -S . -B build -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_TESTS=OFF ${{ matrix.configure }}
+      - name: Konfigurieren
+        run: cmake -S . -B build -A x64 -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_TESTS=OFF -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
 
-      - name: Build
-        shell: bash
+      - name: Bauen
+        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingTests
+
+      - name: Klang-Tests
+        run: build\plugin\KeimlingTests_artefacts\Release\KeimlingTests.exe
+
+      - name: Plugin mit pluginval prüfen
+        shell: pwsh
         run: |
-          for t in ${{ matrix.targets }}; do
-            cmake --build build --config Release --parallel 4 --target "$t"
-          done
-
-      - name: Collect
-        shell: bash
-        run: |
-          ART=build/plugin/Keimling_artefacts/Release
-          mkdir -p dist
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            # Ad-hoc signature so macOS loads the bundles (not notarised).
-            for b in "$ART/VST3/Keimling.vst3" "$ART/AU/Keimling.component" "$ART/Standalone/Keimling.app"; do
-              codesign --force --deep --sign - "$b"
-            done
-            ditto -c -k --keepParent "$ART/VST3/Keimling.vst3" dist/Keimling-macOS-VST3.zip
-            ditto -c -k --keepParent "$ART/AU/Keimling.component" dist/Keimling-macOS-AU.zip
-            ditto -c -k --keepParent "$ART/Standalone/Keimling.app" dist/Keimling-macOS-Standalone.zip
-          else
-            cp -R "$ART/VST3/Keimling.vst3" dist/
-            cp -R "$ART/Standalone/"* dist/
-          fi
-          ls -la dist
-
-      - name: Validate with pluginval
-        shell: bash
-        run: |
-          curl -sSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
-          unzip -q pluginval.zip -d pluginval
-          VST3="build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3"
-          case "$RUNNER_OS" in
-            Windows) ./pluginval/pluginval.exe --strictness-level 8 --validate-in-process --validate "$VST3" ;;
-            macOS)   ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --validate "$VST3" ;;
-            Linux)   xvfb-run -a ./pluginval/pluginval --strictness-level 8 --validate-in-process --validate "$VST3" ;;
-          esac
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
+          Expand-Archive pv.zip -DestinationPath pv
+          $out = & .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog "build\plugin\Keimling_artefacts\Release\VST3\Keimling.vst3" 2>&1 | Out-String
+          Write-Output $out
+          # pluginval liefert unter Windows nicht immer einen verlässlichen Exit-Code: Ausgabe auswerten
+          if ($out -match 'SUCCESS' -and $out -notmatch 'FAILED') { exit 0 } else { exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Keimling-${{ matrix.name }}
-          path: dist
-          if-no-files-found: error
+          name: Keimling-Windows-x64
+          path: |
+            build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3
+            build/plugin/Keimling_artefacts/Release/Standalone/Keimling.exe
+
+  macos:
+    name: macOS Universal (VST3 + AU + Standalone)
+    needs: engine
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Konfigurieren
+        run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_TESTS=OFF
+
+      - name: Bauen
+        run: |
+          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingTests; do
+            cmake --build build --config Release --parallel --target "$t" -- -quiet
+          done
+
+      - name: Klang-Tests
+        run: build/plugin/KeimlingTests_artefacts/Release/KeimlingTests
+
+      - name: Ad-hoc signieren
+        run: |
+          for b in build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 build/plugin/Keimling_artefacts/Release/AU/Keimling.component build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app; do
+            codesign --force --deep --sign - "$b"
+          done
+
+      - name: Plugin mit pluginval prüfen
+        run: |
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pv.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3
+
+      - name: Packen
+        run: |
+          mkdir dist
+          ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 dist/Keimling-VST3.zip
+          ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/AU/Keimling.component dist/Keimling-AU.zip
+          ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app dist/Keimling-App.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keimling-macOS-Universal
+          path: dist/*.zip

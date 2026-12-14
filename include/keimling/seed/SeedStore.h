@@ -20,6 +20,12 @@
 
 namespace keimling {
 
+// UTF-8 text of a path in C++17 and C++20 (where u8string() returns std::u8string).
+inline std::string pathToUtf8(const std::filesystem::path& p) {
+    const auto u = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u.data()), u.size());
+}
+
 struct SeedInfo {
     std::string uuid;
     std::string name;
@@ -73,7 +79,7 @@ public:
         tmp += ".tmp";
         {
             std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out) return fail(error, "cannot write " + tmp.u8string());
+            if (!out) return fail(error, "cannot write " + pathToUtf8(tmp));
             out << toJson(seed).dump(2) << '\n';
             out.flush();
             if (!out) return fail(error, "write failed");
@@ -110,7 +116,7 @@ public:
              !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
             const path& p = it->path();
             if (p.extension() != ".json") continue;
-            std::string id = p.stem().u8string();
+            std::string id = pathToUtf8(p.stem());
             if (!isValidUuid(id)) continue;
             if (auto s = load(id)) result.push_back({s->uuid, s->name, s->strain, s->modifiedAt});
         }
