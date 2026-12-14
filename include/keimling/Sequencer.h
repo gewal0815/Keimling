@@ -1,0 +1,223 @@
+// Keimling sequencer: turns a seed into a playable note list ("snapshot") and
+// plays it in a loop against a beat clock (host PPQ or an internal clock).
+// Header-only, C++17, no dependencies, no JUCE. The audio thread only calls
+// Sequencer::process(), which never allocates or locks.
+//
+// [ANNAHME] markers flag guesses that must be checked by ear.
+#pragma once
+
+#include "seed/Seed.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace keimling {
+
+// One note as it is played: stage settings (density, octave, velocity, swing)
+// are already applied.
+struct PlayNote {
+    int pitch;          // MIDI 0..127
+    double startBeat;   // inside the loop
+    double lengthBeats;
+    int velocity;       // 1..127
+    Part part;
+};
+
+// Everything the audio thread needs for one seed in one stage. Immutable once built.
+struct PlaySnapshot {
+    Arrangement arrangement;     // for the chord display
+    std::vector<PlayNote> notes; // sorted by startBeat
+    double loopLengthBeats = 16.0;
+    int beatsPerBar = 4;
+    float attackMs = 10.0f;
+    float releaseMs = 300.0f;
+    float brightness = 0.5f;
+    Stage stage = Stage::Keimen;
+};
+
+// MIDI channel per layer (1-based), so a DAW can route bass/pad/arp separately.
+inline int midiChannelFor(Part p) { return int(p) + 1; }
+
+namespace seq_detail {
+inline double hash01(uint64_t a, uint64_t b) {
+    uint64_t z = a * 0x9E3779B97F4A7C15ull ^ (b + 0x632BE59BD9B4E019ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z ^= z >> 31;
+    return double(z >> 11) * (1.0 / 9007199254740992.0);
+}
+
+// [ANNAHME] Swing delays the off-beat 8th (or 16th) by up to half a grid step.
+inline double swingShift(double beat, double swing) {
+    if (swing <= 0.0) return 0.0;
+    const double frac = beat - std::floor(beat);
+    auto near = [](double x, double y) { return std::abs(x - y) < 1e-6; };
+    if (near(frac, 0.5)) return swing * 0.5;
+    if (near(frac, 0.25) || near(frac, 0.75)) return swing * 0.25;
+    return 0.0;
+}
+}  // namespace seq_detail
+
+// Builds the snapshot for the seed's current stage.
+inline PlaySnapshot buildSnapshot(const Seed& seed) {
+    using namespace seq_detail;
+    PlaySnapshot snap;
+    snap.stage = seed.currentStage;
+    const StageSettings& st = seed.stage(seed.currentStage);
+
+    Genome g = seed.genomeFor(seed.currentStage);
+    // [ANNAHME] The stage's chordComplexity is blended 50/50 with the complexity gene.
+    g[gene::Complexity] = std::clamp(0.5f * (g[gene::Complexity] + st.chordComplexity), 0.0f, 1.0f);
+
+    ArrangerSettings as;
+    as.bars = seed.loopBars;
+    as.seed = seed.randomSeed;
+    snap.arrangement = Arranger::generate(g, as);
+    snap.loopLengthBeats = snap.arrangement.loopLengthBeats();
+    snap.beatsPerBar = snap.arrangement.beatsPerBar;
+    snap.attackMs = st.attackMs;
+    snap.releaseMs = st.releaseMs;
+    snap.brightness = st.brightness;
+
+    // [ANNAHME] Density thins pad chords (whole chord) and arp notes; bass always plays.
+    const double keep = 0.3 + 0.7 * double(st.density);
+    // [ANNAHME] Stage velocity 0.7 = unchanged, 0 = 40 %, 1 = 125 %.
+    const double velScale = 0.4 + 0.85 * double(st.velocity);
+    const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(seed.currentStage) << 56);
+    const double swing = double(st.swing);
+    const double loopLen = snap.loopLengthBeats;
+
+    uint64_t idx = 0;
+    for (const auto& n : snap.arrangement.notes) {
+        ++idx;
+        if (n.part != Part::Bass) {
+            // Pad notes of one chord share a key so they are kept or dropped together.
+            const uint64_t key = n.part == Part::Pad ? uint64_t(std::llround(n.startBeat * 96.0)) + (1ull << 40) : idx;
+            if (hash01(thinSeed, key) >= keep) continue;
+        }
+        int pitch = n.pitch + 12 * st.octaveShift;
+        if (n.part == Part::Bass) pitch = std::max(pitch, 24);  // keep bass audible
+        if (pitch < 0 || pitch > 127) continue;
+        const double shift = swingShift(n.startBeat, swing);
+        double start = n.startBeat + shift;
+        double len = std::max(0.02, n.lengthBeats - shift);
+        if (start >= loopLen) continue;
+        len = std::min(len, loopLen - start + n.lengthBeats);  // may ring over the seam
+        const int vel = std::clamp(int(std::lround(double(n.velocity) * velScale)), 1, 127);
+        snap.notes.push_back({pitch, start, len, vel, n.part});
+    }
+    std::stable_sort(snap.notes.begin(), snap.notes.end(),
+                     [](const PlayNote& a, const PlayNote& b) { return a.startBeat < b.startBeat; });
+    return snap;
+}
+
+// Plays a snapshot in a loop. Feed it consecutive beat ranges; it emits note-on
+// and note-off events with their absolute beat position, in time order per call
+// (offs before ons at the same position). Real-time safe.
+class Sequencer {
+public:
+    struct Event {
+        double beat;   // absolute (host PPQ or internal clock)
+        int pitch;
+        int velocity;  // 0 for note-off
+        Part part;
+        bool on;
+    };
+
+    static constexpr int kMaxActive = 512;
+
+    // Emits note-offs for every sounding note at `beat`.
+    template <class Emit>
+    void allNotesOff(double beat, Emit&& emit) {
+        for (int i = 0; i < numActive_; ++i)
+            emit(Event{beat, active_[size_t(i)].pitch, 0, active_[size_t(i)].part, false});
+        numActive_ = 0;
+        expectedNext_ = -1.0;
+    }
+
+    int activeCount() const { return numActive_; }
+
+    // Plays [beatStart, beatEnd). A jump in the clock (seek, loop in the DAW)
+    // ends all sounding notes first.
+    template <class Emit>
+    void process(double beatStart, double beatEnd, const PlaySnapshot& snap, Emit&& emit) {
+        if (beatEnd <= beatStart) return;
+        if (expectedNext_ >= 0.0 && std::abs(beatStart - expectedNext_) > 1e-3) allNotesOff(beatStart, emit);
+        expectedNext_ = beatEnd;
+
+        const double len = snap.loopLengthBeats;
+        const double from = std::max(0.0, beatStart);
+        if (len <= 0.0 || snap.notes.empty() || beatEnd <= from) {
+            releaseEndingBefore(beatEnd, emit);
+            return;
+        }
+
+        double loopStart = std::floor(from / len) * len;
+        for (; loopStart < beatEnd; loopStart += len) {
+            const double a = std::max(from, loopStart) - loopStart;
+            const double b = std::min(beatEnd, loopStart + len) - loopStart;
+            auto it = std::lower_bound(snap.notes.begin(), snap.notes.end(), a,
+                                       [](const PlayNote& n, double v) { return n.startBeat < v; });
+            for (; it != snap.notes.end() && it->startBeat < b; ++it) {
+                const double at = loopStart + it->startBeat;
+                releaseEndingBefore(at + 1e-9, emit);  // keep time order
+                startNote(at, *it, emit);
+            }
+        }
+        releaseEndingBefore(beatEnd, emit);
+    }
+
+private:
+    struct Active {
+        int pitch;
+        Part part;
+        double endBeat;
+    };
+
+    template <class Emit>
+    void releaseEndingBefore(double beat, Emit&& emit) {
+        // Release in time order (small list, simple selection).
+        for (;;) {
+            int best = -1;
+            for (int i = 0; i < numActive_; ++i)
+                if (active_[size_t(i)].endBeat < beat && (best < 0 || active_[size_t(i)].endBeat < active_[size_t(best)].endBeat))
+                    best = i;
+            if (best < 0) return;
+            const Active a = active_[size_t(best)];
+            emit(Event{a.endBeat, a.pitch, 0, a.part, false});
+            removeAt(best);
+        }
+    }
+
+    template <class Emit>
+    void startNote(double at, const PlayNote& n, Emit&& emit) {
+        // Same pitch on the same layer still sounding: end it first (retrigger).
+        for (int i = 0; i < numActive_; ++i) {
+            if (active_[size_t(i)].pitch == n.pitch && active_[size_t(i)].part == n.part) {
+                emit(Event{at, n.pitch, 0, n.part, false});
+                removeAt(i);
+                break;
+            }
+        }
+        if (numActive_ >= kMaxActive) {  // steal the oldest
+            emit(Event{at, active_[0].pitch, 0, active_[0].part, false});
+            removeAt(0);
+        }
+        emit(Event{at, n.pitch, n.velocity, n.part, true});
+        active_[size_t(numActive_++)] = Active{n.pitch, n.part, at + n.lengthBeats};
+    }
+
+    void removeAt(int i) {
+        for (int k = i; k + 1 < numActive_; ++k) active_[size_t(k)] = active_[size_t(k) + 1];
+        --numActive_;
+    }
+
+    std::array<Active, kMaxActive> active_{};
+    int numActive_ = 0;
+    double expectedNext_ = -1.0;
+};
+
+}  // namespace keimling

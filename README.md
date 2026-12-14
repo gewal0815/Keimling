@@ -1,4 +1,11 @@
-# Keimling chord engine (v0.1, standalone)
+# Keimling (v0.1)
+
+DNA-driven chord and arrangement generator. Header-only C++17 engine plus a JUCE
+plugin (VST3 + Standalone on Windows, VST3 + AU + Standalone on macOS).
+Plugin: see [docs/plugin.md](docs/plugin.md). Seeds: see [docs/seeds.md](docs/seeds.md).
+Builds for Windows and macOS: GitHub Actions -> "Build" workflow -> artifacts.
+
+## Chord engine
 
 Header-only C++17, no dependencies. Builds with MSVC (Windows), Apple Clang (macOS), GCC/Clang.
 
@@ -18,3 +25,4 @@ Header-only C++17, no dependencies. Builds with MSVC (Windows), Apple Clang (mac
 
 ## Build & test
     cmake -S . -B build && cmake --build build && ctest --test-dir build
+Plugin: add `-DKEIMLING_BUILD_PLUGIN=ON` (downloads JUCE).
