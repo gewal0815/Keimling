@@ -24,7 +24,7 @@ public:
         view.setViewedComponent (&selector, false);
         view.setScrollBarsShown (true, false);
         addAndMakeVisible (view);
-        setSize (640, 720);
+        setSize (640, 620);
         timerCallback();
         startTimerHz (4);
     }

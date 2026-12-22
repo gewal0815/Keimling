@@ -437,6 +437,7 @@ else{const b=el('button','pri',t.inst===3?'Keimling öffnen':'Plugin-Fenster öf
 head.append(el('span','mut',t.inst===3?'Keimling: Akkorde, Phasen und Klang-DNA':(t.pluginName||'VST3')),b);pane.append(head);
 pane.append(el('div','mut','Parameter als Drehregler: Rechtsklick zum MIDI-Lernen oder für ein Makro. Bewegungen während der Aufnahme werden als Automation gespeichert.'));
 const ks=el('div','knobs');ks.style.marginTop='6px';pane.append(ks);paramKnobs(ks,{id:t.id},'t:'+t.id+'.pp.')}
+if(t.inst===4)return;
 const kb=el('div');kb.id='kb';pane.append(el('div','mut','Klaviatur spielt die gewählte Spur'),kb);buildKb()}
 async function paramKnobs(box,who,prefix){const ps=await call('pluginParams',who);box.innerHTML='';if(!Array.isArray(ps)){box.append(el('div','mut','Plugin nicht geladen.'));return}
 if(!ps.length)box.append(el('div','mut','Dieses Plugin meldet keine Parameter.'));
