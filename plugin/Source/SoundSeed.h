@@ -31,7 +31,7 @@ Genome patchAt (const Genome& genes, const std::array<bool, NG>& locks,
 // (semitones, fine tuning, pitch modulation, FM depth) stays near `base`, whatever would
 // swallow the tone (high-pass far up, tiny oscillator level) is held back. Cheap, also for
 // the audio thread. Values that `base` already has are never touched.
-Genome inTune (const Genome& base, const Genome& changed);
+Genome inTune (const Genome& base, const Genome& changed, const std::array<bool, NG>& locks = {});   // locked genes stay as in base
 
 juce::var seedToVar (const Seed&);
 bool seedFromVar (const juce::var&, Seed&);           // fehlende Gene bekommen ihren Grundwert

@@ -59,17 +59,17 @@ Branches makeBranches (juce::uint32 branchSeed)
 
 Genome patchAt (const Genome& genes, const std::array<bool, NG>& locks, const Branches& br, int branch, float t)
 {
-    if (branch < 0 || branch >= numBranches) return genes;
+    if (branch < 0 || branch >= numBranches || t <= 0.0f) return genes;
     t = juce::jlimit (0.0f, 1.0f, t);
     const float k = std::pow (t, 1.5f) * 1.3f;
     Genome out = genes;
     for (int i = 0; i < NG; ++i)
         if (! locks[(size_t) i])
             out[(size_t) i] = fold01 (genes[(size_t) i] + br[(size_t) branch].d[(size_t) i] * k);
-    return inTune (genes, out);
+    return inTune (genes, out, locks);
 }
 
-Genome inTune (const Genome& base, const Genome& changed)
+Genome inTune (const Genome& base, const Genome& changed, const std::array<bool, NG>& locks)
 {
     Genome g = changed;
     const auto& d = geneDefs();
@@ -133,6 +133,8 @@ Genome inTune (const Genome& base, const Genome& changed)
     most (AA, 1.0f);
     most (L1A, 0.6f);
     most (L1C, 1.6f);
+    for (size_t i = 0; i < g.size(); ++i)
+        if (locks[i]) g[i] = base[i];
     return g;
 }
 
