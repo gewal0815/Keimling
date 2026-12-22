@@ -162,6 +162,7 @@ void KeimlingProcessor::updatePatches(const LiveSlot& ls, int slot, int stage) {
         Genome g = ls.hasSound[s] ? ls.sound[s] : own;
         if (const auto& ob = ls.onBranch[s]; bound && ob.branch >= 0)
             g = patchAt(base, audioCopy.locks, audioCopy.br, ob.branch, ob.growth);
+        else if (bound && ls.grown[s].on) g = grownSound(ls.grown[s], base);
         if (s < size_t(kLayers)) g[F1C] = juce::jlimit(0.0f, 1.0f, g[F1C] + bright);
         for (size_t m = 0; m < size_t(numMacros); ++m) {
             const float v = pMacro[m]->load();
@@ -297,6 +298,7 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const bool run = ls != nullptr && (hostPlaying || pPlay->load() > 0.5f);
     const bool ownLoop = !(track && hostPlaying);  // on a track the button only previews while the song stands
     hostPlaying_.store(hostPlaying);
+    songBpm_.store(float(bpm));
     const double beatsPerSample = bpm / 60.0 / sampleRate_;
     double start = 0.0;
     const int transpose = int(pTranspose->load());
@@ -513,6 +515,9 @@ void KeimlingProcessor::rebuildSlot(int slot) {
             // For a slot the parameters do not stand for; the active one follows the genes live.
             ls->hasSound[i] = true;
             ls->sound[i] = patchAt(ls->genes, snd.locks, makeBranches(snd.branchSeed), ob.branch, ob.growth);
+        } else if (ls->grown[i] = parseGrown(s.layerSounds[i]); ls->grown[i].on) {
+            ls->hasSound[i] = true;
+            ls->sound[i] = grownSound(ls->grown[i], ls->genes);
         }
     const auto kb = keimling::Arranger::keyboardChords(keimling::playGenome(s, s.currentStage));
     for (size_t k = 0; k < 12; ++k) {
@@ -554,6 +559,9 @@ void KeimlingProcessor::evenOutBranches() {
         if (branch >= 0 && growth > 0.0f) {
             const float db = level(s, patchAt(seed.genes, seed.locks, branches, branch, growth), notes[s]);
             gain = juce::Decibels::decibelsToGain(juce::jlimit(-12.0f, 18.0f, target - db));
+        } else if (ls->grown[s].on) {  // the DNA has moved since it was grown
+            const float db = level(s, grownSound(ls->grown[s], seed.genes), notes[s]);
+            gain = juce::Decibels::decibelsToGain(juce::jlimit(-12.0f, 12.0f, layerLevel(int(s)) - db));
         }
         branchGain_[s].store(gain);
     }

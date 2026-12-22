@@ -27,6 +27,12 @@ Branches makeBranches (juce::uint32 branchSeed);
 Genome patchAt (const Genome& genes, const std::array<bool, NG>& locks,
                 const Branches& br, int branch, float t);  // branch < 0: Samen selbst
 
+// A changed sound that still plays the note it is asked for: whatever moves the pitch
+// (semitones, fine tuning, pitch modulation, FM depth) stays near `base`, whatever would
+// swallow the tone (high-pass far up, tiny oscillator level) is held back. Cheap, also for
+// the audio thread. Values that `base` already has are never touched.
+Genome inTune (const Genome& base, const Genome& changed);
+
 juce::var seedToVar (const Seed&);
 bool seedFromVar (const juce::var&, Seed&);           // fehlende Gene bekommen ihren Grundwert
 bool isValidUuid (const juce::String&);

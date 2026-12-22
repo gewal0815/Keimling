@@ -178,7 +178,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <div class="row"><button class="pri" id="plant">Hier pflanzen</button><button id="regrow">Neue Äste</button><button id="rand">Zufallsklang</button><button id="resetAll">Alles auf Grundwert</button></div>
 </section>
 <section class="card" style="gap:5px"><div id="layers"></div></section></div>
-<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button class="send" title="Schreibt alle Akkorde als MIDI in die Spur, auch über von Hand geänderte Takte">In die Spur</button><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button></div>
+<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button class="send" title="Schreibt alle Akkorde als MIDI in die Spur, auch über von Hand geänderte Takte">In die Spur</button><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button><button id="grow" title="Züchtet neue Klänge für Bass, Pad und Arpeggio aus der DNA. Die Noten bleiben.">Neue Klänge</button><button id="hear" title="Die KI hört sich den Klang an und plant neue Klänge für Bass, Pad und Arpeggio. Jev prüft die Analyse.">KI hört zu</button><button id="report" hidden>Analyse</button></div>
 </div>
 </main>
 <div id="knobs"></div>
@@ -279,14 +279,15 @@ badges().forEach(q=>{x.globalAlpha=heard(q.i)?1:.35;x.fillStyle=NC[q.i];x.stroke
 /* Bass, Pad und Arpeggio als Punkte: auf ihrem Ast, sonst rund um den Samen */
 const NC=['#ffb35c','#7ccf8a','#7fb8ff'],LN=['Bass','Pad','Arpeggio'];let bdrag=-1;
 const onAst=n=>{const m=/^ast:(\d):([\d.]+)$/.exec(n||'');return m?{b:m[1]-1,t:+m[2]}:null};
+const isGrown=n=>/^dna:/.test(n||'');
 const astName=(b,t)=>`ast:${b+1}:${Math.max(.07,Math.min(1,t)).toFixed(2)}`;
-function badges(){if(!H||!S||!S.branches)return[];const at=[];return H.layers.map((n,i)=>{const o=onAst(n);if(!o){if(n)return null;const w=(i*120-90)*Math.PI/180;return{i,x:cx+Math.cos(w)*40,y:cy+Math.sin(w)*40}}
+function badges(){if(!H||!S||!S.branches)return[];const at=[];return H.layers.map((n,i)=>{const o=onAst(n);if(!o){if(n&&!isGrown(n))return null;const w=(i*120-90)*Math.PI/180;return{i,x:cx+Math.cos(w)*40,y:cy+Math.sin(w)*40}}
 let[x,y]=pt(S.branches[o.b],o.t);while(at.some(q=>Math.hypot(q[0]-x,q[1]-y)<16))x+=20;at.push([x,y]);return{i,x,y}}).filter(Boolean)}
 const setLayer=(i,n)=>{H.layers[i]=n;tq('ly'+i,'h.layer',{i,name:n},r=>{if(bdrag<0)applyH(r)})};
 function pick(e){const r=gc.getBoundingClientRect(),dx=e.clientX-r.left-cx,dy=e.clientY-r.top-cy,t=Math.min(1,Math.hypot(dx,dy)/RR);
 if(t<.07)return{b:-1,t:0};const th=Math.atan2(dy,dx);let bb=0,bd=9;
 (S.branches||[]).forEach((B,i)=>{const d=Math.abs(((th-ang(B,t))%(2*Math.PI)+3*Math.PI)%(2*Math.PI)-Math.PI);if(d<bd){bd=d;bb=i}});return{b:bb,t}}
-function hint(){const s=S&&S.sel;if(bdrag>=0){const o=onAst(H.layers[bdrag]);$('ghint').textContent=LN[bdrag]+(o?` wächst auf Ast ${o.b+1} bei ${Math.round(o.t*100)} %`:' spielt den Klang des Samens');return}$('ghint').textContent=!s||s.b<0?'Samen ausgewählt. Vom Samen nach außen ziehen, um Mutationen zu hören. Die Punkte für Bass, Pad und Arpeggio lassen sich auf Äste ziehen.':`Ast ${s.b+1} · ${Math.round(s.t*100)} % Wachstum. Doppelklick oder „Hier pflanzen“ macht daraus den neuen Samen.`}
+function hint(){const s=S&&S.sel;if(bdrag>=0){const o=onAst(H.layers[bdrag]);$('ghint').textContent=LN[bdrag]+(o?` wächst auf Ast ${o.b+1} bei ${Math.round(o.t*100)} %`:(isGrown(H.layers[bdrag])?' ist aus der DNA gewachsen':' spielt den Klang des Samens'));return}$('ghint').textContent=!s||s.b<0?'Samen ausgewählt. Vom Samen nach außen ziehen, um Mutationen zu hören. Die Punkte für Bass, Pad und Arpeggio lassen sich auf Äste ziehen.':`Ast ${s.b+1} · ${Math.round(s.t*100)} % Wachstum. Doppelklick oder „Hier pflanzen“ macht daraus den neuen Samen.`}
 let gdown=false,lt=-1,lb=-2,last=60;
 function choose(s){S.sel=s;if(s.b>=0)ex[s.b]=Math.max(ex[s.b],s.t);call('select',s);ui()}
 function preview(){call('noteOff',{n:last}).then(()=>call('noteOn',{n:last,v:.8}));pulse=1}
@@ -495,16 +496,19 @@ $('barq').onclick=e=>{const b=e.target.closest('[data-v]');if(b)setH('loopBars',
 /* Mit Schlüssel fragt Keimling die KI, die Antwort kommt später; ohne sie gibt es sofort eine eigene Variation */
 const askAi=(cmd,done)=>()=>{if(H&&H.ai&&H.ai.busy){hrun('h.kiStop');return}hrun(cmd,{ai:true}).then(r=>{if(r&&r.ai&&!r.ai.busy&&done)toast(done)})};
 $('var').onclick=askAi('h.variation');
-$('rnd').onclick=askAi('h.randomGenes','Harmonie-Gene gewürfelt');
+$('rnd').onclick=askAi('h.randomGenes','Harmonie-Gene und Klänge gewürfelt');
+$('hear').onclick=askAi('h.grow','Ohne KI-Schlüssel: Klänge direkt aus der DNA gewachsen. Schlüssel eintragen unter Mehr, KI.');
+$('report').onclick=()=>{const r=H&&H.ai&&H.ai.report;if(r)openPop($('report'),p=>{p.style.width='420px';p.append(el('b',{textContent:'Was die KI gehört hat'}),...r.layers.map((x,i)=>el('div',{className:'note'},el('b',{textContent:LN[i]+': '}),x.heard+(ISSUE[x.issue]?' ('+ISSUE[x.issue]+')':''))),el('div',{textContent:r.text}),el('div',{className:'note',textContent:r.jev<0?'Jev war nicht erreichbar.':'Jev hält die Analyse zu '+pct(r.jev)+' für stimmig.'}))})};
+const ISSUE={'too quiet':'zu leise','too loud':'zu laut','too dull':'zu dumpf','too harsh':'zu scharf','muddy':'matschig','lifeless':'leblos','noisy':'verrauscht','out of tune':'verstimmt','does not fit':'passt nicht'};
 let aiN=null;
-function drawAi(){const a=H.ai;if(!a)return;for(const [id,t] of [['var','Neue Variation'],['rnd','Gene würfeln']]){const b=$(id);b.classList.toggle('busy',a.busy);if(b.dataset.t==null)b.dataset.t=b.title;b.title=a.busy?'Klick bricht ab':b.dataset.t;const x=a.busy?'KI denkt …':t;if(b.textContent!==x)b.textContent=x}
+function drawAi(){const a=H.ai;if(!a)return;$('report').hidden=!a.report;for(const [id,t] of [['var','Neue Variation'],['rnd','Gene würfeln'],['hear','KI hört zu']]){const b=$(id);b.classList.toggle('busy',a.busy);if(b.dataset.t==null)b.dataset.t=b.title;b.title=a.busy?'Klick bricht ab':b.dataset.t;const x=a.busy?(a.listen?'KI hört zu …':'KI denkt …'):t;if(b.textContent!==x)b.textContent=x}
 if(aiN!==null&&a.n!==aiN&&a.note)toast(a.note,a.note.length>40?5000:2500);aiN=a.n}
 function kiPop(){const m=$('more');openPop(m,p=>{p.style.width='380px';call('h.ki').then(k=>{if(!k||popFor!==m)return;const build=k=>{p.replaceChildren();
 const inp=el('input',{type:'password',autocomplete:'off',spellcheck:false,placeholder:k.has?'Schlüssel ist gespeichert':'sk-or-…',style:'flex:1;min-width:0'});inp.setAttribute('aria-label','OpenRouter-Schlüssel');
 const save=()=>{const v=inp.value.trim();inp.value='';if(v)call('h.ki',{key:v}).then(r=>{if(!r||!r.saved){toast('Der Schlüssel konnte nicht gespeichert werden');return}build(r);toast('Schlüssel gespeichert, wird geprüft')})};
 inp.onkeydown=e=>{if(e.key==='Enter')save()};
-p.append(el('b',{textContent:'KI für Variationen'}),
-el('div',{className:'note',textContent:'„Neue Variation“ und „Gene würfeln“ fragen ein Sprachmodell über OpenRouter. Keimling und Jev prüfen den Vorschlag, bevor er klingt. Gesendet werden Tonart, Akkorde und Einstellungen, keine Namen und keine Projektdaten.'}),
+p.append(el('b',{textContent:'KI für Variationen und Klänge'}),
+el('div',{className:'note',textContent:'„Neue Variation“ und „Gene würfeln“ fragen ein Sprachmodell über OpenRouter. Keimling und Jev prüfen den Vorschlag, bevor er klingt. „KI hört zu“ schickt sechs Sekunden deines Klangs an Qwen, das ihn anhört. Sonst gehen nur Tonart, Akkorde und Einstellungen hinaus, keine Namen und keine Projektdaten.'}),
 el('div',{className:'row'},inp,el('button',{textContent:'Speichern',onclick:save})),
 el('label',{className:'fld'},el('input',{type:'checkbox',checked:k.on,onchange:e=>call('h.ki',{on:e.target.checked})}),' KI benutzen'),
 el('label',{className:'fld'},'Modell ',el('select',{onchange:e=>call('h.ki',{model:e.target.value})},...k.models.map(x=>el('option',{value:x.id,textContent:x.name,selected:x.id===k.model})))));
@@ -543,10 +547,10 @@ $('gtabs').append(...GTAB.map(([n],i)=>{const b=el('button',{textContent:n});b.d
 $('gtabs').onclick=e=>{const b=e.target.closest('[data-i]');if(b){gt=+b.dataset.i;buildG()}};
 const LID=['lvlBass','lvlPad','lvlArp'];
 /* Woher eine Ebene ihren Klang nimmt: Samen, ein Ast der Pflanze oder ein fertiger Klang */
-function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
+function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('option',{value:'dna',textContent:'Neu aus der DNA'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
 [...new Set(presets.map(p=>p.cat))].forEach(c=>{const g=el('optgroup',{label:c});presets.filter(p=>p.cat===c&&p.cat!=='Init').forEach(p=>g.append(el('option',{value:p.name,textContent:p.name})));if(g.children.length)s.append(g)});
-s.onchange=()=>{const v=s.value,o=onAst(H.layers[i]);hrun('h.layer',{i,name:/^a\d$/.test(v)?astName(+v[1],o?o.t:.6):v})};
-s.up=()=>{const o=onAst(H.layers[i]);s.value=o?'a'+o.b:H.layers[i]};return s}
+s.onchange=()=>{const v=s.value,o=onAst(H.layers[i]);if(v==='dna'){hrun('h.grow',{i});return}hrun('h.layer',{i,name:/^a\d$/.test(v)?astName(+v[1],o?o.t:.6):v})};
+s.up=()=>{const o=onAst(H.layers[i]);const g=isGrown(H.layers[i]);s.options[1].textContent=g?'Aus der DNA gewachsen':'Neu aus der DNA';s.value=o?'a'+o.b:g?'dna':H.layers[i]};return s}
 let lCtl=[];
 /* Stumm und Solo je Ebene. Klick auf den Namen: nur diese hören, noch ein Klick: wieder alle */
 const LP=['Bass','Pad','Arp'],isM=i=>H.p['mute'+LP[i]]>.5,isS=i=>H.p['solo'+LP[i]]>.5,heard=i=>!isM(i)&&(isS(i)||!LP.some((_,k)=>isS(k)));
@@ -567,6 +571,7 @@ lCtl.push(()=>{row.classList.toggle('off',!heard(i));s.up();const o=onAst(H.laye
 row.append(el('span',{className:'bdg',textContent:n[0],style:'background:'+NC[i]}),el('span',{textContent:n}),msBtns(i),s,t,l);box.append(row)})}
 const uiL=()=>{if(H)lCtl.forEach(f=>f())};
 $('var2').onclick=()=>$('var').click();
+$('grow').onclick=()=>hrun('h.grow').then(()=>toast('Bass, Pad und Arpeggio sind neu aus der DNA gewachsen'));
 $('scatter').onclick=()=>hrun('h.scatter').then(()=>toast('Bass, Pad und Arpeggio wachsen auf neuen Ästen'));
 function buildG(){const box=$('gset');box.replaceChildren();gCtl=[];[...$('gtabs').children].forEach((b,i)=>b.classList.toggle('on',i===gt));
 const[,genes,layer]=GTAB[gt];
