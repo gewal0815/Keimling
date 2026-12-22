@@ -284,6 +284,8 @@ static void keimlingTests()
 
 int main (int argc, char** argv)
 {
+    std::setvbuf (stdout, nullptr, _IONBF, 0);       // auch bei einem Absturz ist zu sehen, wie weit der Test kam
+    juce::SystemStats::setApplicationCrashHandler ([] (void*) { std::printf ("ABSTURZ\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8()); });
     juce::ScopedJuceInitialiser_GUI gui;
     keimlingTests();
     audioClipTests();
