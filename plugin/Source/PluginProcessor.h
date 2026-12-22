@@ -80,6 +80,11 @@ public:
     // Starts count from `from`. Transpose is not included, it acts while playing.
     std::vector<TrackNote> trackNotes(double beats, double from = 0.0) const;
     double naturalBeats() const;         // one pass: all phases, or the loop of the chosen phase
+    // The clip that is linked to this Keimling, for display only (not saved). `part`
+    // is -1 for notes without a part. beats = 0: no clip, the page shows its own loop.
+    void showTrackNotes(std::vector<TrackNote> notes, double beats, std::vector<int> editedBars, double startBeat = 0.0);
+    std::function<void()> onSendToTrack; // button "In die Spur": write the whole chord set into the clip
+    std::function<void()> onTransport;   // space bar in the UI: start or stop the song
     // Message thread, shortly after an edit in the UI that changes the notes.
     std::function<void()> onChordsEdited;
 
@@ -100,11 +105,14 @@ private:
     juce::var notesVar(int stage, double from, double to) const;
     juce::var choicesVar(int stage, int bar, int half) const;
     juce::var exportMidi(int stage);
+    juce::var clipChordsVar() const;
+    juce::var clipNotesVar(double from, double to) const;
     void timerCallback() override;
     void markHarmonyDirty() { ++harmonyVersion_; harmonyDirty_.store(true); }
     void rebuildSlot(int slot);
     void edited() { edited_ = true; editTime_ = juce::Time::getMillisecondCounter(); }
     uint64_t noteFingerprint() const;
+    void evenOutBranches();              // branches about as loud as their seed
     void mutateOnLoop(int loops);
     int activeSlot() const;
     void setActiveSlot(int slot);
@@ -182,6 +190,12 @@ private:
     std::atomic<bool> trackMode_{false}, hostPlaying_{false};
     bool edited_ = false;                // the UI changed something, onChordsEdited may be due
     juce::uint32 editTime_ = 0;
+    struct Clip { std::vector<TrackNote> notes; double beats = 0.0, start = 0.0; std::vector<int> edited; int version = 0; };
+    Clip clip_;                          // message thread
+    std::array<std::atomic<float>, kSynths> branchGain_{};      // see evenOutBranches
+    std::array<km::Genome, kSynths + 1> gainFor_{};
+    std::array<float, kSynths + 1> gainDb_{};
+    juce::uint32 gainTime_ = 0;
     uint64_t knownNotes_ = 0;            // fingerprint the host knows
 
     // ---- Parameters ----
@@ -197,6 +211,8 @@ private:
                       *pBend = nullptr;
     std::array<std::atomic<float>*, kSynths> pLevel{};
     std::array<std::atomic<float>*, km::numMacros> pMacro{};
+    std::array<std::atomic<float>*, kLayers> pMute{}, pSolo{};
+    bool layerAudible(size_t layer) const;
 
     // ---- Audio thread ----
     void updatePatches(const LiveSlot&, int slot, int stage);
@@ -211,7 +227,8 @@ private:
     juce::Reverb reverb_;
     int reverbTail_ = 0;
     juce::MidiMessageCollector uiNotes;
-    juce::MidiBuffer generated_, live_in_;
+    juce::MidiBuffer generated_, live_in_, midiOut_;
+    std::array<std::array<bool, 128>, kLayers> outOn_{};        // layer notes the MIDI output holds
     keimling::Sequencer sequencer_;
     std::array<std::array<int8_t, 128>, kLayers> sounding_{};   // written pitch -> transposed pitch
     struct Held { std::array<int8_t, 6> notes{-1, -1, -1, -1, -1, -1}; bool out = false; };
@@ -225,7 +242,7 @@ private:
     int64_t lastLoop_ = -1;
 
     std::atomic<int> pendingLoops_{0};
-    std::atomic<double> loopBeat_{0.0};
+    std::atomic<double> loopBeat_{0.0}, songBeat_{0.0};
     std::atomic<int> playStage_{0}, playBar_{0};
     std::atomic<bool> running_{false};
 

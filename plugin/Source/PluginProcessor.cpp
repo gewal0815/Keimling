@@ -49,15 +49,18 @@ KeimlingProcessor::KeimlingProcessor()
     pKeys = raw("keys");
     pBend = raw("bend");
     pLevel = {raw("lvlBass"), raw("lvlPad"), raw("lvlArp"), raw("lvlKeys")};
+    pMute = {raw("muteBass"), raw("mutePad"), raw("muteArp")};
+    pSolo = {raw("soloBass"), raw("soloPad"), raw("soloArp")};
     for (int i = 0; i < numMacros; ++i) pMacro[size_t(i)] = raw(macroId(i));
     for (int i = 0; i < NG; ++i) geneP_[size_t(i)] = bind(geneId(i));
     for (int i = 0; i < numHarmonyGenes; ++i) harmP_[size_t(i)] = bind(harmonyId(i));
     phaseP_ = bind("phase");
     for (const char* id : {"play", "tempo", "transpose", "density", "reverb", "reverbSize", "keys", "bend",
-                           "lvlBass", "lvlPad", "lvlArp", "lvlKeys"})
+                           "lvlBass", "lvlPad", "lvlArp", "lvlKeys", "muteBass", "mutePad", "muteArp", "soloBass", "soloPad", "soloArp"})
         watched_.push_back(bind(id));
     for (int i = 0; i < numMacros; ++i) watched_.push_back(bind(macroId(i)));
 
+    for (auto& g : branchGain_) g.store(1.0f);
     // Start: every slot has base values; each gets its own variation so the 8
     // slots do not all sound the same. [ANNAHME]
     for (int i = 0; i < kNumSeedSlots; ++i) bank_.seed(i).randomSeed = slotVariation(i);
@@ -103,7 +106,8 @@ void KeimlingProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     for (auto& s : synths_) s.prepare(sampleRate);
     layerBuf_.setSize(2 * kSynths, std::max(1, samplesPerBlock));
     uiNotes.reset(sampleRate);
-    for (auto* b : {&generated_, &live_in_}) b->ensureSize(8192);
+    for (auto& o : outOn_) o.fill(false);
+    for (auto* b : {&generated_, &live_in_, &midiOut_}) b->ensureSize(8192);
     reverb_.setSampleRate(sampleRate);
     reverb_.reset();
     reverbTail_ = 0;
@@ -116,7 +120,7 @@ void KeimlingProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     liveRef_.fill(0);
     for (auto& s : sounding_) s.fill(-1);
     for (auto& s : trackOn_) s.fill(-1);
-    for (size_t i = 0; i < level_.size(); ++i) level_[i] = pLevel[i]->load();
+    for (size_t i = 0; i < level_.size(); ++i) level_[i] = i < size_t(kLayers) && !layerAudible(i) ? 0.0f : pLevel[i]->load() * branchGain_[i].load();
 }
 
 // ===========================================================================
@@ -224,6 +228,14 @@ void KeimlingProcessor::handleLive(const juce::MidiMessage& m, int at, const Liv
         syn.setSustain(false);
         syn.allNotesOff();
     }
+}
+
+// Solo on any layer silences the others; mute wins. Live notes always sound.
+bool KeimlingProcessor::layerAudible(size_t layer) const {
+    if (pMute[layer]->load() > 0.5f) return false;
+    bool anySolo = false;
+    for (auto* s : pSolo) anySolo |= s->load() > 0.5f;
+    return !anySolo || pSolo[layer]->load() > 0.5f;
 }
 
 void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
@@ -335,6 +347,7 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         const auto loop = int64_t(std::floor(end / loopLen));
         if (lastLoop_ >= 0 && loop > lastLoop_ && loop - lastLoop_ <= 4) pendingLoops_ += int(loop - lastLoop_);
         lastLoop_ = loop;
+        songBeat_.store(std::max(0.0, end));
         loopBeat_.store(std::fmod(std::max(0.0, end), loopLen));
     }
     if (ls != nullptr) updatePatches(*ls, slot, stage);
@@ -379,7 +392,8 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     float* mixR = layerBuf_.getWritePointer(1);
     bool any = false;
     for (int s = 0; s < kSynths; ++s) {
-        const float from = level_[size_t(s)], to = pLevel[size_t(s)]->load();
+        const float from = level_[size_t(s)];
+        const float to = s < kLayers && !layerAudible(size_t(s)) ? 0.0f : pLevel[size_t(s)]->load() * branchGain_[size_t(s)].load();
         level_[size_t(s)] = to;
         any |= audible[size_t(s)];
         layerBuf_.applyGainRamp(2 * s, 0, n, from, to);
@@ -413,7 +427,23 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         for (int i = 0; i < n; ++i) outL[i] = 0.5f * (softClip(mixL[i]) + softClip(mixR[i]));
     }
 
-    midi.swapWith(generated_);  // MIDI out: ch 1 bass, 2 pad, 3 arp, 4 one-finger chords
+    // A silenced layer sends no notes either, and what it holds ends now.
+    midiOut_.clear();
+    for (size_t s = 0; s < size_t(kLayers); ++s)
+        if (!layerAudible(s))
+            for (size_t p = 0; p < 128; ++p)
+                if (std::exchange(outOn_[s][p], false)) midiOut_.addEvent(juce::MidiMessage::noteOff(int(s) + 1, int(p)), 0);
+    for (const auto meta : generated_) {
+        const auto m = meta.getMessage();
+        if (m.isNoteOnOrOff() && m.getChannel() <= kLayers) {
+            const auto s = size_t(m.getChannel() - 1);
+            auto& held = outOn_[s][size_t(m.getNoteNumber())];
+            if (m.isNoteOn() ? !layerAudible(s) : !held) continue;
+            held = m.isNoteOn();
+        }
+        midiOut_.addEvent(m, meta.samplePosition);
+    }
+    midi.swapWith(midiOut_);  // MIDI out: ch 1 bass, 2 pad, 3 arp, 4 one-finger chords
 }
 
 // ===========================================================================
@@ -435,6 +465,7 @@ void KeimlingProcessor::timerCallback() {
         }
     if (harmonyDirty_.exchange(false)) rebuildSlot(activeSlot());
 
+    evenOutBranches();
     if (trackMode() && hostPlaying_.load() && pPlay->load() > 0.5f) setParam("play", 0.0f);  // the preview ends with the song start
 
     // Tell the arrangement about new notes once a movement has come to rest.
@@ -494,11 +525,51 @@ void KeimlingProcessor::rebuildSlot(int slot) {
     if (old) retired_.push_back(std::move(old));
 }
 
+// Mutation changes the loudness by up to 60 dB, so many places of the plant were as
+// good as silent. Each sound on a branch is measured and brought near the loudness of
+// the seed. [ANNAHME] At most +18 / -12 dB, so quiet characters stay a little quieter.
+void KeimlingProcessor::evenOutBranches() {
+    const auto now = juce::Time::getMillisecondCounter();
+    if (isNonRealtime() || now - gainTime_ < 120 || boundSlot_.load() != soundSlot_) return;
+    const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
+    if (!ls) return;
+    static constexpr int notes[kSynths] = {41, 62, 76, 62};
+    int measured = 0;
+    auto level = [&](size_t i, const Genome& g, int note) {
+        if (gainFor_[i] != g) {
+            gainFor_[i] = g;
+            gainDb_[i] = soundLevel(g, note);
+            ++measured;
+        }
+        return gainDb_[i];
+    };
+    const float target = level(size_t(kSynths), seed.genes, 62);
+    for (size_t s = 0; s < size_t(kSynths); ++s) {
+        int branch = selBranch();
+        float growth = selGrowth();
+        if (ls->onBranch[s].branch >= 0) { branch = ls->onBranch[s].branch; growth = ls->onBranch[s].growth; }
+        else if (ls->hasSound[s]) branch = -1;
+        float gain = 1.0f;
+        if (branch >= 0 && growth > 0.0f) {
+            const float db = level(s, patchAt(seed.genes, seed.locks, branches, branch, growth), notes[s]);
+            gain = juce::Decibels::decibelsToGain(juce::jlimit(-12.0f, 18.0f, target - db));
+        }
+        branchGain_[s].store(gain);
+    }
+    if (measured > 0) gainTime_ = now;
+}
+
 // ---------------------------------------------------------------------------
 // Keimling on a track of the arrangement
 // ---------------------------------------------------------------------------
 void KeimlingProcessor::setTrackMode(bool on) {
     if (trackMode_.exchange(on) != on) ++harmonyVersion_;
+}
+
+void KeimlingProcessor::showTrackNotes(std::vector<TrackNote> notes, double beats, std::vector<int> editedBars, double startBeat) {
+    std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    clip_ = {std::move(notes), std::max(0.0, beats), startBeat, std::move(editedBars), clip_.version + 1};
+    ++harmonyVersion_;
 }
 
 double KeimlingProcessor::naturalBeats() const {

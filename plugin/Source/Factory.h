@@ -28,4 +28,7 @@ keimling::Seed makeFactorySeed (const FactorySeed&);
 
 // Werks-Klang für eine Ebene (0 Bass, 1 Pad, 2 Arpeggio), auf gemeinsame Lautheit gebracht. nullptr = unbekannt.
 const Genome* balancedSound (const std::string& name, int layer);
+
+// Lautheit eines Klangs bei einer gehaltenen Note in dB (lautestes Drittel einer Sekunde). Kostet einige ms.
+float soundLevel (const Genome&, int note);
 } // namespace km

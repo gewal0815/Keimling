@@ -36,13 +36,17 @@ body.akk #vA{display:grid;grid-template-rows:minmax(0,1.05fr) minmax(0,1fr)}
 body.plt #vS{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
 .side{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:12px;min-height:0}
 /* Ebenen auf den Ästen */
-.ly{display:grid;grid-template-columns:22px 62px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:13px;min-height:30px}
+.ly{display:grid;grid-template-columns:22px 60px 54px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:13px;min-height:30px}
 .ly select{min-height:28px}
 .ly.h{min-height:0;color:var(--mut);font-size:12px}
 .bdg{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#0b1610;font-weight:700;font-size:12px}
 .strip{grid-column:1/-1;display:flex;gap:8px;align-items:center}
 #mini{position:relative;flex:1;height:50px;overflow-x:auto;overflow-y:hidden;border-radius:10px;background:#0f1f17;scrollbar-width:none}
 #mini>div{position:relative;height:50px}
+.ms{display:inline-flex;gap:3px;flex:none}.ms button{min-height:24px;width:25px;padding:0;font-size:12px;font-weight:700;border-radius:6px}
+.ms button.m.on{background:#e2574c;border-color:#e2574c;color:#fff}.ms button.s.on{background:#ffd24a;border-color:#ffd24a;color:#241a00}
+.pick{display:inline-flex;align-items:center;gap:5px}.pick .nm2{min-height:26px;padding:0 9px;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.pick .nm2 i{width:10px;height:10px;border-radius:2px}.pick .nm2.on{border-color:#ffd24a}.off .nm2,.ly.off>.bdg,.ly.off>span:nth-child(2){opacity:.4}
 #trk{color:var(--c0);font-size:13px}#trk:empty{display:none}
 /* Akkordspur */
 .fld{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut)}
@@ -53,6 +57,7 @@ body.plt #vS{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);g
 .tile:hover{background:#367249}
 .tile small{font-size:11px;font-weight:400;color:#b9d6c1}
 .tile.fix{background:#5b4420;border-color:#c98f3f}.tile.fix small{color:#efd3a6}
+.tile.ed{background:#23415f;border-color:#7fb8ff}.tile.ed small{color:#bcd8f7}
 .tile.play{outline:2px solid var(--acc);outline-offset:-2px}
 .tile.sel{box-shadow:0 0 0 2px var(--ink) inset}
 .tile.thin{padding:0 3px;font-size:12px}
@@ -150,7 +155,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <button id="lockall">Alle festhalten</button>
 </div>
 <div id="lane"><div id="tiles"></div><canvas id="roll"></canvas></div>
-<div class="row note" style="gap:4px 14px"><span id="laneinfo"></span><span class="sp"></span><button id="midi" style="min-height:26px;font-size:13px" title="Schreibt einen Durchlauf als MIDI-Datei mit je einer Spur für Bass, Pad und Arpeggio">MIDI-Datei</button><span><i style="color:var(--c0)">■</i> Bass</span><span><i style="color:var(--c1)">■</i> Pad</span><span><i style="color:var(--c2)">■</i> Arpeggio</span></div>
+<div class="row note" style="gap:4px 14px"><span id="laneinfo"></span><span class="sp"></span><button class="send" title="Schreibt alle Akkorde als MIDI in die Spur, auch über von Hand geänderte Takte">In die Spur</button><button id="midi" style="min-height:26px;font-size:13px" title="Schreibt einen Durchlauf als MIDI-Datei mit je einer Spur für Bass, Pad und Arpeggio">MIDI-Datei</button><span class="row" id="picks" style="gap:4px 12px"></span></div>
 </section>
 <div class="low">
 <section class="card">
@@ -173,7 +178,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <div class="row"><button class="pri" id="plant">Hier pflanzen</button><button id="regrow">Neue Äste</button><button id="rand">Zufallsklang</button><button id="resetAll">Alles auf Grundwert</button></div>
 </section>
 <section class="card" style="gap:5px"><div id="layers"></div></section></div>
-<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button></div>
+<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button class="send" title="Schreibt alle Akkorde als MIDI in die Spur, auch über von Hand geänderte Takte">In die Spur</button><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button></div>
 </div>
 </main>
 <div id="knobs"></div>
@@ -222,7 +227,7 @@ const s={busy:true,next:null};qs.set(key,s);
 const go=(c,a,d)=>call(c,a).then(r=>{if(s.next){const n=s.next;s.next=null;go(...n)}else{s.busy=false;if(d)d(r)}});go(cmd,args,done)}
 let mode='plt';
 /* Rückgängig gilt für das, was zuletzt geändert wurde: Klang oder Harmonie */
-let last2='h';const SCMD=new Set(['gesture','lock','plant','regrow','random','resetGene','resetAll','new','preset','lib.load','import']),HSKIP=new Set(['h.state','h.chords','h.notes','h.choices','h.info','h.geneText','h.midi','h.reveal','h.param','h.macro','h.save','h.list','h.undo','h.redo','h.dup']);
+let last2='h';const SCMD=new Set(['gesture','lock','plant','regrow','random','resetGene','resetAll','new','preset','lib.load','import']),HSKIP=new Set(['h.state','h.chords','h.notes','h.choices','h.info','h.geneText','h.midi','h.reveal','h.param','h.macro','h.save','h.list','h.undo','h.redo','h.dup','h.transport','h.send','h.clipChords','h.clipNotes']);
 
 /* ---------- Klang-Zustand ---------- */
 let S=null,brSeed=null,defs=[],group=0,hov=-1,dragging=false,pendingState=null;
@@ -270,7 +275,7 @@ const g=S.genes,r=20+pulse*10,gr=x.createRadialGradient(cx,cy,2,cx,cy,r*1.8);gr.
 x.fillStyle=gr;x.beginPath();x.arc(cx,cy,r*1.8,0,7);x.fill();x.fillStyle='#f4e9c8';x.beginPath();x.ellipse(cx,cy,9,13,.5,0,7);x.fill();
 x.strokeStyle='#ff7a59';x.lineWidth=2.5;x.beginPath();const sb=S.sel?S.sel.b:-1;
 if(sb<0||!S.branches[sb])x.arc(cx,cy,26,0,7);else{const[a,b]=pt(S.branches[sb],S.sel.t);x.arc(a,b,12,0,7)}x.stroke();
-badges().forEach(q=>{x.fillStyle=NC[q.i];x.strokeStyle='#0b1610';x.lineWidth=2;x.beginPath();x.arc(q.x,q.y,bdrag===q.i?14:11,0,7);x.fill();x.stroke();x.fillStyle='#0b1610';x.font='bold 13px system-ui';x.textBaseline='middle';x.fillText(LN[q.i][0],q.x,q.y+.5);x.textBaseline='alphabetic'})}
+badges().forEach(q=>{x.globalAlpha=heard(q.i)?1:.35;x.fillStyle=NC[q.i];x.strokeStyle='#0b1610';x.lineWidth=2;x.beginPath();x.arc(q.x,q.y,bdrag===q.i?14:11,0,7);x.fill();x.stroke();x.fillStyle='#0b1610';x.font='bold 13px system-ui';x.textBaseline='middle';x.fillText(LN[q.i][0],q.x,q.y+.5);x.textBaseline='alphabetic';x.globalAlpha=1})}
 /* Bass, Pad und Arpeggio als Punkte: auf ihrem Ast, sonst rund um den Samen */
 const NC=['#ffb35c','#7ccf8a','#7fb8ff'],LN=['Bass','Pad','Arpeggio'];let bdrag=-1;
 const onAst=n=>{const m=/^ast:(\d):([\d.]+)$/.exec(n||'');return m?{b:m[1]-1,t:+m[2]}:null};
@@ -353,7 +358,7 @@ async function copy(t,what){try{await navigator.clipboard.writeText(t);toast(wha
 addEventListener('keydown',e=>{if(e.key==='Escape'){closePop();document.querySelectorAll('.dlg.open').forEach(d=>d.classList.remove('open'));return}
 if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.type!=='range')return;const z=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
 if(z&&k==='z'){e.preventDefault();(e.shiftKey?$('redo'):$('undo')).click()}else if(z&&k==='y'){e.preventDefault();$('redo').click()}else if(z&&k==='s'){e.preventDefault();$('save').click()}
-else if(e.code==='Space'&&!z&&e.target.tagName!=='BUTTON'){e.preventDefault();$('playb').click()}});
+else if(e.code==='Space'&&!z&&e.target.tagName!=='BUTTON'){e.preventDefault();if(H&&H.track)call('h.transport').then(r=>{if(!r)$('playb').click()});else $('playb').click()}});
 
 /* ---------- Kleines Fenster (Akkordwahl, Makro, Menü) ---------- */
 let popFor=null;
@@ -489,6 +494,7 @@ $('barq').onclick=e=>{const b=e.target.closest('[data-v]');if(b)setH('loopBars',
 $('var').onclick=()=>hrun('h.variation');
 $('rnd').onclick=()=>hrun('h.randomGenes').then(()=>toast('Harmonie-Gene gewürfelt'));
 $('lockall').onclick=()=>hrun(H&&H.fixed?'h.unlockAll':'h.lockAll',{s:shown()});
+document.querySelectorAll('.send').forEach(b=>b.onclick=()=>call('h.send').then(r=>toast(r?'Akkorde stehen als MIDI in der Spur':'Keine Spur verbunden')));
 $('midi').onclick=()=>call('h.midi',{s:shown()}).then(f=>{if(f){toast('Gespeichert: '+f.split(/[\\/]/).pop());call('h.reveal',{path:f})}else toast('MIDI-Datei konnte nicht geschrieben werden')});
 /* Phasen: Reiter wählen, was man bearbeitet; der Punkt zeigt, was spielt */
 $('stages').append(...STG.map((n,i)=>{const b=el('button',{},n,el('span',{className:'dot'}));b.dataset.i=i;return b}));
@@ -525,13 +531,23 @@ function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('opt
 s.onchange=()=>{const v=s.value,o=onAst(H.layers[i]);hrun('h.layer',{i,name:/^a\d$/.test(v)?astName(+v[1],o?o.t:.6):v})};
 s.up=()=>{const o=onAst(H.layers[i]);s.value=o?'a'+o.b:H.layers[i]};return s}
 let lCtl=[];
-function buildL(){const box=$('layers');lCtl=[];box.replaceChildren(el('div',{className:'ly h'},el('span'),el('span',{textContent:'Ebene'}),el('span',{textContent:'Klang'}),el('span',{textContent:'Tiefe am Ast'}),el('span',{textContent:'Pegel'})));
-LN.forEach((n,i)=>{const s=layerSel(i),t=el('input',{type:'range',min:.07,max:1,step:.01,ariaLabel:n+' Tiefe am Ast'}),l=el('input',{type:'range',min:0,max:1,step:.01,ariaLabel:n+' Pegel'});
+/* Stumm und Solo je Ebene. Klick auf den Namen: nur diese hören, noch ein Klick: wieder alle */
+const LP=['Bass','Pad','Arp'],isM=i=>H.p['mute'+LP[i]]>.5,isS=i=>H.p['solo'+LP[i]]>.5,heard=i=>!isM(i)&&(isS(i)||!LP.some((_,k)=>isS(k)));
+const setP=(id,v)=>{if((H.p[id]>.5)!==v)param(id,v?1:0,true)};
+const msCtl=[];
+function msBtns(i){const m=el('button',{className:'m',textContent:'M',title:LN[i]+' stumm',ariaLabel:LN[i]+' stumm',onclick:()=>{setP('mute'+LP[i],!isM(i));uiMS()}}),s=el('button',{className:'s',textContent:'S',title:LN[i]+' solo',ariaLabel:LN[i]+' solo',onclick:()=>{setP('solo'+LP[i],!isS(i));uiMS()}});
+msCtl.push(()=>{m.classList.toggle('on',isM(i));s.classList.toggle('on',isS(i));m.ariaPressed=isM(i);s.ariaPressed=isS(i)});return el('span',{className:'ms'},m,s)}
+function only(i){const was=heard(i)&&LP.every((_,k)=>k===i||!heard(k));LP.forEach((_,k)=>{setP('solo'+LP[k],!was&&k===i);if(k===i||was)setP('mute'+LP[k],false)});uiMS()}
+LN.forEach((n,i)=>{const b=el('button',{className:'nm2',title:'Nur '+n+' hören, noch ein Klick: wieder alle',onclick:()=>only(i)},el('i',{style:'background:'+NC[i]}),n),w=el('span',{className:'pick'},b,msBtns(i));
+msCtl.push(()=>{w.classList.toggle('off',!heard(i));b.classList.toggle('on',isS(i))});$('picks').append(w)});
+const uiMS=()=>{if(H){msCtl.forEach(f=>f());uiL()}};
+function buildL(){const box=$('layers');lCtl=[];box.replaceChildren(el('div',{className:'ly h'},el('span'),el('span',{textContent:'Ebene'}),el('span'),el('span',{textContent:'Klang'}),el('span',{textContent:'Tiefe am Ast'}),el('span',{textContent:'Pegel'})));
+LN.forEach((n,i)=>{const row=el('div',{className:'ly'}),s=layerSel(i),t=el('input',{type:'range',min:.07,max:1,step:.01,ariaLabel:n+' Tiefe am Ast'}),l=el('input',{type:'range',min:0,max:1,step:.01,ariaLabel:n+' Pegel'});
 t.oninput=()=>{const o=onAst(H.layers[i]);if(o){ex[o.b]=Math.max(ex[o.b],+t.value);setLayer(i,astName(o.b,+t.value))}};
 l.oninput=()=>param(LID[i],+l.value);l.onchange=()=>param(LID[i],+l.value,true);
 const held={};[t,l].forEach(q=>{q.addEventListener('pointerdown',()=>held.q=q);q.addEventListener('pointerup',()=>held.q=null);q.addEventListener('pointercancel',()=>held.q=null)});
-lCtl.push(()=>{s.up();const o=onAst(H.layers[i]);t.disabled=!o;t.style.opacity=o?1:.25;if(held.q!==t)t.value=o?o.t:.07;if(held.q!==l)l.value=H.p[LID[i]];if(o)ex[o.b]=Math.max(ex[o.b],o.t)});
-box.append(el('div',{className:'ly'},el('span',{className:'bdg',textContent:n[0],style:'background:'+NC[i]}),el('span',{textContent:n}),s,t,l))})}
+lCtl.push(()=>{row.classList.toggle('off',!heard(i));s.up();const o=onAst(H.layers[i]);t.disabled=!o;t.style.opacity=o?1:.25;if(held.q!==t)t.value=o?o.t:.07;if(held.q!==l)l.value=H.p[LID[i]];if(o)ex[o.b]=Math.max(ex[o.b],o.t)});
+row.append(el('span',{className:'bdg',textContent:n[0],style:'background:'+NC[i]}),el('span',{textContent:n}),msBtns(i),s,t,l);box.append(row)})}
 const uiL=()=>{if(H)lCtl.forEach(f=>f())};
 $('var2').onclick=()=>$('var').click();
 $('scatter').onclick=()=>hrun('h.scatter').then(()=>toast('Bass, Pad und Arpeggio wachsen auf neuen Ästen'));
@@ -553,9 +569,9 @@ function uiH(){if(!H)return;head();
 const st=H.stages[ES];
 if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.scale;$('prog').value=H.prog;
 if(document.activeElement!==$('bars'))$('bars').value=H.loopBars;[...$('barq').children].forEach(b=>b.classList.toggle('on',+b.dataset.v===H.loopBars));
-$('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
-$('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiL();
-$('tl').style.display=H.track?'none':'';$('trk').textContent=H.track?(H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
+document.querySelectorAll('.send').forEach(b=>b.style.display=H.send?'':'none');$('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
+$('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiMS();
+$('tl').style.display=H.track?'none':'';$('trk').textContent=H.track?(H.clip?'Mit der Spur verbunden':H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
 [...$('slots').children].forEach((b,i)=>{b.classList.toggle('on',i===H.slot);b.title=H.slots[i]});
 $('playb').classList.toggle('on',H.p.play>.5);$('playb').textContent=H.p.play>.5?'■ Stopp':H.track?'▶ Vorhören':'▶ Abspielen';
 if(document.activeElement!==$('tempo'))$('tempo').value=Math.round(H.p.tempo);
@@ -569,21 +585,24 @@ $('tempo').onchange=e=>param('tempo',Math.max(40,Math.min(240,+e.target.value||1
 $('keys').onclick=e=>{const b=e.target.closest('[data-v]');if(b){param('keys',+b.dataset.v,true);uiH()}};
 function onPos(p){if(!p)return;const s0=shown();P=p;uiPos();if(shown()!==s0)needChords()}
 let lastPlay=-1;
-function uiPos(){if(!H)return;
+/* Stelle in der gezeigten Zeile: im Clip der Spur nach Songposition, sonst in der eigenen Schleife. -1 = außerhalb */
+function lanePos(){if(!C||!P.r)return -1;if(!C.clip)return P.b;const a=P.h?P.a-C.start:P.a%C.loopLen;return a>=0&&a<C.loopLen?a:-1}
+function uiPos(){if(!H)return;const lp=lanePos();
 [...$('stages').children].forEach((b,i)=>{b.classList.toggle('on',i===ES);b.classList.toggle('live',P.r&&i===P.s)});
-const c=P.r&&C?C.chords.findIndex(x=>P.b>=x[0]&&P.b<x[0]+x[1]):-1;
+const c=lp>=0?C.chords.findIndex(x=>lp>=x[0]&&lp<x[0]+x[1]):-1;
 $('now').replaceChildren(el('b',{textContent:c>=0?C.chords[c][2]:'–'}),P.r?STG[P.s]+(H.autoAdvance?', Takt '+(P.bar+1)+' von '+H.stages[P.s].lengthBars:''):'');
 if(c!==lastPlay){for(const L of[$('lane'),$('mini')]){const t=L.firstElementChild.children;if(t[lastPlay])t[lastPlay].classList.remove('play');if(t[c]){t[c].classList.add('play');follow(L,t[c])}}lastPlay=c}
-$('laneinfo').textContent=C?`Phase ${STG[C.s]} · ${C.notes} Noten · Klick auf einen Akkord wechselt ihn`:''}
+const ed=C&&C.clip?new Set(C.chords.filter(x=>x[6]).map(x=>Math.floor(x[0]/C.bpb))).size:0;
+$('laneinfo').textContent=C&&C.clip?`Noten der Spur · ${C.notes} Noten`+(ed?` · ${ed} ${ed===1?'Takt':'Takte'} im Arrangement geändert (blau)`:' · Klick auf einen Akkord wechselt ihn'):C?`Phase ${STG[C.s]} · ${C.notes} Noten · Klick auf einen Akkord wechselt ihn`:''}
 
 /* ---------- Akkordspur ---------- */
 let want='',notes=[],nKey='';
-function needChords(){if(!H)return;const s=shown(),k=H.slot+'/'+H.cv+'/'+s;if(k===want)return;want=k;
-call('h.chords',{s}).then(c=>{if(!c||!c.chords||want!==k)return;C=c;nKey='';drawTiles();uiPos()})}
+function needChords(){if(!H)return;const s=shown(),k=H.clip?'clip'+H.clip+'/'+H.cv:H.slot+'/'+H.cv+'/'+s;if(k===want)return;want=k;
+call(H.clip?'h.clipChords':'h.chords',{s}).then(c=>{if(!c||!c.chords||want!==k)return;C=c;nKey='';drawTiles();uiPos()})}
 let PPB=20;/* Pixel pro Schlag */
 function tiles(box,ppb){box.style.width=(C.loopLen*ppb)+'px';
-box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
-b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(c[3]+1))+(c[5]?' fest':'')}));b.style.left=(c[0]*ppb+1)+'px';b.style.width=(c[1]*ppb-2)+'px';b.onclick=()=>chordPop(i);return b}))}
+box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[6]?' ed':c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[6]?'Im Arrangement von Hand geändert. Bleibt so, bis du „In die Spur“ drückst':c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
+b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(C.clip?Math.floor(c[0]/C.bpb)+1:c[3]+1))+(c[6]?' geändert':c[5]?' fest':'')}));b.style.left=(c[0]*ppb+1)+'px';b.style.width=(c[1]*ppb-2)+'px';b.onclick=()=>chordPop(i);return b}))}
 function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,64/Math.min(...C.chords.map(c=>c[1]))));
 const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,72/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
 tiles($('tiles'),PPB)}
@@ -591,32 +610,33 @@ const ro=new ResizeObserver(()=>drawTiles());ro.observe($('lane'));ro.observe($(
 function follow(L,t){if(L.scrollWidth<=L.clientWidth+2||popFor)return;const x=t.offsetLeft;if(x<L.scrollLeft||x+t.offsetWidth>L.scrollLeft+L.clientWidth)L.scrollLeft=Math.max(0,x-8)}
 async function listen(ns){if(P.r)return;clearTimeout(listen.t);(listen.on||[]).forEach(n=>call('noteOff',{n,raw:true}));listen.on=ns;ns.forEach(n=>call('noteOn',{n,v:.7,raw:true}));listen.t=setTimeout(()=>{ns.forEach(n=>call('noteOff',{n,raw:true}));listen.on=[]},900)}
 const ROM=['I','II','III','IV','V','VI','VII'];
-async function chordPop(i){const c=C.chords[i],s=C.s,at={s,bar:c[3],half:c[4]};selT=[c[3],c[4]];
+async function chordPop(i){const c=C.chords[i],s=C.clip?c[7]:C.s,at={s,bar:c[3],half:c[4]};selT=[c[3],c[4]];
 const list=await call('h.choices',at)||[];const cur=list.find(x=>x.cur);
 const row=mode==='plt'?$('mini'):$('lane');const tile=()=>row.firstElementChild.children[i]||row;
-const again=r=>{applyH(r);selT=[c[3],c[4]];const wait=()=>want.endsWith('/'+s)&&C.cv>=H.cv?setTimeout(()=>chordPop(i)):setTimeout(wait,30);wait()};
+const again=r=>{applyH(r);selT=[c[3],c[4]];const wait=()=>(C.clip||want.endsWith('/'+s))&&C.cv>=H.cv?setTimeout(()=>chordPop(i)):setTimeout(wait,30);wait()};
 openPop(tile(),p=>{p.style.width='450px';tile().classList.add('sel');
-p.append(el('div',{className:'row'},el('h3',{textContent:'Takt '+(c[3]+1)+(c[4]?', zweite Hälfte':'')+': '+c[2]}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
+p.append(el('div',{className:'row'},el('h3',{textContent:(C.clip?STG[s]+', ':'')+'Takt '+(c[3]+1)+(c[4]?', zweite Hälfte':'')+': '+c[2]}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
 el('div',{className:'row'},el('button',{textContent:'Anhören',disabled:P.r||!cur,onclick:()=>listen(cur.notes)}),el('button',{textContent:'Neu würfeln',onclick:()=>call('h.reroll',at).then(again)}),
 el('button',{textContent:c[5]?'Lösen':'Festhalten',onclick:()=>call(c[5]?'h.unlock':'h.lock',at).then(again)})));
+if(c[6])p.append(el('div',{className:'note',style:'color:#bcd8f7',textContent:'Dieser Takt wurde im Arrangement geändert und bleibt dort so. „In die Spur“ überschreibt ihn.'}));
 const btn=x=>el('button',{textContent:x.n,className:x.cur?'cur':'',onclick:()=>{listen(x.notes);call('h.fix',{...at,d:x.d,t:x.t}).then(again)}});
 const seen=new Set(),top=list.filter(x=>!x.cur&&!seen.has(x.d)&&seen.add(x.d)).slice(0,5);
 p.append(el('div',{className:'note',textContent:'Passt gut zu den Nachbarn'}),el('div',{className:'cg'},...top.map(btn)));
 p.append(el('div',{className:'note',textContent:'Alle spielbaren Akkorde der Tonart'}));
 for(let d=0;d<7;d++){const g=list.filter(x=>x.d===d).sort((a,b)=>a.t-b.t);if(g.length)p.append(el('div',{style:'display:grid;grid-template-columns:28px minmax(0,1fr);gap:6px;align-items:start'},el('span',{className:'note',style:'padding-top:6px',textContent:ROM[d]}),el('div',{className:'cg'},...g.map(btn))))}})}
 const roll=$('roll');
-function drawRoll(){const L=$('lane'),w=L.clientWidth,h=L.clientHeight-58;if(!C||w<10||h<10)return;
+function drawRoll(){const lp=lanePos(),L=$('lane'),w=L.clientWidth,h=L.clientHeight-58;if(!C||w<10||h<10)return;
 roll.style.left=L.scrollLeft+'px';roll.style.width=w+'px';roll.style.height=h+'px';
 const[x]=fit(roll);x.clearRect(0,0,w,h);
 const from=Math.floor(L.scrollLeft/PPB/4)*4,to=Math.ceil((L.scrollLeft+w)/PPB/4)*4,k=want+from+'-'+to;
-if(k!==nKey){nKey=k;call('h.notes',{s:C.s,from:Math.max(0,from-8),to}).then(n=>{if(Array.isArray(n)&&nKey===k)notes=n})}
+if(k!==nKey){nKey=k;call(C.clip?'h.clipNotes':'h.notes',{s:C.s,from:Math.max(0,from-8),to}).then(n=>{if(Array.isArray(n)&&nKey===k)notes=n})}
 const X=b=>b*PPB-L.scrollLeft;x.lineWidth=1;
 for(let b=from;b<=to;b+=1){const bar=b%4===0;x.strokeStyle=bar?'rgba(230,240,232,.16)':'rgba(230,240,232,.05)';x.beginPath();x.moveTo(X(b)+.5,0);x.lineTo(X(b)+.5,h);x.stroke()}
 let lo=127,hi=0;for(let i=1;i<notes.length;i+=5){lo=Math.min(lo,notes[i]);hi=Math.max(hi,notes[i])}
 if(hi<lo)return;lo-=2;hi+=2;const nh=h/(hi-lo+1),bh=Math.max(2.5,nh-1);
-for(let i=0;i<notes.length;i+=5){const a=X(notes[i+2]/96),bw=Math.max(2,notes[i+3]/96*PPB-1.5);const y=(hi-notes[i+1])*nh,b0=notes[i+2]/96,live=P.r&&P.s===C.s&&P.b>=b0&&P.b<b0+notes[i+3]/96;
-x.globalAlpha=live?1:.35+notes[i+4]/127*.5;x.fillStyle=live?'#fff':NC[notes[i]];x.beginPath();x.roundRect(a,y,bw,bh,Math.min(2.5,bh/2));x.fill()}
-x.globalAlpha=1;if(P.r){x.fillStyle='#ff7a59';x.fillRect(X(P.b)-1,0,2,h)}}
+for(let i=0;i<notes.length;i+=5){const a=X(notes[i+2]/96),bw=Math.max(2,notes[i+3]/96*PPB-1.5);const y=(hi-notes[i+1])*nh,b0=notes[i+2]/96,hr=notes[i]<0||heard(notes[i]),live=hr&&lp>=0&&(C.clip||P.s===C.s)&&lp>=b0&&lp<b0+notes[i+3]/96;
+x.globalAlpha=!hr?.1:live?1:.35+notes[i+4]/127*.5;x.fillStyle=live?'#fff':NC[notes[i]]||'#d9cfff';x.beginPath();x.roundRect(a,y,bw,bh,Math.min(2.5,bh/2));x.fill()}
+x.globalAlpha=1;if(lp>=0){x.fillStyle='#ff7a59';x.fillRect(X(lp)-1,0,2,h)}}
 
 /* ---------- DNA-Strang: alle 24 Harmonie-Gene auf einen Blick ---------- */
 const hgc=el('canvas',{id:'hgc'});let hlay=null,hhov=-1;

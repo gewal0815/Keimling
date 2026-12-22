@@ -15,10 +15,13 @@ Ein **Keimling** (Slot) besteht aus beiden plus 3 Phasen (Keimen, Wachsen, Blüh
 Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen, UUID und Pitchbend-Bereich.
 
 **Ansicht „Akkorde“**
-- **Tonart, Skala, Folge** direkt wählen. „Frei“ lässt die DNA die Folge bestimmen, sonst gibt es 12 fertige Folgen (Pop, Jazz, Kanon, Blues ...).
+- **Tonart, Skala, Folge** direkt wählen. „Frei“ lässt die DNA die Folge bestimmen, sonst gibt es 16 fertige Folgen (Pop, Jazz, Kanon, Blues ...).
 - **Klick auf einen Akkord** zeigt alle spielbaren Akkorde der Tonart, oben die, die am besten zu den Nachbarn passen.
   Anhören, austauschen, neu würfeln oder festhalten. Festgehaltene Akkorde bleiben bei **Neue Variation** stehen.
 - **Takte** von 1 bis 128. Unter den Akkorden stehen die Noten von Bass, Pad und Arpeggio.
+- **M und S** schalten Bass, Pad und Arpeggio stumm oder solo. Klick auf den Namen spielt nur diesen Teil.
+- **Auf einer Spur im Arrangement** zeigt die Ansicht die Noten der Spur. Von Hand geänderte Takte sind blau und
+  bleiben bei neuen Akkorden stehen. **In die Spur** schreibt den ganzen Satz neu, auch über diese Takte.
 - **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.
 - **Phasen** Keimen, Wachsen, Blühen mit eigenen Einstellungen. Automatisch folgen sie der Songposition:
   Ein Takt im Song hat immer dieselbe Phase. Der Punkt zeigt die spielende Phase, der Reiter die bearbeitete.

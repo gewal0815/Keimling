@@ -101,6 +101,10 @@ inline const std::vector<Progression>& progressions() {
         {"twochord", "Zwei Akkorde: I IV", {0, 3}},
         {"trance", "Trance: vi V IV V", {5, 4, 3, 4}},
         {"blues", "Blues, 12 Takte", {0, 0, 0, 0, 3, 3, 0, 0, 4, 3, 0, 4}},
+        {"future", "Future: IV V iii vi", {3, 4, 2, 5}},
+        {"onechord", "Ein Akkord", {0}},
+        {"darkstep", "Dunkel: i i VI VII", {0, 0, 5, 6}},
+        {"minorlift", "Moll steigend: i iv VI v", {0, 3, 5, 4}},
     };
     return p;
 }

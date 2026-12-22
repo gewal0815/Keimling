@@ -4,6 +4,7 @@
 //   0..7    ast, growth, play, tempo, slot, Pegel Bass/Pad/Arpeggio (wie bisher)
 //   8..     Phase, Transponieren, Dichte, 8 Makros, Hall, Hallgröße, Tasten, Pegel Tasten, Bend-Bereich
 //   danach  24 Harmonie-Gene (h0..h23) und alle Klang-Gene (g_<Kürzel>)
+//   zuletzt stumm und solo für Bass, Pad, Arpeggio
 //
 // Die Gene sind in beide Richtungen mit dem aktiven Keimling verbunden: Automation
 // ändert den Keimling, und Laden/Pflanzen/Mutieren bewegt die Parameter.

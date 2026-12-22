@@ -50,6 +50,80 @@ const std::vector<FactorySeed>& factorySeeds()
           { { gene::Strum, 0.2f }, { gene::PadRhythm, pad332 }, { gene::Tension, 0.8f }, { gene::ArpPresence, 1.0f }, { gene::BassActivity, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f } } },
         { "Bläserblüte", "Film", 10, S::Mixolydian, "blues", 12, "Synth-Brass", "FM-Bass", "E-Piano", 47,
           { { gene::PadRhythm, padQuarter }, { gene::BassStyle, bassWalk }, { gene::ArpPresence, 0.2f }, { gene::Complexity, 0.7f }, { gene::PadPresence, 1.0f } } },
+        // ---------- EDM ----------
+        { "Hauptbühne", "EDM", 5, S::NaturalMinor, "popminor", 8, "Festival-Lead", "Pump-Bass", "Trance-Zupfer", 101,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.7f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::EnergyCurve, 0.8f } } },
+        { "Lichtermeer", "EDM", 7, S::Major, "future", 8, "Supersaw", "Pump-Bass", "Glitzer-Arp", 108,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.8f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.4f }, { gene::ArpOctaves, high } } },
+        { "Konfettiregen", "EDM", 0, S::Major, "pop", 8, "Festival-Lead", "Pump-Bass", "Trance-Zupfer", 115,
+          { { gene::PadRhythm, padEighth }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.6f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::Register, 0.6f } } },
+        { "Bassgewitter", "EDM", 4, S::NaturalMinor, "darkstep", 8, "Hoover", "Donner-Bass", "Säure-Lead", 122,
+          { { gene::PadRhythm, padOff }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.5f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.05f }, { gene::ArpPattern, high } } },
+        { "Future-Farn", "EDM", 8, S::Major, "future", 8, "Future-Akkord", "Pump-Bass", "Tropen-Zupfer", 129,
+          { { gene::PadRhythm, padCharleston }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.5f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.85f }, { gene::ArpGate, 0.3f } } },
+        { "Palmenhaus", "EDM", 2, S::Major, "pop", 8, "Rave-Piano", "Pump-Bass", "Tropen-Zupfer", 136,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.4f }, { gene::ArpPattern, high } } },
+        { "Klavierhaus", "EDM", 9, S::NaturalMinor, "minorlift", 8, "Rave-Piano", "FM-Bass", "Pluck", 143,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.35f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.6f }, { gene::Humanise, 0.4f } } },
+        { "Hymnenbaum", "EDM", 2, S::NaturalMinor, "epic", 16, "Supersaw", "Pump-Bass", "Trance-Zupfer", 150,
+          { { gene::PadRhythm, padHalf }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 1.0f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::EnergyCurve, 1.0f } } },
+        { "Uplift", "EDM", 6, S::NaturalMinor, "trance", 16, "Supersaw", "Technobass", "Trance-Zupfer", 157,
+          { { gene::PadRhythm, padOff }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 1.0f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::ArpPattern, high } } },
+        { "Hardstamm", "EDM", 7, S::NaturalMinor, "darkstep", 8, "Hoover", "Donner-Bass", "Festival-Lead", 164,
+          { { gene::PadRhythm, padQuarter }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.6f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.05f }, { gene::Velocity, 0.8f } } },
+        { "Knurrwurzel", "EDM", 5, S::NaturalMinor, "onechord", 8, "Hoover", "Knurr-Bass", "Glitzer-Arp", 171,
+          { { gene::PadRhythm, padCharleston }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.4f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::BassOctave, low } } },
+        { "Halbzeit", "EDM", 1, S::NaturalMinor, "darkstep", 8, "Maschinenraum", "Knurr-Bass", "Glitzer-Arp", 178,
+          { { gene::PadRhythm, padHalf }, { gene::BassStyle, bass332 }, { gene::ArpRate, rateTrip }, { gene::ArpPresence, 0.5f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.3f }, { gene::BassOctave, low } } },
+        { "Slap im Garten", "EDM", 0, S::Dorian, "twochord", 8, "House-Orgel", "Knurr-Bass", "Pluck", 185,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.3f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.5f }, { gene::Humanise, 0.2f } } },
+        { "Bigroom-Buche", "EDM", 6, S::Phrygian, "onechord", 8, "Festival-Lead", "Donner-Bass", "Festival-Lead", 192,
+          { { gene::PadRhythm, padEighth }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.7f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.02f }, { gene::ArpOctaves, low } } },
+        { "Tanzende Tulpe", "EDM", 10, S::Major, "popminor", 8, "Future-Akkord", "FM-Bass", "Marimba", 199,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.4f }, { gene::ArpGate, 0.4f } } },
+        { "Moombah-Moos", "EDM", 9, S::HarmonicMinor, "andalusian", 8, "Hoover", "Donner-Bass", "Pluck", 206,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.5f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::ArpPattern, low } } },
+        { "Sonnenaufgang", "EDM", 4, S::Major, "canon", 8, "Supersaw", "Sub-Bass", "Glitzer-Arp", 213,
+          { { gene::PadRhythm, padHalf }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.3f }, { gene::EnergyCurve, 0.9f } } },
+        { "Rave-Rübe", "EDM", 8, S::NaturalMinor, "minorlift", 8, "Rave-Piano", "Reese-Bass", "Säure-Lead", 220,
+          { { gene::PadRhythm, padCharleston }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.6f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.2f }, { gene::Velocity, 0.7f } } },
+        { "Stadion-Staude", "EDM", 11, S::NaturalMinor, "epic", 8, "Synth-Brass", "Pump-Bass", "Trance-Zupfer", 227,
+          { { gene::PadRhythm, padQuarter }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.7f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.05f }, { gene::Cadence, high } } },
+        { "Neon-Nelke", "EDM", 3, S::Major, "future", 8, "Future-Akkord", "Pump-Bass", "Chiptune", 234,
+          { { gene::PadRhythm, padOff }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.8f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.7f }, { gene::ArpOctaves, high } } },
+        // ---------- Elektronisch ----------
+        { "Technotanne", "Elektronisch", 9, S::Phrygian, "onechord", 8, "Dub-Akkord", "Technobass", "Säure-Lead", 241,
+          { { gene::PadRhythm, padOff }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.6f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.05f }, { gene::ArpOctaves, low } } },
+        { "Dubtechno-Distel", "Elektronisch", 2, S::NaturalMinor, "onechord", 16, "Dub-Akkord", "Sub-Bass", "Glitzer-Arp", 248,
+          { { gene::PadRhythm, padCharleston }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.3f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.8f }, { gene::BassActivity, 0.2f } } },
+        { "Säuregarten", "Elektronisch", 4, S::Phrygian, "twochord", 8, "Maschinenraum", "Acid-Bass", "Säure-Lead", 255,
+          { { gene::PadRhythm, padHalf }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 1.0f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::ArpPattern, high } } },
+        { "Mitternachtsfahrt", "Elektronisch", 9, S::NaturalMinor, "popminor", 8, "Synthwave-Pad", "Pump-Bass", "Arp-Pluck", 262,
+          { { gene::PadRhythm, padHalf }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::ArpOctaves, high } } },
+        { "Videothek", "Elektronisch", 5, S::NaturalMinor, "epic", 8, "Synthwave-Pad", "Reese-Bass", "Chiptune", 269,
+          { { gene::PadRhythm, padQuarter }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.8f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.2f }, { gene::ArpGate, 0.4f } } },
+        { "Eisblume", "Elektronisch", 11, S::NaturalMinor, "minorlift", 16, "Eisfläche", "Sub-Bass", "Glitzer-Arp", 276,
+          { { gene::PadRhythm, padHalf }, { gene::ArpRate, rateTrip }, { gene::ArpPresence, 0.8f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.6f }, { gene::BassActivity, 0.1f } } },
+        { "Tiefenwurzel", "Elektronisch", 7, S::Dorian, "twochord", 8, "Sanfte Keys", "Sub-Bass", "Tropen-Zupfer", 283,
+          { { gene::PadRhythm, padCharleston }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.4f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.95f }, { gene::Humanise, 0.6f } } },
+        { "Garage-Ginster", "Elektronisch", 10, S::NaturalMinor, "jazz", 8, "House-Orgel", "Reese-Bass", "Pluck", 290,
+          { { gene::PadRhythm, padCharleston }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.35f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.7f }, { gene::Humanise, 0.5f } } },
+        { "Nebelbruch", "Elektronisch", 3, S::NaturalMinor, "darkstep", 16, "Eisfläche", "Reese-Bass", "FM-Glocke", 297,
+          { { gene::PadRhythm, padHalf }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.6f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.5f }, { gene::EnergyCurve, 0.7f } } },
+        { "Pixelpilz", "Elektronisch", 0, S::Major, "pop", 8, "Rechteck-Lead", "Technobass", "Chiptune", 304,
+          { { gene::PadRhythm, padEighth }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 1.0f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.05f }, { gene::ArpPattern, high } } },
+        { "Zeitlupe", "Elektronisch", 6, S::Lydian, "dna", 8, "Glas-Pad", "Sub-Bass", "Kalimba", 311,
+          { { gene::PadRhythm, padHalf }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.5f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.8f }, { gene::BassActivity, 0.1f } } },
+        { "Schaltkreis", "Elektronisch", 2, S::Dorian, "dna", 8, "Maschinenraum", "Technobass", "Glitzer-Arp", 318,
+          { { gene::PadRhythm, padOff }, { gene::BassStyle, bass332 }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.3f }, { gene::ArpOctaves, high } } },
+        { "Berliner Bärlauch", "Elektronisch", 8, S::NaturalMinor, "twochord", 8, "House-Orgel", "Technobass", "Arp-Pluck", 325,
+          { { gene::PadRhythm, padOff }, { gene::BassStyle, bassOff }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.7f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.4f }, { gene::ArpGate, 0.2f } } },
+        { "Traumfänger", "Elektronisch", 5, S::Lydian, "canon", 16, "Eisfläche", "Sub-Bass", "Tropen-Zupfer", 332,
+          { { gene::PadRhythm, padHalf }, { gene::ArpRate, rateTrip }, { gene::ArpPresence, 0.9f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.7f }, { gene::ArpOctaves, high } } },
+        { "Elektro-Efeu", "Elektronisch", 1, S::NaturalMinor, "andalusian", 8, "Rechteck-Lead", "Acid-Bass", "Arp-Pluck", 339,
+          { { gene::PadRhythm, pad332 }, { gene::BassStyle, bassOct }, { gene::ArpRate, rate16 }, { gene::ArpPresence, 0.8f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 0.1f }, { gene::Tension, 0.7f } } },
+        { "Morgen danach", "Elektronisch", 3, S::Major, "jazzlong", 8, "E-Piano", "Sub-Bass", "Tropen-Zupfer", 346,
+          { { gene::PadRhythm, padHalf }, { gene::ArpRate, rate8 }, { gene::ArpPresence, 0.5f }, { gene::PadPresence, 1.0f }, { gene::Complexity, 1.0f }, { gene::Strum, 0.3f }, { gene::Humanise, 0.8f } } },
     };
     return list;
 }
@@ -67,6 +141,26 @@ Seed makeFactorySeed (const FactorySeed& f)
     s.layerSounds = { f.bass, "", f.arp };
     sanitise (s);
     return s;
+}
+
+float soundLevel (const Genome& g, int note)
+{
+    constexpr int rate = 24000, len = rate / 3;
+    auto syn = std::make_unique<Synth>();
+    syn->prepare (rate);
+    syn->setPatch (g);
+    syn->noteOn (note, 0.7f);
+    std::vector<float> L (size_t { len }), R (size_t { len });
+    double best = 1e-10;
+    for (int window = 0; window < 3; ++window)
+    {
+        std::fill (L.begin(), L.end(), 0.0f); std::fill (R.begin(), R.end(), 0.0f);
+        syn->render (L.data(), R.data(), len);
+        double sum = 0.0;
+        for (size_t i = 0; i < L.size(); ++i) sum += double (L[i]) * L[i] + double (R[i]) * R[i];
+        best = std::max (best, sum / (2.0 * len));
+    }
+    return float (10.0 * std::log10 (best));
 }
 
 // Factory sound for a layer, brought to a common loudness: the presets differ by
