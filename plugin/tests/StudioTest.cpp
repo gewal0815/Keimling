@@ -381,12 +381,79 @@ static void groupTests()
     CHECK (trk (a).out == g.toStdString() && std::abs (level() / both - 1) < 0.1, "Undo bringt die Gruppe zurück");
 }
 
+// FX-Kanäle mit Sends und Kompressor mit Sidechain
+static void sendTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    auto trk = [&] (const juce::String& id) -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    auto add = [&] (const char* inst, int pitch, double len)
+    {
+        const auto id = p.command ("addTrack", args ({ { "inst", inst } }))["id"].toString();
+        const auto c = p.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 64 } }));
+        juce::Array<juce::var> ns, n { 0.0, len, pitch, 0.8 }; ns.add (n);
+        p.command ("notes", args ({ { "track", id }, { "clip", juce::String (trk (id).clips[0].id) }, { "notes", ns } }));
+        return id;
+    };
+    auto set = [&] (const juce::String& id, const char* k, juce::var v) { return p.command ("track", args ({ { "id", id }, { k, v } })); };
+    const auto a = add ("synth", 57, 64);
+    p.command ("transport", args ({ { "loop", false } }));
+    auto level = [&] { p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 1.0); p.command ("play", {}); render (p, 1.0); return render (p, 0.5).rms; };
+    const double dry = level();
+
+    // ein leerer FX-Kanal gibt weiter, was der Send schickt
+    juce::Array<juce::var> ids { a };
+    const auto f = p.command ("addTrack", args ({ { "inst", "fx" }, { "route", ids } }))["id"].toString();
+    CHECK (trk (f).inst == Inst::Fx && trk (a).sends.size() == 1 && trk (a).sends[0].to == f.toStdString(), "FX-Kanal mit Send von der gewählten Spur");
+    set (a, "send", args ({ { "to", f }, { "level", 0.7937 } }));
+    CHECK (std::abs (level() / dry - 2) < 0.1, "Send auf 0 dB kommt voll im FX-Kanal an");
+    set (f, "mute", true); CHECK (std::abs (level() / dry - 1) < 0.05, "FX-Kanal stumm"); set (f, "mute", false);
+    set (a, "solo", true); CHECK (std::abs (level() / dry - 2) < 0.1, "Solo einer Spur lässt ihren FX-Kanal offen"); set (a, "solo", false);
+    set (a, "mute", true); CHECK (level() < 1e-5, "stumme Spur schickt nichts"); set (a, "mute", false);
+    const auto b = add ("synth", 69, 64);
+    set (f, "solo", true); CHECK (std::abs (level() / dry - 2) < 0.1, "Solo auf dem FX-Kanal öffnet nur, was ihn speist"); set (f, "solo", false);
+    set (b, "mute", true);
+    p.command ("track", args ({ { "id", a }, { "live", true }, { "send", args ({ { "to", f }, { "level", 0.63 } }) } }));
+    CHECK (std::abs (level() / dry - 1.5) < 0.08, "Send als Regler");
+
+    const auto f2 = p.command ("addTrack", args ({ { "inst", "fx" }, { "fx", "reverb" } }))["id"].toString();
+    CHECK (trk (f2).name == "FX Hall" && trk (f2).fx.size() == 1 && trk (f2).fx[0].params[4] == 100, "FX-Kanal mit Hall, nur Effektanteil");
+    CHECK ((int) set (f, "send", args ({ { "to", f2 } }))["v"] > 0 && ! (bool) set (f2, "send", args ({ { "to", f } })) && ! (bool) set (a, "send", args ({ { "to", b } })), "FX in FX, aber nie im Kreis");
+    {
+        auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256); q.applyProjectVar (p.projectVar());
+        CHECK (q.project().tracks[0].sends.size() == 1 && std::abs (q.project().tracks[0].sends[0].level - 0.63f) < 1e-3f, "Sends gespeichert und geladen");
+    }
+    p.command ("delTrack", args ({ { "id", f } }));
+    CHECK (trk (a).sends.empty() && std::abs (level() / dry - 1) < 0.05, "FX-Kanal gelöscht, Send weg");
+    p.command ("undo", {});
+    CHECK (trk (a).sends.size() == 1 && trk (f).sends.size() == 1, "Undo bringt FX-Kanal und Sends zurück");
+    set (a, "send", args ({ { "to", f }, { "off", true } })); CHECK (trk (a).sends.empty(), "Send entfernt");
+
+    // Sidechain: eine stumme Spur drückt a
+    const auto ta = "t:" + a;
+    p.command ("addFx", args ({ { "target", ta }, { "kind", "comp" } }));
+    for (auto [i, v] : { std::pair<int, double> { 0, 0.0 }, { 1, 20.0 }, { 4, 0.0 } }) p.command ("fxParam", args ({ { "target", ta }, { "slot", 0 }, { "i", i }, { "v", v } }));
+    const double open = level();
+    CHECK (std::abs (open / dry - 1) < 0.05, "Schwelle 0 dB: der Kompressor greift nicht ein");
+    p.command ("fxParam", args ({ { "target", ta }, { "slot", 0 }, { "i", 0 }, { "v", -48.0 } }));
+    const auto kick = add ("synth", 45, 1.0);                       // nur der erste Schlag
+    set (kick, "mute", true);
+    CHECK ((int) p.command ("fxKey", args ({ { "target", ta }, { "slot", 0 }, { "key", kick } }))["v"] > 0, "Sidechain gewählt");
+    p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 2.0); p.command ("play", {});
+    render (p, 0.2); const double ducked = render (p, 0.1).rms; render (p, 3.0); const double free = render (p, 0.5).rms;
+    CHECK (ducked < 0.3 * dry && std::abs (free / dry - 1) < 0.1, "die stumme Spur drückt, danach ist der Klang wieder da");
+    CHECK (! (bool) p.command ("fxKey", args ({ { "target", ta }, { "slot", 0 }, { "key", a } })), "keine Sidechain auf sich selbst");
+    p.command ("delTrack", args ({ { "id", kick } })); CHECK (trk (a).fx[0].key.empty(), "Quelle gelöscht, Sidechain gelöst");
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);       // auch bei einem Absturz ist zu sehen, wie weit der Test kam
     juce::SystemStats::setApplicationCrashHandler ([] (void*) { std::printf ("ABSTURZ\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8()); });
     juce::ScopedJuceInitialiser_GUI gui;
     groupTests();
+    sendTests();
     keimlingTests();
     audioClipTests();
 

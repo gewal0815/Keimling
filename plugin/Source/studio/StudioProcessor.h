@@ -81,6 +81,7 @@ private:
     st::Clip* clip (st::Track&, const juce::var& id);
     std::vector<st::FxSlot>* fxList (const juce::String& target);
     st::TrackRT* rtFor (const juce::String& id);
+    bool slotFor (const juce::String& kind, const juce::String& pluginId, st::FxSlot&);
     juce::AudioPluginInstance* fxPlugin (const juce::String& target, int slot);
     bool applyTarget (const juce::String& addr, float v, bool fromAuto = false);
     void recordAuto (const juce::String& addr, float v);
