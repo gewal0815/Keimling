@@ -51,29 +51,33 @@ zum Laden in Cubase oder jeder anderen DAW.
 
 ## Arrangement (in Keimling)
 
-Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Oben schaltest du zwischen **Keimling** (Akkorde, Phasen, Klang-DNA) und **Arrangement** um. Plan und Stand: `docs/studio-plan.md`.
+Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arrangement. Keimling selbst ist dort ein Instrument in einer Spur: Der kleine Knopf **e** am Spurkopf öffnet seine Ansicht (Akkorde, Phasen, Klang-DNA) als eigenes Fenster. Plan und Stand: `docs/studio-plan.md`.
 
 **Keimling im Arrangement**
-- Eine **Keimling-Spur** spielt im Takt des Arrangements (Play, Cycle, Tempo). Mehrere Keimling-Spuren sind möglich, oben über die Auswahl umschaltbar.
-- **MIDI-Quelle** (Spur-Menü ⋯): Die Noten einer Keimling-Spur spielen eine andere Spur, zum Beispiel ein **VST3-Instrument** oder einen Synth. Mit Aufnahme landen sie als bearbeitbarer Clip im Arrangement.
+- Eine **Keimling-Spur** spielt im Takt des Arrangements (Play, Cycle, Tempo). Mehrere Keimling-Spuren sind möglich, jede mit eigenem Fenster. Neu anlegen: **+ Keimling** oder **+ Spur**.
+- **MIDI-Eingang** (Inspektor links): Die Noten einer Keimling-Spur spielen eine andere Spur, zum Beispiel ein **VST3-Instrument** oder einen Synth. Mit Aufnahme landen sie als bearbeitbarer Clip im Arrangement.
 - Die Parameter von Keimling (alle Gene, Makros, Slot, Phase, Mischung) sind Drehregler im Tab „Instrument“: lernbar und automatisierbar.
 
 **Arrangement wie in Cubase**
 - Bis zu **64 Spuren**: Keimling, Synth mit Presets, Drums oder **VST3-Instrument**.
-- Zeitleiste mit Lineal und Cycle (im Lineal ziehen), Raster, Zoom (Strg+Mausrad).
-- Werkzeuge: Auswahl, Stift, Radierer, Schere (Tasten 1–4).
-- Clips verschieben, mit Alt kopieren, Länge am rechten Rand, teilen, duplizieren (Strg+D), stummschalten.
+- Zeitleiste mit Lineal und Cycle (oben im Lineal ziehen, unten Position setzen), Raster, Zoom (Strg+Mausrad).
+- **e** steht an jeder Spur, jedem VST und jedem Insert (Spurkopf, Inspektor, Mixer), öffnet die Ansicht und leuchtet, solange sie offen ist.
+- **+ Spur** (T): alle Instrumente in einer Liste mit Suche. Das Instrument einer Spur lässt sich später wechseln, die Clips bleiben.
+- **Inspektor** links: Instrument, Pegel, Pan, Inserts, Sends und MIDI-Eingang der gewählten Spur.
+- Werkzeuge: Auswahl, Schere, Kleber, Radierer, Stumm, Stift (Tasten 1, 3, 4, 5, 7, 8 wie in Cubase). **?** zeigt alle Tastenbefehle.
+- Mehrere Clips auswählen (Rahmen, Umschalt+Klick, Strg+A), verschieben, mit Alt kopieren, an beiden Rändern kürzen, Strg+C/V, Strg+D, Strg+K.
+- **Automation:** **A** am Spurkopf klappt Automationsspuren auf. Klick setzt Punkte, der Stift zeichnet frei, **+** wählt weitere Parameter. **W** oben schreibt Reglerbewegungen beim Abspielen mit.
 - Ein Doppelklick auf einen Clip öffnet den **Key-Editor**: Noten, Anschlag, Quantisieren.
 - **Undo/Redo** für alles (Strg+Z / Strg+Y, 100 Schritte).
 
-**Aufnahme (●, Taste R): nimmt alles auf**
+**Aufnahme (●, Num * oder Strg+R): nimmt alles auf**
 - **Noten** von MIDI-Eingang, Bildschirmklaviatur und MIDI-Quelle (z. B. Keimling) auf aufnahmebereiten Spuren.
 - **Controller, Pitchbend und Aftertouch** in den Clip. Sie werden beim Abspielen wieder gesendet, an VST3s komplett.
-- **Reglerbewegungen als Automation**, egal ob per Maus, MIDI-Controller (MIDI-Lernen) oder DAW-Makro. Das gilt für Lautstärke, Pan, Sends, Klang-Gene, Effekte sowie Plugin- und Keimling-Parameter. Die Kurven erscheinen gelb in der Spur. Die Liste im Tab „MIDI“ kann eine Kurve aus- oder einschalten und löschen.
+- **Reglerbewegungen als Automation**, egal ob per Maus, MIDI-Controller (MIDI-Lernen) oder DAW-Makro. Das gilt für Lautstärke, Pan, Sends, Klang-Gene, Effekte sowie Plugin- und Keimling-Parameter. Die Kurven lassen sich in den Automationsspuren bearbeiten. Die Liste im Tab „MIDI“ kann eine Kurve aus- oder einschalten und löschen.
 
 **VST3-Plugins**
 - **Plugins** öffnet die Liste. Beim ersten Öffnen startet die Suche automatisch in den üblichen VST3-Ordnern. Ein Plugin, das beim Suchen abstürzt, wird beim nächsten Mal übersprungen.
-- Instrumente als Spur, Effekte als Insert. Ein Doppelklick auf den Spurkopf öffnet das **Plugin-Fenster**.
+- Instrumente als Spur, Effekte als Insert. **e** öffnet das **Plugin-Fenster**.
 - Alle **Plugin-Parameter als Drehregler** (Tab „Instrument“, bei Inserts „Parameter“): lernbar und automatisierbar.
 - Der Plugin-Zustand wird im Projekt gespeichert.
 
@@ -157,7 +161,7 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 | `plugin/Source/Params.*`, `Factory.*` | Host-Parameter, Werks-Keimlinge |
 | `plugin/ui/index.html` | Oberfläche (Akkorde + Klang) |
 | `plugin/Source/Presets.*` | 36 Werks-Presets |
-| `plugin/Source/studio/` | App und Arrangement: Projekt, Engine, Effekte, Drums, VST3-Host, Prozessor, Editor (Umschalter Keimling/Arrangement) |
+| `plugin/Source/studio/` | App und Arrangement: Projekt, Engine, Effekte, Drums, VST3-Host, Prozessor, Editor |
 | `plugin/ui/studio.html` | Oberfläche des Arrangements |
 | `tests/`, `plugin/tests/` | Tests |
 | `docs/` | Details und offene Annahmen |

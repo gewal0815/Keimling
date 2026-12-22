@@ -2,6 +2,7 @@
 #include "../Synth.h"
 #include "Drums.h"
 #include "Fx.h"
+#include "ParamTap.h"
 #include "Project.h"
 #include "RtPool.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -21,6 +22,7 @@ struct FxRT
     std::string kind, pluginXml;
     std::unique_ptr<Fx> fx;
     std::unique_ptr<juce::AudioPluginInstance> plug;
+    std::unique_ptr<ParamTap> tap;                       // nach plug: wird vor ihm zerstört
     juce::AudioBuffer<float> buf;
     juce::MidiBuffer noMidi;
     std::atomic<bool> bypass { false };
@@ -55,6 +57,7 @@ struct TrackRT : ChannelRT
     Drums drums;
     std::unique_ptr<juce::AudioPluginInstance> plug;
     std::unique_ptr<juce::AudioProcessor> sub;           // eingebettetes Keimling-Instrument
+    std::unique_ptr<ParamTap> tap;                       // nach plug und sub: wird vor ihnen zerstört
     juce::AudioProcessor* proc() const { return plug ? (juce::AudioProcessor*) plug.get() : sub.get(); }
     juce::AudioBuffer<float> pbuf;
     std::shared_ptr<const EventList> events;            // Message-Thread; der Audio-Thread liest den Graph
@@ -134,6 +137,7 @@ public:
     static int defaultThreads();
     void setThreads (int helpers);
     int threads() const { return helpers; }
+    std::atomic<float> spreadFrom { 0.25f };                // ab dieser Auslastung verteilen; Tests setzen 0 = immer
     std::atomic<int> parallelRuns { 0 };                    // verteilte Blöcke (Diagnose, Tests)
     void setWorkgroup (const juce::AudioWorkgroup& g) { workgroup = g; }   // gilt ab dem nächsten prepare()
 

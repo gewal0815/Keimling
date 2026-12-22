@@ -108,6 +108,8 @@ FxSlot makeFx (const std::string& id);
 // withStates = false: ohne Plugin-Zustände (für die Oberfläche, sonst Megabytes pro Änderung)
 juce::var toVar (const Project&, bool withStates = true);
 bool fromVar (const juce::var&, Project&);
+juce::var clipToVar (const Clip&);
+bool clipFromVar (const juce::var&, Clip&);
 juce::var trackToVar (const Track&, bool withStates = true);
 bool trackFromVar (const juce::var&, Track&);
 juce::var fxToVar (const FxSlot&, bool withStates = true);

@@ -498,8 +498,9 @@ void Engine::renderList (int* list, int num)
     for (int i = 0; i < num; ++i) { sum += cost (list[i]); top = std::max (top, cost (list[i])); }
     // Bei wenig Last rechnet der Audio-Thread allein: auf einen Helfer zu warten, den das System
     // gerade unterbricht, wäre riskanter als die gesparte Zeit
-    const auto quarter = (float) (0.25e6 * job.n / sr);
-    if (pool.size() == 0 || num < 2 || sum < quarter || sum - top < 60.0f)
+    const float from = spreadFrom.load();
+    const auto enough = (float) (from * 1e6 * job.n / sr);
+    if (pool.size() == 0 || num < 2 || (from > 0 && (sum < enough || sum - top < 60.0f)))
     {
         for (int i = 0; i < num; ++i) renderNode (list[i]);
         return;

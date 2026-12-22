@@ -28,8 +28,10 @@ public:
     static juce::String stateOf (juce::AudioPluginInstance&);
     static void restoreState (juce::AudioPluginInstance&, const juce::String& base64);
 
-    void openEditor (juce::AudioPluginInstance*, const juce::String& title);
-    void closeEditor (juce::AudioPluginInstance*);
+    // Fenster für jede Ansicht: fremde Plugins und das eingebettete Keimling-Instrument
+    void openEditor (juce::AudioProcessor*, const juce::String& title);
+    void closeEditor (juce::AudioProcessor*);
+    bool isEditorOpen (juce::AudioProcessor* p) const { return p && windows.count (p) > 0; }
     void closeAll();
 
     juce::AudioPluginFormatManager formats;
@@ -44,6 +46,6 @@ private:
     float progress = 0;
     juce::String current;
     struct Window;
-    std::map<juce::AudioPluginInstance*, std::unique_ptr<Window>> windows;
+    std::map<juce::AudioProcessor*, std::unique_ptr<Window>> windows;
 };
 } // namespace st
