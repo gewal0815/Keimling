@@ -162,6 +162,18 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await page.locator('.th').nth(1).locator('.slot').click(); ok((await page.locator('#toast').textContent()).includes('eingefroren') && !await page.locator('#pick.open').count(), 'Hinweis statt Instrumentwechsel');
   const fc = (await clips(1))[0]; await drag(await at(3, 58 + 12), await at(11, 58 + 12)); await pause(200); ok((await clips(1))[0].start === fc.start, 'Clips der eingefrorenen Spur bleiben liegen');
   await page.locator('#insp button', { hasText: 'Auftauen' }).click(); await pause(400); ok(!(await proj()).tracks[1].frozen, 'aufgetaut');
+  // Marker und MIDI
+  const ru = await page.locator('#ruler').boundingBox(), sc = () => page.evaluate(() => document.getElementById('hs').scrollLeft / 24), mx = async b => [ru.x + (b - await sc()) * 24, ru.y + 37];
+  await page.evaluate(() => document.getElementById('hs').scrollLeft = 0); await pause(200);
+  await page.mouse.dblclick(...await mx(8)); await pause(300); ok((await proj()).markers.length === 1 && (await proj()).markers[0].start === 8, 'Doppelklick setzt einen Marker');
+  await drag([(await mx(8))[0] + 3, ru.y + 37], [(await mx(16))[0] + 3, ru.y + 37]); ok((await proj()).markers[0].start === 16, 'Marker verschoben');
+  await call('seek', { beat: 4 }); await pause(150); await page.mouse.click(ru.x + 2, ru.y + 80); await key('Insert'); ok((await proj()).markers.map(m => m.start).join() === '4,16', 'Einfg setzt einen an der Position');
+  await key('Shift+N'); ok(Math.abs((await call('tick')).b - 16) < .01, 'Umschalt+N springt zum nächsten'); await key('Shift+Digit1'); ok(Math.abs((await call('tick')).b - 4) < .01, 'Umschalt+1 springt zum ersten');
+  await page.mouse.click((await mx(4))[0] + 3, ru.y + 37, { button: 'right' }); await page.locator('#menu div', { hasText: 'Umbenennen' }).click(); await page.locator('#menu input').fill('Strophe'); await page.locator('#menu input').press('Enter'); await pause(300);
+  ok((await proj()).markers[0].name === 'Strophe', 'Marker umbenannt');
+  const mid = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 12, 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0], n0 = (await proj()).tracks.length;
+  await page.evaluate(m => { const d = new DataTransfer(), l = document.getElementById('scrollY'), r = l.getBoundingClientRect(); d.items.add(new File([new Uint8Array(m)], 'Melodie.mid')); for (const t of ['dragover', 'drop']) l.dispatchEvent(new DragEvent(t, { dataTransfer: d, clientX: r.x + 262 + 24 * 8, clientY: r.bottom - 5, bubbles: true, cancelable: true })); }, mid); await pause(500);
+  p = await proj(); ok(p.tracks.length === n0 + 1 && p.tracks[n0].name === 'Melodie' && p.tracks[n0].clips[0].start === 8 && p.tracks[n0].clips[0].notes.length === 1, 'MIDI-Datei hineingezogen: neue Spur'); await shot('14-marker-midi');
   ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
   await br.close(); be.stdin.end();
   console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);

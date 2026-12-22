@@ -58,7 +58,7 @@ set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
   Source/PluginProcessor.cpp Source/Commands.cpp)
 set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
-  Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp Source/studio/Freeze.cpp)
+  Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp Source/studio/Freeze.cpp Source/studio/MidiFiles.cpp)
 set(KEIMLING_DEFS
   JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0

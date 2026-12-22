@@ -1654,6 +1654,66 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         return done();
     }
 
+    // ---- Marker ----
+    if (name == "marker")         // {[id], name, start, end, del}: ohne id ein neuer
+    {
+        const auto id = S (a["id"]).toStdString();
+        auto it = std::find_if (proj.markers.begin(), proj.markers.end(), [&] (const Marker& m) { return m.id == id; });
+        if (! id.empty() && it == proj.markers.end()) return false;
+        if (id.empty() && proj.markers.size() >= 500) return false;
+        edit();
+        Marker m;
+        if (id.empty()) { m.id = newId().toStdString(); m.name = "Marker " + std::to_string (proj.markers.size() + 1); }
+        else { m = *it; proj.markers.erase (it); }
+        const auto mid = m.id;
+        if (! (bool) a["del"])
+        {
+            if (! a["name"].isVoid()) m.name = S (a["name"]).trim().substring (0, 60).toStdString();
+            const double span = m.end - m.start;
+            if (! a["start"].isVoid()) { m.start = std::max (0.0, D (a["start"])); if (span > 0) m.end = m.start + span; }
+            if (! a["end"].isVoid()) m.end = D (a["end"]);
+            if (m.end <= m.start) m.end = -1;
+            proj.markers.insert (std::upper_bound (proj.markers.begin(), proj.markers.end(), m, [] (auto& x, auto& y) { return x.start < y.start; }), m);
+        }
+        changed();
+        auto o = okv(); set (o, "id", juce::String (mid)); return o;
+    }
+
+    // ---- MIDI-Dateien ----
+    if (name == "importMidi")     // {track, start} und data (Base64) mit name, oder path; ohne beides fragt ein Dateidialog
+    {
+        const auto id = S (a["track"]); const double start = std::max (0.0, D (a["start"]));
+        if (! a["data"].isVoid())
+        {
+            juce::MemoryOutputStream mo;
+            if (! juce::Base64::convertFromBase64 (mo, S (a["data"]))) return false;
+            juce::MemoryInputStream in (mo.getData(), mo.getDataSize(), false);
+            return importMidi (in, S (a["name"]).upToLastOccurrenceOf (".", false, false), id, start) ? okv() : var (false);
+        }
+        auto open = [this, id, start] (const juce::File& f)
+        {
+            juce::FileInputStream in (f);
+            return in.openedOk() && importMidi (in, f.getFileNameWithoutExtension(), id, start);
+        };
+        if (S (a["path"]).isNotEmpty()) return open (juce::File (S (a["path"]))) ? okv() : var (false);
+        chooser = std::make_unique<juce::FileChooser> ("MIDI-Datei importieren", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.mid;*.midi");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [open] (const juce::FileChooser& c) { if (c.getResult() != juce::File()) open (c.getResult()); });
+        return true;
+    }
+    if (name == "exportMidi")     // {[track], [path]}: ohne path fragt ein Dateidialog
+    {
+        const auto id = S (a["track"]);
+        if (S (a["path"]).isNotEmpty()) return exportMidi (juce::File (S (a["path"])), id) ? okv() : var (false);
+        const auto* t = id.isEmpty() ? nullptr : track (id);
+        const auto file = juce::File::createLegalFileName (juce::String (proj.name) + (t ? " - " + juce::String (t->name) : juce::String())) + ".mid";
+        using F = juce::FileBrowserComponent;
+        chooser = std::make_unique<juce::FileChooser> ("Als MIDI-Datei speichern", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (file), "*.mid");
+        chooser->launchAsync (F::saveMode | F::canSelectFiles | F::warnAboutOverwriting, [this, id] (const juce::FileChooser& c)
+                              { if (c.getResult() != juce::File()) exportMidi (c.getResult().withFileExtension ("mid"), id); });
+        return true;
+    }
+
     // ---- Spuren ----
     if (name == "addTrack")
     {

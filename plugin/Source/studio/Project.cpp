@@ -287,6 +287,14 @@ var toVar (const Project& p, bool withStates)
         set (lo, "pts", pts); au.add (lo);
     }
     set (o, "autom", au);
+    juce::Array<var> mk;
+    for (auto& m : p.markers)
+    {
+        auto mo = obj(); set (mo, "id", juce::String (m.id)); set (mo, "name", juce::String (m.name)); set (mo, "start", r4 (m.start));
+        if (m.end > m.start) set (mo, "end", r4 (m.end));
+        mk.add (mo);
+    }
+    set (o, "markers", mk);
     juce::Array<var> mac; for (auto& m : p.macros) mac.add (juce::String (m)); set (o, "macros", mac);
     return o;
 }
@@ -315,6 +323,9 @@ bool fromVar (const var& v, Project& out)
             std::sort (l.pts.begin(), l.pts.end());
             if (! l.target.empty()) p.autom.push_back (std::move (l));
         }
+    if (auto* a = v["markers"].getArray())
+        for (auto& mv : *a) p.markers.push_back ({ str (mv, "id", newId().toStdString()), str (mv, "name"), std::max (0.0, num (mv, "start", 0)), num (mv, "end", -1) });
+    std::stable_sort (p.markers.begin(), p.markers.end(), [] (auto& x, auto& y) { return x.start < y.start; });
     if (auto* a = v["macros"].getArray())
         for (int i = 0; i < a->size() && i < numMacros; ++i) p.macros[(size_t) i] = (*a)[i].toString().toStdString();
     // Bis Version 1 spielte eine Keimling-Spur ohne Clips von selbst mit. Jetzt stehen ihre Noten in einem Clip
