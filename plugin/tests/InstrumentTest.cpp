@@ -2,8 +2,10 @@
 // Phasen nach Songposition, Akkorde wählen und festhalten, Tasten-Akkorde, Undo, Zustand.
 #include "Factory.h"
 #include "PluginProcessor.h"
+#include <memory>
 #include <cstdio>
 #include <map>
+#include <set>
 
 juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
 static int fails = 0;
@@ -72,7 +74,7 @@ int main()
     auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };
     auto host = [] (KeimlingProcessor& p, const char* id, float v01) { p.params.getParameter (id)->setValueNotifyingHost (v01); };
 
-    KeimlingProcessor p; Head head;
+    const auto pPtr = std::make_unique<KeimlingProcessor>(); auto& p = *pPtr; Head head;
     p.setPlayHead (&head);
     p.setPlayConfigDetails (0, 2, 48000, 256);
     p.prepareToPlay (48000, 256);
@@ -265,7 +267,7 @@ int main()
         p.command ("h.lockAll", args ({ { "s", 1 } }));
         host (p, "macro3", 0.8f); host (p, "g_f1r", 0.77f); host (p, "h12", 0.21f);   // noch nicht vom Timer übernommen
         juce::MemoryBlock mb; p.getStateInformation (mb);
-        KeimlingProcessor q; q.prepareToPlay (48000, 256);
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; q.prepareToPlay (48000, 256);
         q.setStateInformation (mb.getData(), (int) mb.getSize());
         for (int i = 0; i < 3; ++i) { p.syncNow(); q.syncNow(); }
         int diff = 0;
@@ -279,7 +281,7 @@ int main()
 
     // ---------- Auf einer Spur des Arrangements ----------
     {
-        KeimlingProcessor q, other; Head h;
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; const auto otherPtr = std::make_unique<KeimlingProcessor>(); auto& other = *otherPtr; Head h;
         q.setPlayHead (&h); q.prepareToPlay (48000, 256);
         for (auto* x : { &q, &other }) { x->command ("h.factory", args ({ { "i", 6 } })); x->syncNow(); }
         for (int i = 0; i < 3; ++i) q.command ("h.stageSet", args ({ { "s", i }, { "k", "mutationRate" }, { "v", 0 } }));   // sonst ändert der Zufall mitten im Vergleich ein Gen
@@ -311,6 +313,7 @@ int main()
             const bool fwd = r.midi.size() == 1 && r.midi[0].isNoteOn() && r.midi[0].getChannel() == ch && r.midi[0].getNoteNumber() == 60;
             juce::MidiBuffer end; end.addEvent (juce::MidiMessage::noteOff (ch, 60), 0);
             const auto e = render (q, h, 32, end);
+            if (! fwd || r.rms <= 1e-4 || e.midi.size() != 1) std::printf ("   Kanal %d: RMS %g, %d Ereignisse, danach %d\n", ch, r.rms, (int) r.midi.size(), (int) e.midi.size());
             CHECK (fwd && r.rms > 1e-4 && e.midi.size() == 1 && e.midi[0].isNoteOff(), "Spurmodus: Note klingt, endet und geht an den MIDI-Ausgang");
         }
         {
@@ -350,13 +353,120 @@ int main()
 
         // Der Spurmodus steht nicht im gespeicherten Zustand
         juce::MemoryBlock mb; q.getStateInformation (mb);
-        KeimlingProcessor c; c.setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto cPtr = std::make_unique<KeimlingProcessor>(); auto& c = *cPtr; c.setStateInformation (mb.getData(), (int) mb.getSize());
         CHECK (! c.trackMode(), "Spurmodus wird nicht gespeichert");
+    }
+
+    // ---------- Clip der Spur anzeigen ----------
+    {
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; q.prepareToPlay (48000, 256);
+        q.command ("h.factory", args ({ { "i", 0 } }));
+        const auto own = q.command ("h.chords", args ({ { "s", 0 } }))["chords"];
+        auto notes = q.trackNotes (64);
+        // Takt 2 von Hand: F-Dur statt des erzeugten Akkords
+        notes.erase (std::remove_if (notes.begin(), notes.end(), [] (auto& t) { return t.start + t.length > 4 && t.start < 8; }), notes.end());
+        for (int k : { 65, 69, 72 }) notes.push_back ({ -1, k, 4.0, 4.0, 90 });
+        int calls = 0; q.onChordsEdited = [&calls] { ++calls; };
+        q.showTrackNotes (notes, 64, { 1 }, 16);
+        const auto c = q.command ("h.clipChords", {});
+        auto at = [&c] (int i, int k) { return c["chords"][i][k]; };
+        CHECK (c["chords"].size() == 16 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
+        CHECK (at (0, 2) == own[0][2] && (int) at (0, 6) == 0, "Clip: unberührter Takt zeigt den erzeugten Akkord");
+        CHECK (at (1, 2).toString() == "F" && (int) at (1, 6) == 1, "Clip: geänderter Takt wird erkannt (F)");
+        CHECK ((int) at (8, 7) == 1 && (int) at (8, 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
+        CHECK (q.command ("h.clipNotes", args ({ { "from", 4 }, { "to", 8 } })).size() == 15, "Clip: Noten eines Takts");
+        q.syncNow(); juce::Thread::sleep (180); q.syncNow();
+        CHECK (calls <= 1, "Anzeigen löst keine eigene Meldung aus");
+        q.showTrackNotes (notes, 64, { 1 }, 16); const int before = calls;
+        q.syncNow(); juce::Thread::sleep (180); q.syncNow();
+        CHECK (calls == before, "Anzeigen allein meldet nichts");
+        CHECK (! (bool) q.command ("h.send", {}), "ohne Spur kein Senden");
+        int sent = 0; q.onSendToTrack = [&sent] { ++sent; };
+        CHECK ((bool) q.command ("h.send", {}) && sent == 1 && (bool) q.harmonyVar()["send"], "In die Spur");
+        q.showTrackNotes ({}, 0, {});
+        CHECK ((int) q.harmonyVar()["clip"] == 0, "ohne Clip wieder die eigene Schleife");
+
+        // Akkordnamen: jeder erzeugte Akkord wird aus seinen Noten wiedererkannt
+        int right = 0, all = 0;
+        for (int f = 0; f < 13; ++f)
+        {
+            q.command ("h.factory", args ({ { "i", f } }));
+            auto t = q.trackNotes (32);
+            std::vector<int> bars { 0, 1, 2, 3, 4, 5, 6, 7 };
+            q.showTrackNotes (t, 32, {}); const auto x = q.command ("h.clipChords", {})["chords"];
+            q.showTrackNotes (t, 32, bars); const auto y = q.command ("h.clipChords", {})["chords"];
+            for (int i = 0; i < x.size(); ++i) { ++all; right += x[i][2].toString().substring (0, 2) == y[i][2].toString().substring (0, 2); }
+        }
+        std::printf ("   Grundton aus den Noten erkannt: %d von %d\n", right, all);
+        CHECK (right > all * 0.6, "Akkorde werden aus Noten erkannt");
+    }
+
+    // ---------- Äste und Zufallsklänge sind hörbar ----------
+    {
+        std::vector<double> db;
+        for (int k = 0; k < 24; ++k)
+        {
+            const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256); q.setTrackMode (true);
+            if (k % 2) q.command ("random", {});
+            else { q.command ("preset", args ({ { "name", "E-Piano" } })); q.command ("h.layer", args ({ { "i", 1 }, { "name", "ast:" + juce::String (1 + k / 2 % 7) + ":0.8" } })); }
+            q.syncNow(); render (q, h, 0.1);
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (2, 62, 0.8f), 0);
+            db.push_back (20 * std::log10 (render (q, h, 3, on).rms + 1e-9));
+        }
+        std::sort (db.begin(), db.end());
+        std::printf ("   Lautheit: leisester %.0f dB, Mitte %.0f dB, lautester %.0f dB\n", db.front(), db[12], db.back());
+        CHECK (db[4] > -45, "höchstens wenige Äste und Zufallsklänge sind sehr leise");
+    }
+
+    // ---------- Stumm und solo ----------
+    for (const bool track : { false, true })
+    {
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256);
+        q.command ("h.factory", args ({ { "i", 6 } })); host (q, "phase", 3); host (q, "reverb", 0); q.syncNow();
+        q.setTrackMode (track);
+        // Auf der Spur kommen die Noten von außen, sonst aus der eigenen Schleife.
+        auto play = [&] (std::set<int>& chans)
+        {
+            h.playing = true; h.beat = 0; chans.clear();
+            juce::MidiBuffer first;
+            if (track) for (int c = 1; c <= 3; ++c) first.addEvent (juce::MidiMessage::noteOn (c, 48 + 7 * c, 0.8f), 0);
+            const auto r = render (q, h, track ? 2 : 16, first);
+            for (auto& m : r.midi) if (m.isNoteOn()) chans.insert (m.getChannel());
+            juce::MidiBuffer end; for (int c = 1; c <= 3; ++c) end.addEvent (juce::MidiMessage::noteOff (c, 48 + 7 * c), 0);
+            h.playing = false; render (q, h, 24, track ? end : juce::MidiBuffer());
+            return r.rms;
+        };
+        std::set<int> ch;
+        const double all = play (ch);
+        CHECK (all > 0.005 && ch == (std::set<int> { 1, 2, 3 }), "ohne Solo klingen alle Ebenen");
+        q.command ("h.param", args ({ { "id", "soloBass" }, { "v", 1 }, { "end", true } }));
+        const double bass = play (ch);
+        CHECK (bass > 1e-4 && ch == (std::set<int> { 1 }), "Solo Bass: nur der Bass");
+        q.command ("h.param", args ({ { "id", "soloPad" }, { "v", 1 }, { "end", true } }));
+        play (ch); CHECK (ch == (std::set<int> { 1, 2 }), "zwei Ebenen solo");
+        q.command ("h.param", args ({ { "id", "muteBass" }, { "v", 1 }, { "end", true } }));
+        play (ch); CHECK (ch == (std::set<int> { 2 }), "stumm gewinnt gegen solo");
+        for (auto* id : { "soloBass", "soloPad" }) host (q, id, 0);
+        host (q, "mutePad", 1); host (q, "muteArp", 1);
+        render (q, h, 0.1);     // der Pegel gleitet über einen Block
+        CHECK (play (ch) < 1e-5 && ch.empty(), "alles stumm: Stille");
+        // Mitten in der Note stumm: der MIDI-Ausgang hält nichts fest
+        for (auto* id : { "muteBass", "mutePad", "muteArp" }) host (q, id, 0);
+        h.playing = true; h.beat = 0;
+        juce::MidiBuffer on; if (track) on.addEvent (juce::MidiMessage::noteOn (2, 60, 0.8f), 0);
+        std::map<int, int> held;
+        auto count = [&held] (const Result& r) { for (auto& m : r.midi) if (m.isNoteOnOrOff() && m.getChannel() == 2) held[m.getNoteNumber()] += m.isNoteOn() ? 1 : -1; };
+        count (render (q, h, 0.5, on)); host (q, "mutePad", 1); count (render (q, h, 0.5));
+        int left = 0; for (auto& [n, c] : held) left += c;
+        CHECK (left == 0, "stumm beendet gehaltene Noten am MIDI-Ausgang");
+        juce::MemoryBlock mb; q.getStateInformation (mb);
+        const auto cPtr = std::make_unique<KeimlingProcessor>(); auto& c = *cPtr; c.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (value (c, "mutePad") > 0.5f, "stumm wird gespeichert");
     }
 
     // ---------- Ebene auf einem Ast ----------
     {
-        KeimlingProcessor q; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256); q.setTrackMode (true);
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256); q.setTrackMode (true);
         auto hit = [&] (int ch)
         {
             juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (ch, 60, 0.8f), 0);

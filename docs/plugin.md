@@ -22,6 +22,11 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
   previews the loop while the song stands still. No mutation in this mode.
 - `trackNotes(beats, from)` = the notes the own loop would play there, `naturalBeats()` = one full pass.
 - `onChordsEdited` comes once, 150 ms after an edit in the UI came to rest, and only if the notes changed.
+- `showTrackNotes(notes, beats, editedBars, startBeat)` gives the page the notes of the clip. It then shows those
+  instead of the own loop. `part` -1 = not from Keimling, always heard. `editedBars` = bars changed by hand, first bar
+  of the clip = 0. `startBeat` = song position of the clip. Zero beats: back to the own loop.
+- `onSendToTrack` = button "In die Spur" (only visible if set). `onTransport` = space bar on the page.
+- Chord names in the clip view are recognised from the notes, for hand-edited bars too.
 - Notes from the page's keyboard use channel 15, chord previews channel 16.
 
 ## Parameters (`Params.h`)
@@ -30,6 +35,7 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
   The timer pulls host changes into the slot; edits, loading, planting and mutation push to the host.
 - While a slot switch is under way `boundSlot_` is -1 and the audio thread takes genes from the `LiveSlot`.
 - Macros, density, transpose and reverb sit on top and never change the seed.
+- `muteBass` to `soloArp` gate the sound and MIDI out of the three layers. Mute wins over solo. Live notes always sound.
 - Macro assignments are saved in the plugin state, not in the seed.
 
 ## Chord engine
@@ -43,7 +49,8 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
 The web UI calls `cmd(name, args)`, implemented in `Commands.cpp`.
 Sound: `state`, `defs`, `branches`, `setGene`, `gestureEnd`, `preset`, `plant`, `lib.*` ...
 Harmony: `h.state`, `h.info`, `h.chords`, `h.notes`, `h.choices`, `h.set`, `h.stageSet`, `h.gene`, `h.fix`, `h.lock`,
-`h.unlock`, `h.reroll`, `h.variation`, `h.layer`, `h.macro`, `h.param`, `h.undo`, `h.factory`, `h.midi`, `h.copyTo` ...
+`h.unlock`, `h.reroll`, `h.variation`, `h.layer`, `h.macro`, `h.param`, `h.undo`, `h.factory`, `h.midi`, `h.copyTo`,
+`h.clipChords`, `h.clipNotes`, `h.send`, `h.transport` ...
 Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 
 ## Dev tool
@@ -53,6 +60,8 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 Each slot has its own sound, bass always plays, mutation changes the seed itself.
 
 ## [ANNAHME] guesses to confirm
+- Branches of the plant are levelled towards the loudness of the seed (+18 / -12 dB at most), and a random sound is
+  thrown again if it is almost silent (up to 12 times).
 - Stage brightness moves filter 1 of the sound (0.5 = as designed). Stage attack/release are not used.
 - Stage velocity 0.7 = unchanged (range 40 %..125 %).
 - Stage chordComplexity is mixed 50/50 with the complexity gene.

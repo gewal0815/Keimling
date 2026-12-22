@@ -20,7 +20,7 @@ juce::String u8(const std::string& s) { return juce::String::fromUTF8(s.c_str())
 bool isPerformanceParam(const juce::String& id) {
     static const juce::StringArray ids{"play", "tempo", "transpose", "density", "reverb", "reverbSize", "keys", "bend",
                                        "lvlBass", "lvlPad", "lvlArp", "lvlKeys"};
-    return ids.contains(id) || id.startsWith("macro");
+    return ids.contains(id) || id.startsWith("mute") || id.startsWith("solo") || id.startsWith("macro");
 }
 }  // namespace
 
@@ -141,7 +141,10 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
     if (name == "plant") {
         if (selBranch() < 0) return stateVar();
         pushHistory();
+        const float before = soundLevel(seed.genes, 62);
         seed.genes = patchAt(seed.genes, seed.locks, branches, selBranch(), selGrowth());
+        if (!seed.locks[VO])  // the new seed keeps the loudness, as far as the volume gene reaches
+            seed.genes[VO] = juce::jlimit(0.3f, 1.0f, seed.genes[VO] * std::pow(10.0f, (before - soundLevel(seed.genes, 62)) / 40.0f));
         reseed();
         return ok();
     }
@@ -169,10 +172,18 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
     if (name == "random") {
         pushHistory();
         auto& r = juce::Random::getSystemRandom();
-        for (int i = 0; i < NG; ++i)
-            if (!seed.locks[size_t(i)] && geneDefs()[size_t(i)].mutates) seed.genes[size_t(i)] = r.nextFloat();
-        seed.genes[AS] = std::max(seed.genes[AS], 0.3f);  // do not start too quiet
-        seed.genes[O1L] = std::max(seed.genes[O1L], 0.4f);
+        // Many random sounds are almost silent: take the first good one of a few throws.
+        Genome best = seed.genes;
+        float bestDb = -200.0f;
+        for (int k = 0; k < 12 && bestDb < -30.0f; ++k) {
+            Genome g = seed.genes;
+            for (int i = 0; i < NG; ++i)
+                if (!seed.locks[size_t(i)] && geneDefs()[size_t(i)].mutates) g[size_t(i)] = r.nextFloat();
+            if (!seed.locks[AS]) g[AS] = std::max(g[AS], 0.3f);
+            if (!seed.locks[O1L]) g[O1L] = std::max(g[O1L], 0.4f);
+            if (const float db = soundLevel(g, 62); db > bestDb) { best = g; bestDb = db; }
+        }
+        seed.genes = best;
         return ok();
     }
     if (name == "new") {
@@ -321,6 +332,8 @@ juce::var KeimlingProcessor::harmonyVar() const {
     o->setProperty("v", harmonyVersion_.load());
     o->setProperty("cv", chordsVersion_.load());
     o->setProperty("slot", slot);
+    o->setProperty("clip", clip_.beats > 0.0 ? clip_.version : 0);  // shows the notes of a linked clip
+    o->setProperty("send", bool(onSendToTrack));
     o->setProperty("track", trackMode());                      // plays the notes of its track
     o->setProperty("writes", bool(onChordsEdited));            // new chords go into the track
     juce::Array<juce::var> slots;
@@ -526,12 +539,110 @@ juce::var KeimlingProcessor::exportMidi(int stage) {
     return f.getFullPathName();
 }
 
+namespace {
+// Name of the chord that sounds in a stretch of a clip: the root and type whose
+// tones cover the most sounding time. The lowest note counts as a hint for the root.
+juce::String chordNameOf(const std::vector<KeimlingProcessor::TrackNote>& notes, double from, double to) {
+    std::array<double, 12> w{};
+    int lowest = 128;
+    double sum = 0.0;
+    for (const auto& n : notes) {
+        const double len = std::min(to, n.start + n.length) - std::max(from, n.start);
+        if (len <= 0.0) continue;
+        // Passing notes of bass and arpeggio say less about the chord than the pad.
+        const double x = len * (n.part == 0 || n.part == 2 ? 0.4 : 1.0);
+        w[size_t(((n.pitch % 12) + 12) % 12)] += x;
+        sum += x;
+        lowest = std::min(lowest, n.pitch);
+    }
+    if (sum <= 0.0) return juce::String::fromUTF8("–");
+    double best = -1e9;
+    juce::String name;
+    for (int root = 0; root < 12; ++root)
+        for (const auto& t : keimling::chordTypes()) {
+            double in = 0.0, missing = 0.0;
+            for (int iv : t.intervals) {
+                const double x = w[size_t((root + iv) % 12)];
+                in += x;
+                if (x < 0.04 * sum) missing += iv == 7 ? 0.1 : 0.3;  // a missing fifth is common
+            }
+            const double score = in / sum - missing - 0.03 * double(t.intervals.size()) + (lowest % 12 == root ? 0.12 : 0.0);
+            if (score > best) { best = score; name = juce::String(keimling::pitchClassName(root)) + t.suffix; }
+        }
+    return name;
+}
+}  // namespace
+
+// Chords of the linked clip: [start, length, name, bar, half, fixed, edited, stage].
+// Bar and half point into the loop of the stage, so a click edits that chord.
+juce::var KeimlingProcessor::clipChordsVar() const {
+    using namespace keimling;
+    juce::Array<juce::var> chords;
+    std::vector<FixedChord> fixed;
+    {
+        std::lock_guard<std::mutex> lock(bankMutex_);
+        fixed = bank_.seed(bank_.activeSlot()).fixedChords;
+    }
+    const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
+    const int phase = int(phaseP_.raw->load());
+    const int bpb = ls ? ls->stage[0].beatsPerBar : 4;
+    for (int64_t bar = 0; ls && double(bar * bpb) < clip_.beats - 1e-9; ++bar) {
+        const int stage = phase > 0 ? phase - 1 : stageAtBar(ls->lengths, ls->loopStages, bar).stage;
+        const auto& snap = ls->stage[size_t(stage)];
+        const int inLoop = int(bar % std::max(1, int(std::lround(snap.loopLengthBeats)) / bpb));
+        const bool edited = std::find(clip_.edited.begin(), clip_.edited.end(), int(bar)) != clip_.edited.end();
+        for (const auto& c : snap.arrangement.chords) {
+            if (c.bar != inLoop) continue;
+            const double offset = c.startBeat - c.bar * bpb, start = double(bar * bpb) + offset;
+            if (start >= clip_.beats) continue;
+            const int half = offset > 0.01 ? 1 : 0;
+            const double len = std::min(c.lengthBeats, clip_.beats - start);
+            const bool f = std::any_of(fixed.begin(), fixed.end(), [&](const auto& x) { return x.bar == c.bar && x.half == half; });
+            juce::Array<juce::var> x;
+            x.add(start);
+            x.add(len);
+            x.add(edited ? chordNameOf(clip_.notes, start, start + len) : juce::String(c.chord.name()));
+            x.add(c.bar);
+            x.add(half);
+            x.add(f ? 1 : 0);
+            x.add(edited ? 1 : 0);
+            x.add(stage);
+            chords.add(juce::var(x));
+        }
+    }
+    auto* o = new juce::DynamicObject();
+    o->setProperty("chords", chords);
+    o->setProperty("loopLen", clip_.beats);
+    o->setProperty("bpb", bpb);
+    o->setProperty("notes", int(clip_.notes.size()));
+    o->setProperty("clip", clip_.version);
+    o->setProperty("cv", chordsVersion_.load());
+    o->setProperty("start", clip_.start);
+    return juce::var(o);
+}
+
+juce::var KeimlingProcessor::clipNotesVar(double from, double to) const {
+    juce::Array<juce::var> out;
+    for (const auto& n : clip_.notes) {
+        if (n.start < from || n.start >= to) continue;
+        if (out.size() >= 5 * 3000) break;
+        out.add(n.part);
+        out.add(n.pitch);
+        out.add(int(std::lround(n.start * 96)));
+        out.add(int(std::lround(n.length * 96)));
+        out.add(n.velocity);
+    }
+    return out;
+}
+
 juce::var KeimlingProcessor::positionVar() const {
     auto* o = new juce::DynamicObject();
     o->setProperty("b", r4(float(loopBeat_.load())));
     o->setProperty("r", running_.load());
     o->setProperty("s", playStage_.load());
     o->setProperty("bar", playBar_.load());
+    o->setProperty("a", r4(float(songBeat_.load())));  // beat of the song, or of the preview
+    o->setProperty("h", hostPlaying_.load());
     return juce::var(o);
 }
 
@@ -576,6 +687,16 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     if (name == "h.chords") return chordsVar(stage);
     if (name == "h.notes") return notesVar(stage, double(a["from"]), double(a["to"]));
     if (name == "h.choices") return choicesVar(stage, bar, half);
+    if (name == "h.clipChords") return clipChordsVar();
+    if (name == "h.clipNotes") return clipNotesVar(double(a["from"]), double(a["to"]));
+    if (name == "h.send") {
+        if (onSendToTrack) onSendToTrack();
+        return bool(onSendToTrack);
+    }
+    if (name == "h.transport") {
+        if (onTransport) onTransport();
+        return bool(onTransport);
+    }
     if (name == "h.midi") return exportMidi(stage);
     if (name == "h.reveal") {
         const juce::File f(a["path"].toString());
