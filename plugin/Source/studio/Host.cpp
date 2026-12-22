@@ -4,15 +4,18 @@ namespace st
 {
 struct PluginHost::Window : public juce::DocumentWindow
 {
-    Window (juce::AudioPluginInstance& p, const juce::String& title, std::function<void()> onClose)
+    Window (juce::AudioProcessor& p, const juce::String& title, std::function<void()> onClose)
         : DocumentWindow (title, juce::Colour (0xff12221a), DocumentWindow::closeButton), closed (std::move (onClose))
     {
+        juce::AudioProcessorEditor* ed = p.createEditorIfNeeded();
+        if (! ed) ed = new juce::GenericAudioProcessorEditor (p);
+        // Erst alle Fenstereigenschaften, dann der Inhalt: sie legen das Systemfenster neu an,
+        // und eingebettete Web-Ansichten (Keimling) überstehen das nicht überall
         setUsingNativeTitleBar (true);
-        if (auto* ed = p.createEditorIfNeeded()) setContentOwned (ed, true);
-        else setContentOwned (new juce::GenericAudioProcessorEditor (p), true);
-        if (auto* e = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent())) setResizable (e->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
+        setResizable (ed->isResizable(), false);
         setAlwaysOnTop (true);
+        setContentOwned (ed, true);
+        centreWithSize (getWidth(), getHeight());
         setVisible (true);
     }
     void closeButtonPressed() override { juce::MessageManager::callAsync ([c = closed] { c(); }); }
@@ -133,14 +136,18 @@ void PluginHost::restoreState (juce::AudioPluginInstance& p, const juce::String&
     if (mb.fromBase64Encoding (b64)) p.setStateInformation (mb.getData(), (int) mb.getSize());
 }
 
-void PluginHost::openEditor (juce::AudioPluginInstance* p, const juce::String& title)
+void PluginHost::openEditor (juce::AudioProcessor* p, const juce::String& title)
 {
     if (! p) return;
     if (auto it = windows.find (p); it != windows.end()) { it->second->toFront (true); return; }
-    windows[p] = std::make_unique<Window> (*p, title, [this, p] { closeEditor (p); });
+    auto w = std::make_unique<Window> (*p, title, [this, p] { closeEditor (p); });
+    // weitere Fenster versetzt öffnen, damit sie sich nicht verdecken
+    const int k = (int) windows.size() % 6;
+    w->setTopLeftPosition (w->getX() + k * 28, std::max (30, w->getY() + k * 28));
+    windows[p] = std::move (w);
 }
 
-void PluginHost::closeEditor (juce::AudioPluginInstance* p)
+void PluginHost::closeEditor (juce::AudioProcessor* p)
 {
     if (auto it = windows.find (p); it != windows.end())
     {

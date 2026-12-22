@@ -39,6 +39,7 @@ StudioProcessor::StudioProcessor()
       params (*this, nullptr, "STUDIO", makeLayout())
 {
     for (int i = 0; i < numMacros; ++i) macroParams[(size_t) i] = params.getRawParameterValue ("macro" + juce::String (i + 1));
+    onSubRemoved = [this] (juce::AudioProcessor* p) { host.closeEditor (p); };
     addDemoContent();
     sync();
     startTimerHz (60);
@@ -271,9 +272,9 @@ void StudioProcessor::rebuildCcMap()
 // ======================================================================
 // Zustand, Undo
 // ======================================================================
-void StudioProcessor::captureStates()
+void StudioProcessor::captureTrack (size_t i)
 {
-    for (size_t i = 0; i < rts.size() && i < proj.tracks.size(); ++i)
+    if (i < rts.size() && i < proj.tracks.size())
     {
         if (rts[i]->plug) proj.tracks[i].pluginState = PluginHost::stateOf (*rts[i]->plug).toStdString();
         if (rts[i]->sub)
@@ -284,6 +285,11 @@ void StudioProcessor::captureStates()
         for (size_t k = 0; k < rts[i]->fx.size() && k < proj.tracks[i].fx.size(); ++k)
             if (rts[i]->fx[k]->plug) proj.tracks[i].fx[k].pluginState = PluginHost::stateOf (*rts[i]->fx[k]->plug).toStdString();
     }
+}
+
+void StudioProcessor::captureStates()
+{
+    for (size_t i = 0; i < proj.tracks.size(); ++i) captureTrack (i);
     auto bus = [] (ChannelRT& c, st::Bus& b)
     {
         for (size_t k = 0; k < c.fx.size() && k < b.fx.size(); ++k)
@@ -298,8 +304,25 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
 {
     Project p;
     if (! fromVar (v, p)) return false;
+    std::set<std::string> had;
+    for (auto& r : rts) had.insert (r->id);
     proj = std::move (p);
+    autoApplied.clear(); autoTouch.clear();
     changed();
+    // Weiterverwendete Instrumente und Effekte behalten sonst ihren jetzigen Klang statt des gespeicherten
+    for (size_t i = 0; i < rts.size() && i < proj.tracks.size(); ++i)
+    {
+        if (! had.count (proj.tracks[i].id)) continue;
+        auto& t = proj.tracks[i]; auto& r = *rts[i];
+        if (r.plug) PluginHost::restoreState (*r.plug, t.pluginState);
+        if (r.sub && ! t.keimState.empty())
+        {
+            juce::MemoryBlock mb;
+            if (mb.fromBase64Encoding (t.keimState)) r.sub->setStateInformation (mb.getData(), (int) mb.getSize());
+        }
+        for (size_t k = 0; k < r.fx.size() && k < t.fx.size(); ++k)
+            if (r.fx[k]->plug) PluginHost::restoreState (*r.fx[k]->plug, t.fx[k].pluginState);
+    }
     return true;
 }
 
@@ -384,20 +407,6 @@ juce::AudioPluginInstance* StudioProcessor::fxPlugin (const juce::String& target
     return c->fx[(size_t) slot]->plug.get();
 }
 
-juce::AudioProcessor* StudioProcessor::keimlingFor (const juce::String& id)
-{
-    auto* r = rtFor (id);
-    return r ? r->sub.get() : nullptr;
-}
-
-juce::StringArray StudioProcessor::keimlingTracks (juce::StringArray* names) const
-{
-    juce::StringArray ids;
-    for (auto& t : proj.tracks)
-        if (t.inst == Inst::Keimling) { ids.add (juce::String (t.id)); if (names) names->add (juce::String (t.name)); }
-    return ids;
-}
-
 // Prozessor, dessen Parameter angesprochen werden: Instrument einer Spur oder Plugin in einem Insert
 juce::AudioProcessor* StudioProcessor::paramOwner (const juce::var& a)
 {
@@ -409,7 +418,7 @@ juce::AudioProcessor* StudioProcessor::paramOwner (const juce::var& a)
 // Automation aufnehmen: während der Aufnahme jede Reglerbewegung als Punkt speichern
 void StudioProcessor::recordAuto (const juce::String& addr, float v)
 {
-    if (! (eng.recording.load() && (eng.playing.load() || eng.hostDriving.load()))) return;
+    if (! writingAuto()) { autoApplied.erase (addr); return; }      // von Hand bewegt: Kurve beim nächsten Abspielen neu anwenden
     if (addr.startsWith ("tr.") || addr.endsWith (".mute") || addr.endsWith (".solo") || addr.endsWith (".arm") || addr.endsWith (".byp")) return;
     const double b = eng.position.load();
     AutoLane* lane = nullptr;
@@ -430,7 +439,7 @@ void StudioProcessor::playAutomation()
 {
     if (! (eng.playing.load() || eng.hostDriving.load())) return;
     const double b = eng.position.load();
-    const bool rec = eng.recording.load();
+    const bool rec = writingAuto();
     for (auto& l : proj.autom)
     {
         if (! l.on || l.pts.empty()) continue;
@@ -689,6 +698,9 @@ void StudioProcessor::timerCallback()
     const bool recActive = eng.recording.load() && (eng.playing.load() || eng.hostDriving.load());
     if (recWasActive && ! recActive) finishRecording();
     recWasActive = recActive;
+    const bool writing = writingAuto();
+    if (autoWasWriting && ! writing) autoTouch.clear();
+    autoWasWriting = writing;
     playAutomation();
     if (exporting) finishExport();
 }
@@ -701,6 +713,16 @@ juce::var StudioProcessor::tickVar()
     set (o, "p", eng.playing.load() || eng.hostDriving.load());
     set (o, "r", eng.recording.load());
     set (o, "h", eng.hostDriving.load());
+    set (o, "w", autoWrite);
+    {
+        // offene Fenster: Spur-ID (Instrument) oder "<Ziel>.fx<Platz>" (Insert), für die leuchtenden e-Knöpfe
+        juce::Array<var> open;
+        auto fxOpen = [&] (ChannelRT& c, const juce::String& tgt)
+        { for (size_t k = 0; k < c.fx.size(); ++k) if (host.isEditorOpen (c.fx[k]->plug.get())) open.add (tgt + ".fx" + juce::String ((int) k)); };
+        for (auto& r : rts) { if (host.isEditorOpen (r->proc())) open.add (juce::String (r->id)); fxOpen (*r, "t:" + juce::String (r->id)); }
+        fxOpen (eng.busA, "a"); fxOpen (eng.busB, "b"); fxOpen (eng.master, "m");
+        set (o, "open", open);
+    }
     set (o, "bpm", std::round (eng.bpm.load() * 100.0) / 100.0);
     auto mtr = [] (ChannelRT& c)
     {
@@ -801,6 +823,133 @@ void StudioProcessor::addDemoContent()
     proj.tracks.push_back (keim);      // Keimling spielt im Takt des Arrangements
     proj.tracks.push_back (drums);
     proj.sel = 0;
+}
+
+// ======================================================================
+// Clips bearbeiten (mehrere auf einmal, ein Undo-Schritt)
+// ======================================================================
+static Clip cutClip (Clip& c, double beat)       // kürzt c und gibt den rechten Teil zurück
+{
+    const double at = beat - c.start;
+    Clip b = c; b.id = newId().toStdString(); b.start = beat; b.len = c.len - at; b.notes.clear(); b.ctl.clear();
+    std::vector<Note> keep; std::vector<CtlEv> keepCtl;
+    for (auto& n : c.notes)
+        if (n.t < at) keep.push_back ({ n.t, std::min (n.len, at - n.t), n.pitch, n.vel });
+        else b.notes.push_back ({ n.t - at, n.len, n.pitch, n.vel });
+    for (auto& x : c.ctl) if (x.t < at) keepCtl.push_back (x); else b.ctl.push_back ({ x.t - at, x.num, x.val });
+    c.notes = std::move (keep); c.ctl = std::move (keepCtl); c.len = at;
+    return b;
+}
+
+juce::var StudioProcessor::clipOps (const juce::var& a)
+{
+    auto* ops = a["ops"].getArray();
+    if (! ops || ops->isEmpty()) return false;
+    edit();
+    juce::Array<var> ids;            // neue Clips als "Spur/Clip", damit die Oberfläche sie auswählen kann
+    auto add = [&ids] (Track& t, Clip c)
+    {
+        c.id = newId().toStdString();
+        ids.add (juce::String (t.id) + "/" + juce::String (c.id));
+        t.clips.push_back (std::move (c));
+    };
+    for (auto& op : *ops)
+    {
+        const auto kind = S (op["op"]);
+        auto* t = track (op["track"]); if (! t) continue;
+        Track* dest = op["toTrack"].isVoid() ? t : track (op["toTrack"]);
+        if (! dest) dest = t;
+        if (kind == "add")
+        {
+            Clip c;
+            if (! clipFromVar (op["data"], c)) continue;
+            if (! op["start"].isVoid()) c.start = std::max (0.0, D (op["start"]));
+            add (*t, std::move (c));
+            continue;
+        }
+        if (kind == "glue")
+        {
+            // ausgewählte Clips einer Spur zu einem verbinden
+            std::vector<Clip> parts;
+            if (auto* list = op["clips"].getArray()) for (auto& id : *list) if (auto* c = clip (*t, id)) parts.push_back (*c);
+            if (parts.size() < 2) continue;
+            std::sort (parts.begin(), parts.end(), [] (const Clip& x, const Clip& y) { return x.start < y.start; });
+            Clip g = parts.front(); g.notes.clear(); g.ctl.clear();
+            for (auto& c : parts)
+            {
+                const double d = c.start - g.start;
+                // was in einem Teil verborgen war, bleibt weg, statt im verbundenen Clip hörbar zu werden
+                for (auto& n : c.notes) if (n.t >= 0 && n.t < c.len) g.notes.push_back ({ n.t + d, std::min (n.len, c.len - n.t), n.pitch, n.vel });
+                for (auto& x : c.ctl) if (x.t >= 0 && x.t < c.len) g.ctl.push_back ({ x.t + d, x.num, x.val });
+                g.len = std::max (g.len, d + c.len);
+            }
+            t->clips.erase (std::remove_if (t->clips.begin(), t->clips.end(), [&] (const Clip& c)
+                            { return std::any_of (parts.begin(), parts.end(), [&] (const Clip& x) { return x.id == c.id; }); }), t->clips.end());
+            add (*t, std::move (g));
+            continue;
+        }
+        auto* c = clip (*t, op["clip"]); if (! c) continue;
+        if (kind == "del") t->clips.erase (t->clips.begin() + (c - t->clips.data()));
+        else if (kind == "dup")
+        {
+            Clip d = *c;
+            d.start = op["start"].isVoid() ? c->start + c->len : std::max (0.0, D (op["start"]));
+            add (*dest, std::move (d));
+        }
+        else if (kind == "split")
+        {
+            const double at = D (op["at"]);
+            if (at > c->start + 0.01 && at < c->start + c->len - 0.01) add (*t, cutClip (*c, at));
+        }
+        else if (kind == "set")
+        {
+            if (! op["trimTo"].isVoid())         // linker Rand: Inhalt bleibt an seinem Platz in der Zeit
+            {
+                const double s = juce::jlimit (0.0, c->start + c->len - 0.0625, D (op["trimTo"])), d = c->start - s;
+                for (auto& n : c->notes) n.t += d;
+                for (auto& x : c->ctl) x.t += d;
+                c->start = s; c->len += d;
+            }
+            if (! op["start"].isVoid()) c->start = std::max (0.0, D (op["start"]));
+            if (! op["len"].isVoid()) c->len = std::max (0.0625, D (op["len"]));
+            if (! op["mute"].isVoid()) c->mute = (bool) op["mute"];
+            if (! op["colour"].isVoid()) c->colour = (int) op["colour"];
+            if (dest != t) { Clip moved = *c; t->clips.erase (t->clips.begin() + (c - t->clips.data())); dest->clips.push_back (std::move (moved)); }
+        }
+    }
+    changed();
+    auto o = obj(); set (o, "v", ver.load()); set (o, "ids", ids);
+    return o;
+}
+
+// Adressen "<Ziel>.fx<n>..." anpassen, wenn Inserts verschoben oder entfernt werden (-1 = entfällt)
+void StudioProcessor::remapFx (const juce::String& target, const std::function<int (int)>& newSlot)
+{
+    const auto base = target + ".fx";
+    auto fix = [&] (std::string& addr)
+    {
+        const juce::String s (addr);
+        if (! s.startsWith (base)) return true;
+        const auto rest = s.substring (base.length());
+        const int to = newSlot (rest.upToFirstOccurrenceOf (".", false, false).getIntValue());
+        if (to < 0) return false;
+        addr = (base + juce::String (to) + "." + rest.fromFirstOccurrenceOf (".", false, false)).toStdString();
+        return true;
+    };
+    proj.autom.erase (std::remove_if (proj.autom.begin(), proj.autom.end(), [&] (AutoLane& l) { return ! fix (l.target); }), proj.autom.end());
+    proj.maps.erase (std::remove_if (proj.maps.begin(), proj.maps.end(), [&] (MidiMap& m) { return ! fix (m.target); }), proj.maps.end());
+    for (auto& m : proj.macros) if (! m.empty() && ! fix (m)) m.clear();
+    autoApplied.clear();
+}
+
+// Automation, MIDI-Zuordnungen und Makros verwerfen, deren Ziel mit prefix beginnt
+void StudioProcessor::dropTargets (const juce::String& prefix)
+{
+    const auto pre = prefix.toStdString();
+    auto hit = [&] (const std::string& s) { return s.rfind (pre, 0) == 0; };
+    proj.autom.erase (std::remove_if (proj.autom.begin(), proj.autom.end(), [&] (const AutoLane& l) { return hit (l.target); }), proj.autom.end());
+    proj.maps.erase (std::remove_if (proj.maps.begin(), proj.maps.end(), [&] (const MidiMap& m) { return hit (m.target); }), proj.maps.end());
+    for (auto& m : proj.macros) if (hit (m)) m.clear();
 }
 
 // ======================================================================
@@ -975,7 +1124,36 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (name == "delTrack")
     {
         const int i = trackIndex (S (a["id"])); if (i < 0) return false;
-        edit(); proj.tracks.erase (proj.tracks.begin() + i); return done();
+        captureTrack ((size_t) i);       // damit Undo die Spur mit ihrem Klang zurückbringt
+        edit();
+        dropTargets ("t:" + S (a["id"]) + ".");
+        proj.tracks.erase (proj.tracks.begin() + i);
+        if (proj.sel > i) --proj.sel;
+        return done();
+    }
+    if (name == "setInstrument")
+    {
+        // Instrument einer Spur wechseln; Clips, Mixer und Inserts bleiben
+        const int i = trackIndex (S (a["id"])); if (i < 0) return false;
+        const auto kind = S (a["inst"]);
+        std::string xml, plugName;
+        if (kind == "plugin")
+        {
+            xml = host.descriptionXml (S (a["pluginId"])).toStdString();
+            if (xml.empty()) return false;
+            if (auto x = juce::parseXML (xml)) { juce::PluginDescription d; d.loadFromXml (*x); plugName = d.name.toStdString(); }
+        }
+        captureTrack ((size_t) i);
+        edit();
+        auto& t = proj.tracks[(size_t) i];
+        static const char* defaults[] = { "Synth", "Drums", "Plugin", "Keimling" };
+        const bool autoName = t.name == t.pluginName || std::any_of (std::begin (defaults), std::end (defaults), [&] (const char* d) { return t.name == d; });
+        t.inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : Inst::Synth;
+        t.pluginXml = xml; t.pluginName = plugName; t.pluginState.clear(); t.keimState.clear();
+        if (autoName) t.name = kind == "plugin" ? plugName : defaults[(int) t.inst];
+        const auto base = "t:" + S (a["id"]) + ".";
+        for (auto* p : { "gene.", "drum.", "pp." }) dropTargets (base + p);
+        return done();
     }
     if (name == "dupTrack")
     {
@@ -984,6 +1162,11 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         Track c = *t; c.id = newId().toStdString(); c.name += " Kopie";
         for (auto& cl : c.clips) cl.id = newId().toStdString();
         const int i = trackIndex (S (a["id"]));
+        const std::string from = "t:" + t->id + ".", to = "t:" + c.id + ".";
+        std::vector<AutoLane> copies;
+        for (auto& l : proj.autom) if (l.target.rfind (from, 0) == 0) { copies.push_back (l); copies.back().target = to + l.target.substr (from.size()); }
+        proj.autom.insert (proj.autom.end(), copies.begin(), copies.end());
+        proj.sel = i + 1;
         proj.tracks.insert (proj.tracks.begin() + i + 1, std::move (c));
         return done();
     }
@@ -992,6 +1175,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         const int i = trackIndex (S (a["id"])); if (i < 0) return false;
         const int to = juce::jlimit (0, (int) proj.tracks.size() - 1, (int) a["to"]);
         edit(); auto t = proj.tracks[(size_t) i]; proj.tracks.erase (proj.tracks.begin() + i); proj.tracks.insert (proj.tracks.begin() + to, t);
+        proj.sel = to;
         return done();
     }
     if (name == "select")
@@ -1072,6 +1256,27 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if (! r || ! r->plug || ! t) return false;
         host.openEditor (r->plug.get(), juce::String (t->name)); return true;
     }
+    if (name == "openView")
+    {
+        // e-Knopf: Fenster von Keimling, VST-Instrument (id) oder VST-Insert (target, slot) auf und wieder zu
+        juce::AudioProcessor* p = nullptr; juce::String title;
+        if (! a["slot"].isVoid())
+        {
+            p = fxPlugin (S (a["target"]), (int) a["slot"]);
+            if (p) title = p->getName();
+        }
+        else if (auto* t = track (a["id"]))
+        {
+            auto* r = rtFor (S (a["id"]));
+            p = r ? r->proc() : nullptr;
+            title = juce::String (t->name);
+            if (p && title != p->getName()) title << " - " << p->getName();
+        }
+        if (! p) return false;
+        const bool wasOpen = host.isEditorOpen (p);
+        if (wasOpen && ! (bool) a["keep"]) host.closeEditor (p); else host.openEditor (p, title);
+        return true;
+    }
 
     // ---- Clips ----
     if (name == "addClip")
@@ -1121,19 +1326,13 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         changed();
         auto o = okv(); set (o, "id", juce::String (id)); return o;
     }
+    if (name == "clipOps") return clipOps (a);
     if (name == "splitClip")
     {
         auto* t = track (a["track"]); if (! t) return false;
         auto* c = clip (*t, a["clip"]); if (! c) return false;
-        const double at = D (a["at"]) - c->start;
-        if (at <= 0.01 || at >= c->len - 0.01) return false;
-        edit();
-        Clip b = *c; b.id = newId().toStdString(); b.start = c->start + at; b.len = c->len - at; b.notes.clear();
-        std::vector<Note> keep;
-        for (auto& n : c->notes) { if (n.t < at) keep.push_back ({ n.t, std::min (n.len, at - n.t), n.pitch, n.vel }); else b.notes.push_back ({ n.t - at, n.len, n.pitch, n.vel }); }
-        c->notes = keep; c->len = at;
-        t->clips.push_back (std::move (b));
-        return done();
+        if (D (a["at"]) <= c->start + 0.01 || D (a["at"]) >= c->start + c->len - 0.01) return false;
+        edit(); t->clips.push_back (cutClip (*c, D (a["at"]))); return done();
     }
     if (name == "notes")
     {
@@ -1143,7 +1342,8 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         c->notes.clear();
         if (auto* ns = a["notes"].getArray())
             for (auto& nv : *ns) if (auto* q = nv.getArray(); q && q->size() >= 4)
-                c->notes.push_back ({ std::max (0.0, (double) (*q)[0]), std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
+                c->notes.push_back ({ (double) (*q)[0],      // negativ: vor dem Clip-Anfang verborgen (linker Rand gekürzt)
+                                       std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
                                       juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]) });
         return done();
     }
@@ -1208,13 +1408,19 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
                 }
             return done();
         }
+        if (name == "delFx") { if (target.startsWith ("t:")) captureTrack ((size_t) trackIndex (target.substring (2))); else captureStates(); }
         edit();
-        if (name == "delFx") list->erase (list->begin() + slot);
+        if (name == "delFx")
+        {
+            list->erase (list->begin() + slot);
+            remapFx (target, [slot] (int s) { return s == slot ? -1 : s > slot ? s - 1 : s; });
+        }
         else if (name == "fxBypass") (*list)[(size_t) slot].bypass = (bool) a["on"];
         else
         {
             const int to = juce::jlimit (0, (int) list->size() - 1, (int) a["to"]);
             auto s = (*list)[(size_t) slot]; list->erase (list->begin() + slot); list->insert (list->begin() + to, s);
+            remapFx (target, [slot, to] (int x) { return x == slot ? to : slot < to && x > slot && x <= to ? x - 1 : slot > to && x >= to && x < slot ? x + 1 : x; });
         }
         return done();
     }
@@ -1262,6 +1468,35 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     }
 
     // ---- Automation ----
+    if (name == "autoWrite") { autoWrite = (bool) a["on"]; return okv(); }
+    if (name == "autoSet")      // Kurve anlegen oder ganz ersetzen: {target, pts: [[Viertel, 0..1], ...], on}
+    {
+        const auto tgt = S (a["target"]);
+        if (! tgt.containsChar ('.')) return false;
+        if (tgt.startsWith ("t:") && ! track (tgt.substring (2).upToFirstOccurrenceOf (".", false, false))) return false;
+        edit();
+        AutoLane* lane = nullptr;
+        for (auto& l : proj.autom) if (l.target == tgt.toStdString()) lane = &l;
+        if (! lane) { proj.autom.push_back ({ tgt.toStdString(), true, {} }); lane = &proj.autom.back(); }
+        if (! a["on"].isVoid()) lane->on = (bool) a["on"];
+        if (auto* pts = a["pts"].getArray())
+        {
+            lane->pts.clear();
+            for (auto& x : *pts)
+                if (auto* q = x.getArray(); q && q->size() >= 2)
+                    lane->pts.push_back ({ std::max (0.0, (double) (*q)[0]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[1]) });
+            std::stable_sort (lane->pts.begin(), lane->pts.end(), [] (auto& x, auto& y) { return x.first < y.first; });
+        }
+        autoApplied.erase (tgt);
+        return done();
+    }
+    if (name == "autoRemove") 
+    {
+        const auto tgt = S (a["target"]).toStdString();
+        edit();
+        proj.autom.erase (std::remove_if (proj.autom.begin(), proj.autom.end(), [&] (const AutoLane& l) { return l.target == tgt; }), proj.autom.end());
+        return done();
+    }
     if (name == "autoDel" || name == "autoToggle")
     {
         const int i = (int) a["i"]; if (i < 0 || i >= (int) proj.autom.size()) return false;
@@ -1307,7 +1542,6 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         return okv();
     }
     if (name == "reveal") { if (exportFile.existsAsFile()) exportFile.revealToUser(); return true; }
-    if (name == "showKeimling") { if (onShowKeimling) onShowKeimling (S (a["id"])); return true; }
 
     // ---- Plugins ----
     if (name == "scan")

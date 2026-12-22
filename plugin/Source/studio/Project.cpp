@@ -104,6 +104,45 @@ FxSlot fxFromVar (const var& v)
     return f;
 }
 
+var clipToVar (const Clip& c)
+{
+    auto co = obj();
+    set (co, "id", juce::String (c.id)); set (co, "name", juce::String (c.name));
+    set (co, "start", r4 (c.start)); set (co, "len", r4 (c.len)); set (co, "colour", c.colour); set (co, "mute", c.mute);
+    juce::Array<var> notes;   // kompakt: [t, len, pitch, vel]
+    for (auto& n : c.notes) { juce::Array<var> a { r4 (n.t), r4 (n.len), n.pitch, r4 (n.vel) }; notes.add (a); }
+    set (co, "notes", notes);
+    if (! c.ctl.empty())
+    {
+        juce::Array<var> ctl;   // [t, num, val]
+        for (auto& e : c.ctl) { juce::Array<var> a { r4 (e.t), e.num, r4 (e.val) }; ctl.add (a); }
+        set (co, "ctl", ctl);
+    }
+    return co;
+}
+
+bool clipFromVar (const var& cv, Clip& out)
+{
+    if (! cv.isObject()) return false;
+    Clip c; c.id = str (cv, "id", newId().toStdString()); c.name = str (cv, "name");
+    c.start = std::max (0.0, num (cv, "start", 0)); c.len = std::max (0.0625, num (cv, "len", 4));
+    c.colour = (int) num (cv, "colour", -1); c.mute = flag (cv, "mute");
+    if (auto* ns = cv["notes"].getArray())
+        for (auto& nv : *ns)
+            if (auto* q = nv.getArray(); q && q->size() >= 4)
+            {
+                Note n { (double) (*q)[0], std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
+                         juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]) };
+                c.notes.push_back (n);
+            }
+    if (auto* cs = cv["ctl"].getArray())
+        for (auto& ev : *cs)
+            if (auto* q = ev.getArray(); q && q->size() >= 3)
+                c.ctl.push_back ({ (double) (*q)[0], juce::jlimit (0, 129, (int) (*q)[1]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[2]) });
+    out = std::move (c);
+    return true;
+}
+
 var trackToVar (const Track& t)
 {
     auto o = obj();
@@ -120,19 +159,7 @@ var trackToVar (const Track& t)
     juce::Array<var> clips;
     for (auto& c : t.clips)
     {
-        auto co = obj();
-        set (co, "id", juce::String (c.id)); set (co, "name", juce::String (c.name));
-        set (co, "start", r4 (c.start)); set (co, "len", r4 (c.len)); set (co, "colour", c.colour); set (co, "mute", c.mute);
-        juce::Array<var> notes;   // kompakt: [t, len, pitch, vel]
-        for (auto& n : c.notes) { juce::Array<var> a { r4 (n.t), r4 (n.len), n.pitch, r4 (n.vel) }; notes.add (a); }
-        set (co, "notes", notes);
-        if (! c.ctl.empty())
-        {
-            juce::Array<var> ctl;   // [t, num, val]
-            for (auto& e : c.ctl) { juce::Array<var> a { r4 (e.t), e.num, r4 (e.val) }; ctl.add (a); }
-            set (co, "ctl", ctl);
-        }
-        clips.add (co);
+        clips.add (clipToVar (c));
     }
     set (o, "clips", clips);
     return o;
@@ -157,22 +184,8 @@ bool trackFromVar (const var& v, Track& t)
     if (auto* a = v["clips"].getArray())
         for (auto& cv : *a)
         {
-            Clip c; c.id = str (cv, "id", newId().toStdString()); c.name = str (cv, "name");
-            c.start = std::max (0.0, num (cv, "start", 0)); c.len = std::max (0.25, num (cv, "len", 4));
-            c.colour = (int) num (cv, "colour", -1); c.mute = flag (cv, "mute");
-            if (auto* ns = cv["notes"].getArray())
-                for (auto& nv : *ns)
-                    if (auto* q = nv.getArray(); q && q->size() >= 4)
-                    {
-                        Note n { (double) (*q)[0], std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
-                                 juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]) };
-                        c.notes.push_back (n);
-                    }
-            if (auto* cs = cv["ctl"].getArray())
-                for (auto& ev : *cs)
-                    if (auto* q = ev.getArray(); q && q->size() >= 3)
-                        c.ctl.push_back ({ (double) (*q)[0], juce::jlimit (0, 129, (int) (*q)[1]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[2]) });
-            t.clips.push_back (std::move (c));
+            Clip c;
+            if (clipFromVar (cv, c)) t.clips.push_back (std::move (c));
         }
     return true;
 }

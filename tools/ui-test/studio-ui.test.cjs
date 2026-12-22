@@ -1,0 +1,117 @@
+// Test der Arrangement-Oberfläche: ui/studio.html in Chromium gegen das echte Backend (studio_bridge).
+//   cmake -S . -B build -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_UI_BRIDGE=ON && cmake --build build --target studio_bridge
+//   node tools/ui-test/studio-ui.test.cjs build/plugin/studio_bridge_artefacts/Release/studio_bridge [Ordner für Bilder]
+// Unter Linux ohne Bildschirm mit xvfb-run starten. Braucht playwright.
+const { chromium } = require('playwright'), { spawn } = require('child_process'), path = require('path'), rl = require('readline');
+const [bin, shots] = process.argv.slice(2);
+let fails = 0;
+const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails++; };
+(async () => {
+  const be = spawn(bin, [], { stdio: ['pipe', 'pipe', 'inherit'] }), wait = new Map(); let id = 0;
+  rl.createInterface({ input: be.stdout }).on('line', l => { let m; try { m = JSON.parse(l); } catch (e) { return; } wait.get(m.id)?.(m.r); wait.delete(m.id); });
+  const call = (name, args) => new Promise(r => { wait.set(++id, r); be.stdin.write(JSON.stringify({ id, name, args: args || {} }) + '\n'); });
+  const br = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] }), page = await br.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+  page.setDefaultTimeout(3000);
+  page.on('pageerror', e => errs.push(e.message)); page.on('console', m => m.type() === 'error' && errs.push(m.text()));
+  await page.exposeFunction('__be', call);
+  await page.addInitScript(() => {
+    const L = {}, fire = (n, x) => (L[n] || []).forEach(f => f(x));
+    window.__JUCE__ = { backend: { addEventListener: (n, f) => (L[n] ??= []).push(f), emitEvent: async (_, p) => fire('__juce__complete', { promiseId: p.resultId, result: await window.__be(p.params[0], p.params[1]) }) } };
+    (async function tick() { fire('tick', await window.__be('tick')); setTimeout(tick, 33); })();
+  });
+  await page.goto('file://' + path.resolve(__dirname, '../../plugin/ui/studio.html'));
+  await page.waitForSelector('.th');
+  const proj = () => call('project'), pause = ms => page.waitForTimeout(ms), shot = n => shots && page.screenshot({ path: path.join(shots, n + '.png') });
+  const lanes = async () => page.locator('#lanes').boundingBox();
+  const at = async (beat, y) => { const b = await lanes(); return [b.x + beat * 24, b.y + y]; };
+  const drag = async (a, b, mod) => { if (mod) await page.keyboard.down(mod); await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); await page.mouse.move(...b); await pause(20); await page.mouse.up(); if (mod) await page.keyboard.up(mod); await pause(250); };
+  const clips = async i => (await proj()).tracks[i].clips.slice().sort((a, b) => a.start - b.start);
+  const key = async k => { await page.keyboard.press(k); await pause(250); };
+
+  let p = await proj();
+  ok(p.tracks.length === 2 && await page.locator('.th').count() === 2, 'Startprojekt mit Keimling und Drums');
+  ok(await page.locator('.th button.e').count() === 2, 'jede Spur hat einen e-Knopf');
+  await shot('1-start');
+
+  // e: Drums-Ansicht als Fenster auf und zu
+  await page.locator('.th').nth(1).locator('button.e').click(); await pause(150);
+  ok(await page.locator('.fw .knob').count() > 0, 'e öffnet die Drums-Ansicht');
+  ok(await page.locator('.th').nth(1).locator('button.e.on').count() === 1, 'e leuchtet, solange die Ansicht offen ist');
+  await page.locator('.th').nth(1).locator('button.e').click();
+  ok(await page.locator('.fw').count() === 0, 'e schließt sie wieder');
+  // e: Keimling öffnet ein eigenes Fenster des Programms
+  await page.locator('.th').nth(0).locator('button.e').click(); await pause(700);
+  ok((await call('tick')).open.includes(p.tracks[0].id), 'e öffnet Keimling als Fenster');
+  ok(await page.locator('.th').nth(0).locator('button.e.on').count() === 1, 'e der Keimling-Spur leuchtet');
+  await page.locator('.th').nth(0).locator('button.e').click(); await pause(400);
+  ok(!(await call('tick')).open.length, 'e schließt das Keimling-Fenster');
+
+  // Spur hinzufügen: Keimling steht oben
+  await page.click('#addTrack');
+  ok(await page.locator('.pi').first().innerText().then(t => t.startsWith('Keimling')), 'Keimling steht oben in der Instrumentliste');
+  await shot('2-spur-hinzufuegen');
+  await page.fill('#pickF', 'synth'); await key('Enter'); await pause(300);
+  p = await proj(); ok(p.tracks.length === 3 && p.tracks[p.sel].inst === 0, 'Synth-Spur über Suche + Enter angelegt');
+  ok(await page.locator('.fw').count() === 1, 'neue Spur öffnet gleich ihre Ansicht');
+  await shot('3-synth-ansicht');
+  await page.locator('.fw .bar button').click();
+  const si = p.sel, sy = si * 58 + 30, di = p.tracks.findIndex(t => t.inst === 1), dy = di * 58 + 30;
+
+  // Inspektor: Insert einfügen, Ansicht öffnen
+  await page.locator('#insp .n.empty').first().click(); await page.fill('#pickF', 'hall'); await key('Enter'); await pause(300);
+  p = await proj(); ok(p.tracks[si].fx.length === 1, 'Insert über den Inspektor eingefügt');
+  ok(await page.locator('.fw .knob').count() > 2, 'Effekt-Ansicht offen'); await shot('4-insert'); await page.locator('.fw .bar button').click();
+
+  // Clips: Stift, Rahmen, Ziehen, Kopieren, Rand, Schere, Kleber
+  await key('8'); await drag(await at(0.2, sy), await at(3.8, sy)); await key('1');
+  let c = await clips(si); ok(c.length === 1 && c[0].start === 0 && c[0].len === 4, 'Stift zeichnet einen Clip');
+  await page.mouse.click(...await at(30, rowsEnd(p))); // ins Leere: Auswahl aufheben, Tastatur im Arrangement
+  await call('notes', { track: p.tracks[si].id, clip: c[0].id, notes: [[0, 1, 60, .8], [1, 1, 64, .8], [2, 1, 67, .8], [3, 1, 72, .8]] }); await pause(300);
+  await drag(await at(2, sy), await at(10, sy)); c = await clips(si); ok(c[0].start === 8, 'Clip verschoben');
+  await drag(await at(10, sy), await at(14, sy), 'Alt'); c = await clips(si); ok(c.length === 2 && c[1].start === 12, 'Alt+Ziehen kopiert');
+  await drag(await at(12.1, sy), await at(13.1, sy)); c = await clips(si); ok(c[1].start === 13 && c[1].len === 3 && c[1].notes[1][0] === 0, 'linker Rand kürzt, Noten bleiben in der Zeit');
+  await key('Control+a'); await key('Control+d'); p = await proj(); ok((await clips(si)).length === 4 && p.tracks[di].clips.length === 2, 'Strg+A und Strg+D duplizieren alles');
+  const u = p.undo; await key('Control+z'); ok((await clips(si)).length === 2 && (await proj()).tracks[di].clips.length === 1, 'ein Undo-Schritt für alle Clips');
+  await page.mouse.click(...await at(9, sy)); await key('Control+c'); await call('seek', { beat: 20 }); await pause(100); await key('Control+v');
+  c = await clips(si); ok(c.length === 3 && c[2].start === 20 && c[2].notes.length === 4, 'Einfügen an der Abspielposition');
+  await key('3'); await page.mouse.click(...await at(22, sy)); await pause(250); c = await clips(si); ok(c.length === 4 && c[2].len === 2, 'Schere teilt');
+  await key('4'); await page.mouse.click(...await at(21, sy)); await pause(250); c = await clips(si); ok(c.length === 3 && c[2].len === 4 && c[2].notes.length === 4, 'Kleber verbindet');
+  await key('7'); await page.mouse.click(...await at(21, sy)); await pause(250); ok((await clips(si))[2].mute, 'Stumm-Werkzeug');
+  await key('1'); await drag(await at(7, sy + 20), await at(26, sy - 25)); await key('Delete'); ok((await clips(si)).length === 0, 'Rahmen wählt aus, Entf löscht');
+  await key('Control+z'); ok((await clips(si)).length === 3, 'Undo holt die Clips zurück');
+
+  // Automation: Spur aufklappen, Punkte setzen, ziehen, löschen
+  await page.locator('.th').nth(si).locator('button', { hasText: /^A$/ }).click(); await pause(300);
+  ok(await page.locator('.ah').count() === 1, 'A zeigt die Automationsspur'); const ay = (si + 1) * 58;
+  await page.mouse.click(...await at(4, ay + 40)); await pause(250); await page.mouse.click(...await at(12, ay + 10)); await pause(250);
+  p = await proj(); ok(p.autom[0].pts.length === 2 && p.autom[0].pts[0][0] === 4 && p.autom[0].pts[1][1] > p.autom[0].pts[0][1], 'Klick setzt Automationspunkte');
+  await drag(await at(12, ay + 10), await at(16, ay + 30)); p = await proj(); ok(p.autom[0].pts.length === 2 && p.autom[0].pts[1][0] === 16, 'Punkt verschoben');
+  await page.mouse.click(...await at(16, ay + 30), { button: 'right' }); await pause(250); ok((await proj()).autom[0].pts.length === 1, 'Rechtsklick löscht den Punkt');
+  await key('8'); await drag(await at(16, ay + 45), await at(28, ay + 8)); await key('1'); ok((await proj()).autom[0].pts.length >= 3, 'Stift zeichnet eine Kurve');
+  await page.locator('.ah button', { hasText: '+' }).click(); await page.fill('#pickF', '1. hall'); await pause(50);
+  ok(await page.locator('.pi').count() > 2, 'Parameterliste enthält die Regler des Inserts'); await page.fill('#pickF', 'pan'); await key('Enter'); await pause(250);
+  ok(await page.locator('.ah').count() === 2, 'zweite Automationsspur');
+
+  // Automation wirkt beim Abspielen
+  await call('autoSet', { target: 't:' + p.tracks[si].id + '.vol', pts: [[0, .1], [4, .9]] }); await call('seek', { beat: 0 }); await pause(150);
+  await key('Space'); await pause(1000); const v = (await proj()).tracks[si].vol; ok(v > .15 && v < .95, 'Automation fährt den Pegel (' + v + ')'); await shot('5-automation');
+  await key('Space'); await key('Home');
+
+  // Key-Editor
+  await page.mouse.dblclick(...await at(9, sy)); await pause(400); const E = await page.locator('#ed').boundingBox();
+  await page.mouse.dblclick(E.x + 44 + 2.6 * 60, E.y + 12); await pause(300); c = await clips(si); ok(c[0].notes.length === 5, 'Doppelklick zeichnet eine Note');
+  await key('ArrowUp'); ok((await clips(si))[0].notes[4][2] === c[0].notes[4][2] + 1, 'Pfeil transponiert die Note');
+  await key('Control+a'); await key('Delete'); ok((await clips(si))[0].notes.length === 0, 'alle Noten gelöscht'); await key('Control+z');
+
+  // Instrument wechseln, Mixer
+  await page.locator('.th').nth(si).locator('.slot').click(); await page.fill('#pickF', 'drums'); await key('Enter'); await pause(300);
+  p = await proj(); ok(p.tracks[si].inst === 1 && p.tracks[si].clips.length === 3 && p.tracks[si].fx.length === 1, 'Instrument gewechselt, Clips und Inserts bleiben');
+  await page.locator('.fw .bar button').click(); await page.evaluate(() => document.activeElement.blur());
+  await key('F3'); await pause(200); ok(await page.locator('.strip').count() === p.tracks.length + 3, 'Mixer'); ok(await page.locator('.strip button.e').count() >= p.tracks.length + 3, 'e-Knöpfe im Mixer'); await shot('6-mixer'); await key('F3');
+  // Spur löschen und zurückholen
+  await call('delTrack', { id: p.tracks[si].id }); ok(!(await proj()).autom.length, 'gelöschte Spur nimmt ihre Automation mit'); await call('undo'); ok((await proj()).autom.length === 2, 'Undo bringt beides zurück'); await pause(300);
+  ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
+  await br.close(); be.stdin.end();
+  console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);
+  function rowsEnd(q) { return q.tracks.length * 58 + 40; }
+})().catch(e => { console.error(e); process.exit(2); });

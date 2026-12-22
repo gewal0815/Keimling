@@ -84,6 +84,8 @@ FxSlot makeFx (const std::string& id);
 
 juce::var toVar (const Project&);
 bool fromVar (const juce::var&, Project&);
+juce::var clipToVar (const Clip&);
+bool clipFromVar (const juce::var&, Clip&);
 juce::var trackToVar (const Track&);
 bool trackFromVar (const juce::var&, Track&);
 juce::var fxToVar (const FxSlot&);

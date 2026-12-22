@@ -25,7 +25,20 @@ Oben umschalten zwischen *Keimling* und *Arrangement*. Keimling läuft als Spur 
 | Keimling-Spuren | Keimling im Takt des Arrangements, MIDI-Quelle für andere Spuren/VST3s, Parameter als Regler | ✅ umgesetzt |
 | Aufnahme | Noten, Controller, Pitchbend, Aftertouch und alle Reglerbewegungen (Automation) | ✅ umgesetzt |
 | Export | Cycle-Bereich als WAV (24 Bit) | ✅ umgesetzt |
-| Später | Audio-Spuren, Automation direkt in der Zeitleiste zeichnen, Tempo-Spur, Taktarten außer 4/4, MIDI-Export, Undo für das Arrangement über 50 Schritte, Audio-Export | geplant |
+
+## Bedienung wie in Cubase: Stufenplan
+
+Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei ein Instrument **in** der Spur, nicht ein zweiter Bereich der App.
+
+| Stufe | Inhalt | Stand |
+|---|---|---|
+| 1. Ansichten und Handhabung | **e-Knopf** an jeder Spur, jedem VST und jedem Insert (Spurkopf, Inspektor, Mixer), leuchtet, solange die Ansicht offen ist · Keimling öffnet als eigenes Fenster neben dem Arrangement · ein Dialog **+ Spur** mit Suche, Keimling steht oben · **Inspektor** (Instrument, Kanal, Inserts, Sends, MIDI) · Instrument einer Spur wechseln, ohne Clips zu verlieren · Spurhöhe, Spuren am Kopf umsortieren, Pegel im Spurkopf · Bildlaufleiste, Autoscroll | ✅ umgesetzt |
+| 1. Clips | mehrere auswählen (Rahmen, Umschalt, Strg+A), gemeinsam verschieben, kopieren, einfügen, wiederholen; beide Ränder ziehen; Schere, Kleber, Stumm; jeweils ein Undo-Schritt · Tastenbefehle nach Cubase-Vorbild (Knopf **?** zeigt alle) | ✅ umgesetzt |
+| 1. Automation | Automationsspuren unter jeder Spur für Kanal, Synth, Drums, Inserts, VST- und Keimling-Parameter; Punkte setzen, ziehen, frei zeichnen; **R** liest, **W** schreibt Reglerbewegungen beim Abspielen | ✅ umgesetzt |
+| 2. Audio-Spuren | WAV/AIFF/FLAC importieren, vom Interface aufnehmen, Clips mit Wellenform, Fades, Lautstärke je Clip (Engine-Seite gemeinsam mit der Audio-Engine-Arbeit) | als Nächstes |
+| 3. Mischen und Routing | Mixer auch unten andockbar, Gruppenspuren, Sidechain, frei wählbare FX-Kanäle, Spur einfrieren | geplant |
+| 4. Komposition | Tempo-Spur, Taktarten außer 4/4, Marker, Akkordspur, die Keimling und andere Spuren steuert, MIDI-Import und -Export | geplant |
+| 5. Ausgabe | Export einzelner Spuren (Stems), schneller als Echtzeit, FLAC | geplant |
 
 ## Technik
 
@@ -45,10 +58,12 @@ Oben umschalten zwischen *Keimling* und *Arrangement*. Keimling läuft als Spur 
   8 Inserts, MIDI-Lernen, Programmwechsel, Aufnahme, Akkord-Generator, Projekt speichern/laden/DAW-Zustand und
   **Hosting eines echten VST3** (das Keimling-Instrument) mit gespeichertem Plugin-Zustand.
 - pluginval Stufe 8 für die App (Linux lokal, Windows in der CI; macOS auf Wunsch).
-- Oberfläche in der Standalone-App: Arrangement, Key-Editor, Instrument-Regler, Inserts, Mixer, Akkorde, MIDI, Projekte.
+- `tools/ui-test/studio-ui.test.cjs`: bedient die Oberfläche in Chromium mit Maus und Tastatur gegen das echte Backend
+  (e-Knöpfe, Spur hinzufügen, Inspektor, Clips, Automation, Key-Editor, Mixer).
 
 ## Offen
 
 - Klang nur technisch geprüft (Pegel, Helligkeit), nicht gehört.
 - Plugin-Fenster fremder VST3 in der DAW (Plugin im Plugin) ist nur unter Linux ohne Bildschirm getestet.
-- Audio-Spuren, Automationsspuren, Tempo-Spur, andere Taktarten, Audio-Export.
+- Automation läuft im Takt der Oberfläche (60-mal pro Sekunde), noch nicht samplegenau.
+- Leertaste und Tastenbefehle wirken nur, wenn das Hauptfenster vorn ist, nicht in Plugin-Fenstern.

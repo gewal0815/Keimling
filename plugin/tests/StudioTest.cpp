@@ -299,6 +299,51 @@ int main (int argc, char** argv)
         CHECK (found, "Akkord-Generator schreibt 16 Takte ab Takt 17");
     }
 
+    // ---------- Arrangement: mehrere Clips, Instrument wechseln, Automation (Befehle der Oberfläche) ----------
+    {
+        auto list = [] (std::initializer_list<juce::var> v) { juce::Array<juce::var> l; for (auto& x : v) l.add (x); return juce::var (l); };
+        StudioProcessor q; q.prepareToPlay (48000, 512);
+        const auto id = q.command ("addTrack", args ({ { "inst", "synth" } }))["id"].toString();
+        auto trk = [&]() -> Track& { for (auto& t : q.project().tracks) if (t.id == id.toStdString()) return t; return q.project().tracks[0]; };
+        const auto cid = q.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 4 }, { "notes", list ({ list ({ 0, 1, 60, 0.8 }), list ({ 2, 1, 64, 0.8 }) }) } }))["id"].toString();
+        trk().clips[0].ctl.push_back ({ 3.0, 1, 0.5f });
+        q.command ("clipOps", args ({ { "ops", list ({ args ({ { "op", "split" }, { "track", id }, { "clip", cid }, { "at", 2 } }) }) } }));
+        CHECK (trk().clips.size() == 2 && trk().clips[0].ctl.empty() && trk().clips[1].ctl.size() == 1 && std::abs (trk().clips[1].ctl[0].t - 1.0) < 1e-9, "Teilen nimmt Controller richtig mit");
+        q.command ("clipOps", args ({ { "ops", list ({ args ({ { "op", "glue" }, { "track", id }, { "clips", list ({ juce::String (trk().clips[0].id), juce::String (trk().clips[1].id) }) } }) }) } }));
+        CHECK (trk().clips.size() == 1 && trk().clips[0].notes.size() == 2 && std::abs (trk().clips[0].len - 4) < 1e-9, "Verbinden macht das Teilen rückgängig");
+        auto trim = [&] (double to) { q.command ("clipOps", args ({ { "ops", list ({ args ({ { "op", "set" }, { "track", id }, { "clip", juce::String (trk().clips[0].id) }, { "trimTo", to } }) }) } })); };
+        trim (1); CHECK (std::abs (trk().clips[0].start - 1) < 1e-9 && trk().clips[0].notes[0].t < 0 && buildEvents (trk())->ev.size() == 3, "linker Rand verbirgt Noten");
+        trim (0); CHECK (std::abs (trk().clips[0].notes[0].t) < 1e-9, "und holt sie wieder hervor");
+
+        // Automation folgt dem Effekt, wenn sich die Reihenfolge ändert
+        const auto tgt = "t:" + id;
+        q.command ("addFx", args ({ { "target", tgt }, { "kind", "eq" } })); q.command ("addFx", args ({ { "target", tgt }, { "kind", "reverb" } }));
+        q.command ("autoSet", args ({ { "target", tgt + ".fx1.p0" }, { "pts", list ({ list ({ 4, 2.0 }), list ({ 0, 0.25 }) }) } }));
+        auto& au = q.project().autom;
+        CHECK (au.size() == 1 && au[0].pts.size() == 2 && au[0].pts[0].first == 0 && au[0].pts[1].second == 1.0f, "Automation gesetzt, sortiert und begrenzt");
+        q.command ("moveFx", args ({ { "target", tgt }, { "slot", 1 }, { "to", 0 } }));
+        CHECK (q.project().autom[0].target == (tgt + ".fx0.p0").toStdString(), "Automation folgt dem verschobenen Effekt");
+        q.command ("delFx", args ({ { "target", tgt }, { "slot", 0 } }));
+        CHECK (q.project().autom.empty(), "Automation entfällt mit dem Effekt");
+        CHECK (! q.command ("autoSet", args ({ { "target", "t:gibtsnicht.vol" } })).isObject(), "Automation für unbekannte Spur abgelehnt");
+
+        CHECK (q.command ("setInstrument", args ({ { "id", id }, { "inst", "keimling" } })).isObject() && trk().inst == Inst::Keimling && trk().clips.size() == 1 && trk().fx.size() == 1, "Instrument gewechselt, Clips und Inserts bleiben");
+        CHECK (! q.command ("setInstrument", args ({ { "id", id }, { "inst", "plugin" }, { "pluginId", "gibtsnicht" } })).isObject() && trk().inst == Inst::Keimling, "unbekanntes Plugin ändert nichts");
+
+        // Laden stellt den gespeicherten Klang wieder her, auch wenn die Spur schon offen ist
+        const auto keim = juce::String (q.project().tracks[0].id);
+        auto val = [&] { return (double) q.command ("pluginParams", args ({ { "id", keim } }))[0]["v"]; };
+        q.command ("pluginParam", args ({ { "id", keim }, { "i", 0 }, { "v", 0.2 } }));
+        const auto before = val();
+        const auto sv = q.command ("save", args ({ { "asNew", true }, { "name", "Klangtest" } }));
+        q.command ("pluginParam", args ({ { "id", keim }, { "i", 0 }, { "v", 0.9 } }));
+        const auto moved = val();
+        q.command ("load", args ({ { "uuid", sv["uuid"] } }));
+        std::printf ("   Keimling-Parameter: gespeichert %.3f, verstellt %.3f, geladen %.3f\n", before, moved, val());
+        CHECK (std::abs (before - moved) > 0.05 && std::abs (val() - before) < 0.02, "Laden stellt den Keimling-Klang wieder her");
+        q.command ("delete", args ({ { "uuid", sv["uuid"] } }));
+    }
+
     // ---------- Projekt speichern / laden ----------
     {
         auto json = juce::JSON::toString (p.projectVar());

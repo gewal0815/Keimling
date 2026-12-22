@@ -5,7 +5,9 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <functional>
 #include <map>
+#include <set>
 
 class StudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -45,11 +47,7 @@ public:
     void pumpMessages() { timerCallback(); }
     bool applyProjectVar (const juce::var&);
     juce::var projectVar();
-    // Keimling-Spuren für die Oberfläche (Umschalter Keimling / Arrangement)
-    juce::AudioProcessor* keimlingFor (const juce::String& trackId);
-    juce::StringArray keimlingTracks (juce::StringArray* names = nullptr) const;
     std::function<void (juce::AudioProcessor*)> onSubRemoved;   // vor dem Löschen eines eingebetteten Instruments
-    std::function<void (const juce::String&)> onShowKeimling;    // Oberfläche soll Keimling-Ansicht zeigen
     juce::File lastExportFile() const { return exportFile; }
 
     juce::AudioProcessorValueTreeState params;
@@ -61,6 +59,11 @@ private:
     void changed() { sync(); ++ver; }
     void pushUndo();
     void captureStates();
+    void captureTrack (size_t i);
+    void remapFx (const juce::String& target, const std::function<int (int)>& newSlot);
+    void dropTargets (const juce::String& prefix);
+    juce::var clipOps (const juce::var& a);
+    bool writingAuto() const { return (autoWrite || eng.recording.load()) && (eng.playing.load() || eng.hostDriving.load()); }
     st::Track* track (const juce::var& id);
     int trackIndex (const juce::String& id) const;
     st::Clip* clip (st::Track&, const juce::var& id);
@@ -100,7 +103,7 @@ private:
     juce::File exportFile;
     bool exporting = false, exportLoopWas = true;
     double exportFrom = 0, exportTo = 0;
-    bool recWasActive = false;
+    bool recWasActive = false, autoWrite = false, autoWasWriting = false;
     juce::String pendingState;
     juce::String lastError;
     std::array<float, st::numMacros> macroLast {};
