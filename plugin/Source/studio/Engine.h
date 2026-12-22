@@ -134,6 +134,7 @@ public:
     static int defaultThreads();
     void setThreads (int helpers);
     int threads() const { return helpers; }
+    std::atomic<int> parallelRuns { 0 };                    // verteilte Blöcke (Diagnose, Tests)
     void setWorkgroup (const juce::AudioWorkgroup& g) { workgroup = g; }   // gilt ab dem nächsten prepare()
 
     // ---- Message-Thread ----

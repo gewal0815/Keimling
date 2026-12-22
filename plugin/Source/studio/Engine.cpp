@@ -496,13 +496,17 @@ void Engine::renderList (int* list, int num)
     const auto cost = [this] (int i) { return cur->nodes[(size_t) i].t->costUs; };
     float sum = 0, top = 0;
     for (int i = 0; i < num; ++i) { sum += cost (list[i]); top = std::max (top, cost (list[i])); }
-    if (pool.size() == 0 || num < 2 || sum - top < 60.0f)
+    // Bei wenig Last rechnet der Audio-Thread allein: auf einen Helfer zu warten, den das System
+    // gerade unterbricht, wäre riskanter als die gesparte Zeit
+    const auto quarter = (float) (0.25e6 * job.n / sr);
+    if (pool.size() == 0 || num < 2 || sum < quarter || sum - top < 60.0f)
     {
         for (int i = 0; i < num; ++i) renderNode (list[i]);
         return;
     }
     for (int i = 1; i < num; ++i)                 // Einfügesortierung: höchstens 64 Einträge, ohne Speicher
         for (int k = i; k > 0 && cost (list[k]) > cost (list[k - 1]); --k) std::swap (list[k], list[k - 1]);
+    ++parallelRuns;
     struct Ctx { Engine* e; const int* list; } c { this, list };
     pool.run ([] (void* x, int i) { auto* k = static_cast<Ctx*> (x); k->e->renderNode (k->list[i]); }, &c, num);
 }

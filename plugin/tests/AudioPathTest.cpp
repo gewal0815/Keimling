@@ -153,16 +153,21 @@ int main (int argc, char** argv)
 
     // ---------- mehrere Kerne: exakt gleiches Ergebnis ----------
     {
-        auto make = [] (int threads)
+        int spread = 0;
+        auto make = [&spread] (int threads)
         {
             StudioProcessor p; p.prepareToPlay (48000, 64);
             p.engine().setThreads (threads);
             p.command ("new", {});
-            for (int i = 0; i < 10; ++i) p.command ("gene", args ({ { "id", addChordTrack (p, i) }, { "key", "o1u" }, { "v", 1.0 } }));
+            for (int i = 0; i < 32; ++i) p.command ("gene", args ({ { "id", addChordTrack (p, i) }, { "key", "o1u" }, { "v", 1.0 } }));
             p.command ("play", {});
-            return renderAll (p, 64, 64 * 600);
+            auto out = renderAll (p, 64, 64 * 600);
+            spread = p.engine().parallelRuns.load();
+            return out;
         };
         const auto one = make (0), many = make (3);
+        std::printf ("   %d Bloecke auf mehrere Kerne verteilt\n", spread);
+        CHECK (spread > 0, "Last wird auf mehrere Kerne verteilt");
         CHECK (one.getMagnitude (0, one.getNumSamples()) > 0.05f && difference (one, many) == 0.0f, "1 Kern und 4 Kerne liefern dasselbe Signal");
     }
 
