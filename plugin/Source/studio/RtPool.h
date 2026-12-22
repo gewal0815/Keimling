@@ -10,7 +10,11 @@ namespace st
 // Hebt den aufrufenden Thread auf Audio-Priorität (Windows: MMCSS „Pro Audio“). Einmal pro Thread rufen;
 // ist er schon angemeldet, etwa durch den ASIO-Treiber, ändert sich nichts. Sonst überall ohne Wirkung.
 void boostAudioThread();
-void prepareAudioBoost();           // vorher auf dem Message-Thread: lädt, was boostAudioThread braucht
+void prepareAudioBoost();           // vorher auf dem Message-Thread: lädt, was boostAudioThread braucht, und nimmt den Prozess vom Stromsparen aus
+
+// Bisherige Rechenzeit des aufrufenden Threads, ohne Unterbrechungen durch das System. Einheit je nach System
+// verschieden (Windows: Takte), daher nur für Verhältnisse gut.
+double threadWork();
 
 // Rechen-Threads für den Audio-Weg: verteilen die Spuren eines Blocks auf mehrere Kerne.
 // run() wird nur vom Audio-Thread aufgerufen, sperrt nie und legt nichts an.

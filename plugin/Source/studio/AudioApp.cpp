@@ -17,7 +17,7 @@ public:
     {
         title.setFont (juce::FontOptions (17.0f, juce::Font::bold));
         latency.setFont (juce::FontOptions (22.0f, juce::Font::bold));
-        for (auto* l : { &title, &latency, &load, &hint }) addAndMakeVisible (*l);
+        for (auto* l : { &title, &latency, &load, &cause, &hint }) addAndMakeVisible (*l);
         hint.setColour (juce::Label::textColourId, juce::Colour (0xffe0b050));
         hint.setMinimumHorizontalScale (1.0f);
         for (auto* b : { &fast, &driver, &reset }) addAndMakeVisible (*b);
@@ -36,7 +36,7 @@ public:
         view.setViewedComponent (&selector, false);
         view.setScrollBarsShown (true, false);
         addAndMakeVisible (view);
-        setSize (640, 620);
+        setSize (640, 660);
         timerCallback();
         startTimerHz (4);
     }
@@ -47,6 +47,7 @@ public:
         title.setBounds (r.removeFromTop (24));
         latency.setBounds (r.removeFromTop (32));
         load.setBounds (r.removeFromTop (22));
+        cause.setBounds (r.removeFromTop (22));
         hint.setBounds (r.removeFromTop (62));
         auto row = r.removeFromTop (30);
         fast.setBounds (row.removeFromLeft (220)); row.removeFromLeft (8);
@@ -81,10 +82,15 @@ private:
         load.setText (U ("Auslastung ") + juce::String (juce::roundToInt (p.perf.load.load() * 100)) + U (" %  ·  Aussetzer ") + juce::String (drops)
                           + (loading > 0 ? U (" (davon ") + juce::String (loading) + U (" beim Laden)") : juce::String())
                           + (plug > 0 ? U ("  ·  zusätzlich durch Plugins ") + ms (plug) : juce::String()), juce::dontSendNotification);
+        const auto c = app.causes();
+        cause.setText (c.longestMs <= 0 ? juce::String()
+                          : U ("Längster Block ") + juce::String (c.longestMs, 2) + " von " + juce::String (i.ms (i.buffer), 2) + " ms"
+                            + (c.computing + c.interrupted + c.driver > 0 ? U ("  ·  Ursache: Rechenzeit ") + juce::String (c.computing) + U (", vom System unterbrochen ") + juce::String (c.interrupted) + U (", nur Treiber ") + juce::String (c.driver) : juce::String()),
+                       juce::dontSendNotification);
         hint.setText (message.isNotEmpty() ? message : app.advice(), juce::dontSendNotification);
     }
     AudioApp& app;
-    juce::Label title, latency, load, hint;
+    juce::Label title, latency, load, cause, hint;
     juce::TextButton fast { U ("Niedrigste Latenz einstellen") }, driver { U ("Treiber-Einstellungen …") }, reset { U ("Aussetzer zurücksetzen") };
     juce::AudioDeviceSelectorComponent selector;
     juce::Viewport view;
@@ -293,10 +299,20 @@ juce::String AudioApp::advice()
         if (i.panel && i.buffer > 64)
             return U ("Dein Treiber gibt ") + juce::String (i.buffer) + U (" Samples vor, das lässt sich nur in seinem eigenen Fenster ändern. Klick auf „Treiber-Einstellungen“, stell den Puffer auf 64 oder 32 Samples und, falls vorhanden, den Modus auf „Low Latency“.");
         if (i.panel)
-            return U ("Der Puffer ist schon klein, der Treiber rechnet aber eigene Reserve dazu. Klick auf „Treiber-Einstellungen“ und stell den Modus auf „Low Latency“ oder die Reserve (Safe Mode, USB-Puffer) kleiner.");
+            return U ("Der Puffer ist schon klein, der Treiber rechnet aber eigene Reserve dazu. Klick auf „Treiber-Einstellungen“ und stell den Modus auf „Low Latency“ oder die Reserve (Safe Mode, USB-Puffer) kleiner. Reicht das nicht, nimm dort 32 Samples.");
     }
     const int all = dropouts(), loading = dropoutsWhileLoading();
-    if (all - loading > 3) return U ("Es gab Aussetzer bei laufendem Ton. Hören sie nicht auf, stell den Puffer eine Stufe größer.");
+    if (all - loading > 3)
+    {
+        const auto c = causes();
+        if (c.computing >= c.interrupted && c.computing >= c.driver)
+            return U ("Die Spuren brauchen zu viel Rechenzeit für diesen Puffer. Friere Spuren mit großen Plugins ein (Rechtsklick) oder stell den Puffer eine Stufe größer.");
+       #if JUCE_WINDOWS
+        if (c.interrupted >= c.driver)
+            return U ("Windows hat die Audio-Berechnung unterbrochen, die Spuren selbst sind schnell genug. Stell den Energiemodus auf „Beste Leistung“ und steck das Netzteil ein. Hilft das nicht, nimm 128 Samples.");
+       #endif
+        return U ("Die Spuren sind schnell genug, die Störung kommt vom Treiber oder vom USB-Anschluss. Schließ das Gerät direkt am Computer an, nicht über einen Hub. Hilft das nicht, nimm den Treiber-Modus „Standard“ oder 128 Samples.");
+    }
     return {};
 }
 
@@ -336,26 +352,40 @@ AudioApp::Info AudioApp::info()
 
 int AudioApp::dropouts() { return drops[0].count() + drops[1].count(); }
 int AudioApp::dropoutsWhileLoading() { return drops[1].count(); }
-void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); } }
+void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); d.interrupted.store (0); } longest.store (0); }
+
+AudioApp::Causes AudioApp::causes() const
+{
+    const auto& d = drops[0];
+    const int late = d.late.load(), paused = std::min (late, d.interrupted.load());
+    return { late - paused, paused, std::max (0, d.driver.load() - late), longest.load() * 1000.0f };
+}
 
 void AudioApp::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n, const juce::AudioIODeviceCallbackContext& c)
 {
-    if (firstBlock) { firstBlock = false; st::boostAudioThread(); }     // nicht jeder Treiber gibt seinem Thread Audio-Priorität
-    const int late = proc->perf.late.load();
+    if (firstBlock) { firstBlock = false; workPerSec = 0; st::boostAudioThread(); }     // nicht jeder Treiber gibt seinem Thread Audio-Priorität
+    const auto t0 = juce::Time::getHighResolutionTicks();
+    const double w0 = st::threadWork();
     proc->engine().setLiveInput (in, numIn);
     player.audioDeviceIOCallbackWithContext (nullptr, 0, out, numOut, n, c);
 
     // Aussetzer zählen. In der ersten Sekunde nach dem Öffnen melden Treiber Anlauf-Störungen, die niemand hört.
     // Beim Laden eines Plugins getrennt zählen: das verrät, ob der Puffer zu klein ist oder ein Plugin stört.
     const int x = device->getXRunCount();
-    const int byDriver = std::max (0, x - lastXruns), own = std::max (0, proc->perf.late.load() - late);
+    const int byDriver = std::max (0, x - lastXruns);
+    const double secs = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0), limit = n / std::max (1.0, (double) rate);
+    const double work = st::threadWork() - w0;
+    // Ohne Unterbrechung ist die Rechenzeit so lang wie die Uhrzeit. Daraus ergibt sich die Einheit von threadWork().
+    if (secs > 20e-6) workPerSec = std::max (workPerSec * 0.9999, std::min (work / secs, workPerSec > 0 ? workPerSec * 1.05 : 1e12));
+    const bool own = secs > limit, interrupted = own && workPerSec > 0 && work / workPerSec < secs * 0.6;
     lastXruns = x;
     if (proc->pluginHost().busy.load() > 0) loadHold = rate / 2; else loadHold = std::max (0, loadHold - n);
     if (settle > 0) { settle -= n; return; }
-    if (byDriver > 0 || own > 0)
+    if (loadHold <= 0 && secs > longest.load()) longest.store ((float) secs);
+    if (byDriver > 0 || own)
     {
         auto& d = drops[loadHold > 0 ? 1 : 0];
-        d.driver.fetch_add (byDriver); d.late.fetch_add (own);
+        d.driver.fetch_add (byDriver); d.late.fetch_add (own ? 1 : 0); d.interrupted.fetch_add (interrupted ? 1 : 0);
     }
 }
 
