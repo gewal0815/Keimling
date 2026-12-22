@@ -14,7 +14,7 @@
 //   It never locks a mutex or allocates (only an offline bounce may rebuild there).
 #pragma once
 
-#include "Ai.h"
+#include "AiEar.h"
 #include "Params.h"
 #include "SoundSeed.h"
 #include "Synth.h"
@@ -142,15 +142,20 @@ private:
     juce::var aiVar() const;
     juce::var aiSettings(const juce::var& a);
     bool askAi(bool everything);         // false: not possible, do it here
+    bool askEar(const std::array<bool, 3>& layers);   // the AI listens and makes new sounds
+    void growHere(const std::array<bool, 3>& layers);
+    std::shared_ptr<ai::Scene> scene(const std::array<bool, 3>& layers) const;  // what plays now
     void takeAi();                       // an answer has arrived
     void localVariation(bool everything);
     void tell(const juce::String& text) { aiNote_ = text; ++aiNoteId_; ++harmonyVersion_; }
     uint64_t dice() { return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt())); }
     ai::Job ai_;
-    struct Asked { bool open = false, everything = false; int slot = 0, edit = 0; };
+    struct Asked { bool open = false, everything = false, listen = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
     Asked asked_;
     std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
+    std::atomic<float> songBpm_{120.0f};
     juce::String aiNote_;
+    juce::var aiReport_;                             // the last sound analysis, for the page
     int aiNoteId_ = 0;
 
     km::Seed seed = km::makeInitSeed();
@@ -189,6 +194,7 @@ private:
         std::array<km::Genome, kSynths> sound{};     // ... this one
         struct OnBranch { int branch = -1; float growth = 0.0f; };
         std::array<OnBranch, kSynths> onBranch{};    // ... or grows on a branch of the plant
+        std::array<km::Grown, kSynths> grown{};      // ... or has grown out of the DNA and follows it
         std::array<std::array<int8_t, 6>, 12> keyChord{};  // one-finger chords, -1 = unused
     };
     using LivePtr = std::shared_ptr<const LiveSlot>;

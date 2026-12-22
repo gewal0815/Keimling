@@ -1,5 +1,5 @@
 #include "Ai.h"
-#include "Presets.h"
+#include "AiEar.h"
 
 #include <thread>
 
@@ -10,7 +10,7 @@ using juce::var;
 
 static String u8 (const std::string& s) { return String::fromUTF8 (s.c_str()); }
 static const char* const chatUrl = "https://openrouter.ai/api/v1/chat/completions";
-static const char* const jevUrl = "https://openrouter.ai/api/alpha/decisions";
+static const char* const jevUrl = "https://openrouter.ai/api/v1/decisions";
 static const char* const keyUrl = "https://openrouter.ai/api/v1/key";
 
 // Measured on 2026-12-22 with this task: Luna answers in about 2 s, nearly always in the right form.
@@ -152,14 +152,7 @@ static const Amount amounts[] = {
     { "dynamics", gene::Velocity, 3, 9 },      { "humanise", gene::Humanise, 0, 6 },     { "energy_curve", gene::EnergyCurve, 0, 10 },
 };
 
-static juce::StringArray soundsFor (int layer)
-{
-    static const juce::StringArray cats[3] = { { "Bass" }, { "Pad", "Keys", "Blech" }, { "Pluck", "Keys", "Glocke", "Lead" } };
-    juce::StringArray out;
-    for (const auto& p : km::factoryPresets())
-        if (cats[layer].contains (u8 (p.category))) out.add (u8 (p.name));
-    return out;
-}
+static const char* const soundKeys[] = { "bass_sound", "pad_sound", "arp_sound" };
 
 static ScaleType scaleOf (const Seed& s) { return ScaleType (detail::geneIndex (s.genome[gene::Scale], int (ScaleType::Count))); }
 
@@ -240,17 +233,7 @@ String requestBody (const Request& q, int direction)
     for (const char* n : { "keimen", "wachsen", "bluehen" }) p.set (n, object (st));
     if (q.everything)
     {
-        // A different handful each time, otherwise the model keeps coming back to its favourites.
-        Rng rng (q.dice + (uint64_t) direction);
-        auto some = [&rng] (int layer)
-        {
-            auto all = soundsFor (layer);
-            while (all.size() > 6) all.remove (rng.range (0, all.size() - 1));
-            return words (all);
-        };
-        p.set ("bass_sound", some (0));
-        p.set ("pad_sound", some (1));
-        p.set ("arp_sound", some (2));
+        for (const auto* k : soundKeys) p.set (k, characterSchema());   // Keimling grows the sounds from these
     }
 
     static const char* const directions[] = {
@@ -265,6 +248,7 @@ String requestBody (const Request& q, int direction)
                  "Neighbouring chords connect by function. Never use the same chord more than twice in a row and do not repeat a phrase unchanged. "
                  "Bass, pad and arpeggio patterns fit together and to the style: when one is busy, the others leave room. "
                  "The stages keimen, wachsen and bluehen rise in energy. Numbers go from low to high.";
+    if (q.everything) sys << " bass_sound, pad_sound and arp_sound describe new synthesizer sounds. " << traitHelp();
     String user;
     user << "Key: " << keyName (s) << " " << scaleName (scaleOf (s))
          << ". Exactly " << phrases << (phrases == 1 ? " phrase (" : " phrases (") << phrases * 4 << " bars). ";
@@ -281,6 +265,7 @@ String requestBody (const Request& q, int direction)
     const int change = toChange (s);
     user << "This is a new variation: at least " << change << " of the " << phrases * 4 << (change == 1 ? " bars gets another chord than now. " : " bars get another chord than now. ");
     user << directions[direction % 3] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
+    if (q.everything) user << " Sounds: lean towards \"" << mood (q.dice + (uint64_t) direction) << "\" where it fits.";
 
     juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", user } }) };
     auto body = obj ({ { "model", q.model }, { "messages", messages }, { "max_tokens", 3000 },
@@ -295,7 +280,7 @@ String requestBody (const Request& q, int direction)
 // ---------------------------------------------------------------------------
 // What we take from an answer. Anything odd is refused, nothing is trusted.
 // ---------------------------------------------------------------------------
-bool applyProposal (const var& v, const Request& q, Seed& out, String& why)
+bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Character, 3>& sounds, String& why)
 {
     out = q.seed;
     const auto list = allowed (q.seed);
@@ -357,13 +342,8 @@ bool applyProposal (const var& v, const Request& q, Seed& out, String& why)
     }
     if (q.everything)
     {
-        static const char* const names[] = { "bass_sound", "pad_sound", "arp_sound" };
-        for (int i = 0; i < 3; ++i)
-        {
-            const auto n = v[names[i]].toString();
-            if (! soundsFor (i).contains (n)) { why = String ("bad value for ") + names[i]; return false; }
-            out.layerSounds[(size_t) i] = n.toStdString();
-        }
+        for (size_t i = 0; i < 3; ++i)
+            if (! readCharacter (v[soundKeys[i]], sounds[i])) { why = String ("bad value for ") + soundKeys[i]; return false; }
     }
     if (! ok) return false;
     sanitise (out);
@@ -397,7 +377,7 @@ String jevBody (const Seed& s)
     parts << "bass " << pick (bassStyles, gene::BassStyle) << ", pad " << pick (padRhythms, gene::PadRhythm) << ", arpeggio "
           << pick (arpRates, gene::ArpRate) << " " << pick (arpDirections, gene::ArpDirection) << " " << pick (arpPatterns, gene::ArpPattern);
     for (size_t i = 0; i < 3; ++i)
-        if (s.layerSounds[i].size() && s.layerSounds[i].rfind ("ast:", 0) != 0)
+        if (s.layerSounds[i].size() && s.layerSounds[i].find (':') == std::string::npos)   // a name, not a place on the plant
             parts << (i == 0 ? "; sounds: bass " : i == 1 ? ", pad " : ", arpeggio ") << u8 (s.layerSounds[i]);
     const auto state = obj ({ { "key", keyName (s) + " " + scaleName (scaleOf (s)) },
                               { "chords_one_per_bar", chordsText (s) }, { "parts", parts }, { "stages", stages },
@@ -465,7 +445,8 @@ bool Job::take (Result& r)
 }
 void Job::run()
 {
-    auto r = checking_ ? checkKey() : compose();
+    auto r = checking_ ? checkKey() : req_.listen && req_.scene ? listen() : compose();
+    req_.scene = nullptr;
     req_.key = {};
     if (threadShouldExit()) return;
     result_ = std::move (r);
@@ -485,6 +466,15 @@ std::vector<Reply> Job::askAll (const juce::StringArray& urls, const juce::Strin
         });
     for (auto& x : t) x.join();
     return out;
+}
+
+var answerOf (const Reply& r)
+{
+    // OpenRouter reports some errors with status 200 and without choices; var[0] on that would crash.
+    const auto body = juce::JSON::parse (r.body);
+    const auto* choices = body["choices"].getArray();
+    if (choices == nullptr || choices->isEmpty()) return {};
+    return juce::JSON::parse (choices->getReference (0)["message"]["content"].toString());
 }
 
 static String troubleText (const std::vector<Reply>& r)
@@ -522,17 +512,19 @@ Result Job::compose()
         if (threadShouldExit()) return {};
 
         std::vector<Result> good;
+        std::vector<std::array<km::Character, 3>> tastes;
         for (const auto& a : answers)
         {
             if (a.status != 200) continue;
-            const auto text = juce::JSON::parse (a.body)["choices"][0]["message"]["content"].toString();
-            const auto v = juce::JSON::parse (text);
+            const auto v = answerOf (a);
             Result r;
+            std::array<km::Character, 3> taste {};
             String why;
             q.dice = q.dice * 31 + 7;
-            if (! v.isObject() || ! applyProposal (v, q, r.seed, why)) { res.log.add (v.isObject() ? why : String ("no JSON")); continue; }
+            if (! v.isObject() || ! applyProposal (v, q, r.seed, taste, why)) { res.log.add (v.isObject() ? why : String ("no JSON")); continue; }
             r.judge = judge (r.seed).score;
             good.push_back (std::move (r));
+            tastes.push_back (taste);
         }
         if (! good.empty())
         {
@@ -560,6 +552,8 @@ Result Job::compose()
                 const auto log = res.log;
                 res = *best;
                 res.log = log;
+                if (q.everything && q.scene)
+                    res.seed.layerSounds = km::growLayers (q.scene->dna, tastes[size_t (best - good.data())], (juce::uint32) q.dice, q.scene->sound);
                 res.ok = true;
                 res.note = anyJev ? u8 ("KI-Vorschlag, von Jev geprüft") : u8 ("KI-Vorschlag, nur mit festen Regeln geprüft");
                 return res;
@@ -572,6 +566,64 @@ Result Job::compose()
             if (std::none_of (answers.begin(), answers.end(), [] (const Reply& a) { return a.status == 200; })) return res;  // asking again would not help
         }
         if (juce::Time::getMillisecondCounter() - begin > 5000) return res;
+    }
+    return res;
+}
+
+// Render, measure, let the model listen, let Jev compare its words with the measurements,
+// then grow. One analysis at a time: a second one in parallel only made both slower.
+Result Job::listen()
+{
+    Result res;
+    if (req_.key.isEmpty()) req_.key = key::load();
+    if (req_.key.isEmpty()) { res.note = u8 ("Der KI-Schlüssel ließ sich nicht lesen."); return res; }
+    const auto& sc = *req_.scene;
+    const auto gone = [this] { return threadShouldExit(); };
+    const auto sound = render (sc, 6.0f, gone);
+    if (gone()) return {};
+    const auto facts = factsText (sc, req_.seed, sound);
+    const auto begin = juce::Time::getMillisecondCounter();
+    for (int round = 0; round < 2; ++round)
+    {
+        const auto answers = askAll ({ chatUrl }, { listenBody (sc, sound, facts, int (req_.dice % 2) ^ round, req_.dice) }, 25000);
+        if (gone()) return {};
+        Analysis an;
+        String why;
+        if (answers[0].status != 200)
+        {
+            res.note = troubleText (answers);
+            return res;
+        }
+        if (! readAnalysis (answerOf (answers[0]), an, why))
+        {
+            res.log.add (why);
+            res.note = troubleText (answers);
+        }
+        else
+        {
+            const auto r = askAll ({ jevUrl }, { jevEarBody (sc, facts, an) }, 4000);
+            if (gone()) return {};
+            res.jev = r[0].status == 200 ? jevEarScore (juce::JSON::parse (r[0].body)) : -1.0;
+            res.log.add ("jev " + String (res.jev, 2));
+            if (res.jev >= kJevEar || res.jev < 0.0)
+            {
+                Rng rng (req_.dice);   // the model has its favourites, a little chance keeps the sounds apart
+                for (auto& t : an.target)
+                    for (auto& x : t) x = juce::jlimit (0.0f, 1.0f, x + 0.3f * float (rng.uniform() - 0.5));
+                const auto grown = km::growLayers (sc.dna, an.target, (juce::uint32) req_.dice, sc.sound);
+                res.seed = req_.seed;
+                for (size_t i = 0; i < 3; ++i)
+                    if (sc.grow[i]) res.seed.layerSounds[i] = grown[i];
+                res.heard = an.heard;
+                res.issue = an.issue;
+                res.ok = true;
+                res.note = an.summary.isNotEmpty() ? an.summary : u8 ("Neue Klänge nach der Analyse der KI");
+                if (res.jev < 0.0) res.note << u8 (" (Jev war nicht erreichbar.)");
+                return res;
+            }
+            res.note = u8 ("Jev hat die Klanganalyse abgelehnt.");
+        }
+        if (juce::Time::getMillisecondCounter() - begin > 25000) break;
     }
     return res;
 }

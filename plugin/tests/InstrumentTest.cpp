@@ -492,6 +492,49 @@ int main (int argc, char** argv)
         CHECK (st["layers"][0].toString().startsWith ("ast:") && st["layers"][0] != st["layers"][1], "Ebenen verteilen: jede auf ihren Ast");
     }
 
+    // ---------- Klänge aus der DNA ----------
+    {
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr;
+        std::array<std::vector<km::Heard>, 3> heard;
+        int off = 0, quiet = 0, moved = 0, stuck = 0;
+        const char* const dnas[] = { "E-Piano", "Acid-Bass", "Warmes Pad", "Arp-Pluck" };
+        for (int k = 0; k < 8; ++k)
+        {
+            if (k % 2) q.command ("random", {}); else q.command ("preset", args ({ { "name", juce::String::fromUTF8 (dnas[k / 2]) } }));
+            const auto st = q.command ("h.grow", {});
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto g = km::parseGrown (st["layers"][i].toString().toStdString());
+                stuck += ! g.on;
+                const auto dna = q.command ("state", {});
+                km::Genome base = km::initGenome();
+                for (size_t n = 0; n < base.size(); ++n) base[n] = (float) dna["genes"][(int) n];
+                const auto h = km::listen (km::grownSound (g, base), km::layerNote (i), 0.7f);
+                off += h.tune < 0.7f; quiet += h.level < -32.0f;
+                heard[(size_t) i].push_back (h);
+                auto other = base; other[km::F1C] = other[km::F1C] > 0.5f ? other[km::F1C] - 0.3f : other[km::F1C] + 0.3f; other[km::DR] = 1.0f - other[km::DR];
+                moved += km::distance (h, km::listen (km::grownSound (g, other), km::layerNote (i), 0.7f)) > 0.08f;
+            }
+        }
+        double apart = 0; int pairs = 0;
+        for (auto& l : heard) for (size_t a = 0; a < l.size(); ++a) for (size_t b = 0; b < a; ++b) { apart += km::distance (l[a], l[b]); ++pairs; }
+        std::printf ("   gewachsen: %d verstimmt, %d leise, %d von 24 folgen der DNA, Abstand %.2f\n", off, quiet, moved, apart / pairs);
+        CHECK (stuck == 0 && off <= 1 && quiet <= 1, "Gewachsene Klänge sind in Stimmung und hörbar");
+        CHECK (apart / pairs > 0.5, "Gewachsene Klänge unterscheiden sich deutlich");
+        CHECK (moved >= 20, "Ein Gen der DNA bewegt alle Ebenen");
+        // Zufallsklang: spielt die gespielte Note
+        int wrong = 0;
+        for (int k = 0; k < 30; ++k)
+        {
+            const auto s = q.command ("random", {});
+            km::Genome g; for (size_t n = 0; n < g.size(); ++n) g[n] = (float) s["genes"][(int) n];
+            wrong += km::listen (g, 62, 0.7f).tune < 0.6f;
+        }
+        std::printf ("   Zufallsklang: %d von 30 verstimmt\n", wrong);
+        CHECK (wrong <= 3, "Zufallsklänge spielen die gespielte Note");
+        CHECK (! km::parseGrown ("dna:zz").on && ! km::parseGrown ("").on && km::parseGrown ("dna:80").on, "Kaputte Klangtexte werden erkannt");
+    }
+
     // ---------- Vorschläge der KI ----------
     fails += aiTests();
 

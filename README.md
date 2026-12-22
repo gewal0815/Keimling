@@ -32,13 +32,16 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 - **Phasen** Keimen, Wachsen, Blühen mit eigenen Einstellungen. Automatisch folgen sie der Songposition:
   Ein Takt im Song hat immer dieselbe Phase. Der Punkt zeigt die spielende Phase, der Reiter die bearbeitete.
 - **Harmonie, Bass, Pad, Arpeggio, Ausdruck** sind die 24 Harmonie-Gene als Regler, **DNA** zeigt sie als Strang.
-  Bass, Pad und Arpeggio können eigene Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
+  Bass, Pad und Arpeggio können aus der DNA gewachsene Klänge oder Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
 
 **Ansicht „Pflanze“** (öffnet zuerst: Samen, Äste und Klang-DNA des aktiven Slots)
 - **Garten:** Vom Samen nach außen ziehen. Jeder der 7 Äste verändert das Erbgut in eine eigene Richtung.
   Doppelklick oder **Hier pflanzen** macht die Stelle zum neuen Samen.
 - **Bass, Pad, Arpeggio** sind Punkte im Garten. Auf einen Ast gezogen, klingt die Ebene wie diese Stelle.
   Die Tabelle daneben zeigt Klang, Tiefe am Ast und Pegel. **Ebenen verteilen** würfelt die Äste.
+- **Neue Klänge** züchtet Bass, Pad und Arpeggio neu aus der DNA. Die Noten bleiben, und jedes Gen der DNA bewegt alle drei.
+- **KI hört zu** (mit OpenRouter-Schlüssel): Keimling schickt sechs Sekunden Klang samt Messwerten an Qwen. Jev prüft die
+  Analyse, dann wachsen neue Klänge. **Analyse** zeigt, was die KI gehört hat. Rückgängig ist ein Schritt.
 - **Akkordzeile:** Klick wechselt einen Akkord, **Neue Variation** würfelt neu.
 - **Erbgut:** 66 Gene in 5 Gruppen. Balken ziehen ändert den Wert, Doppelklick setzt den Grundwert,
   Klick auf das Kürzel sperrt ein Gen gegen Mutation.

@@ -179,6 +179,7 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
             Genome g = seed.genes;
             for (int i = 0; i < NG; ++i)
                 if (!seed.locks[size_t(i)] && geneDefs()[size_t(i)].mutates) g[size_t(i)] = r.nextFloat();
+            g = inTune(seed.genes, g);
             if (!seed.locks[AS]) g[AS] = std::max(g[AS], 0.3f);
             if (!seed.locks[O1L]) g[O1L] = std::max(g[O1L], 0.4f);
             if (const float db = soundLevel(g, 62); db > bestDb) { best = g; bestDb = db; }
@@ -665,15 +666,94 @@ juce::var KeimlingProcessor::editHarmony(const juce::String& tag, const std::fun
 }
 
 // ---------------------------------------------------------------------------
-// Variations, made here or by a language model
+// Variations and sounds, made here or with a language model
 // ---------------------------------------------------------------------------
+static std::array<std::string, 3> grownFor(const keimling::Seed& s, uint64_t dice, const ai::Scene& now) {
+    std::array<Character, 3> want;
+    for (int i = 0; i < 3; ++i) want[size_t(i)] = characterOf(i, now.dna, s, juce::uint32(dice >> 16));
+    return growLayers(now.dna, want, juce::uint32(dice), now.sound);
+}
+
 void KeimlingProcessor::localVariation(bool everything) {
     const auto r = dice();
     editHarmony({}, [&](HSeed& s) {
         keimling::Rng rng(r);
         if (everything) keimling::throwGenes(s.genome, rng);  // the song's key stays
         s = keimling::vary(s, everything ? rng.next() : r);
+        if (everything) s.layerSounds = grownFor(s, r, *scene({true, true, true}));
     });
+}
+
+void KeimlingProcessor::growHere(const std::array<bool, 3>& layers) {
+    const auto now = scene(layers);
+    const auto r = dice();
+    editHarmony({}, [&](HSeed& s) {
+        const auto grown = grownFor(s, r, *now);
+        for (size_t i = 0; i < grown.size(); ++i)
+            if (layers[i]) s.layerSounds[i] = grown[i];
+    });
+}
+
+// The same steps as updatePatches() on the audio thread.
+std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& layers) const {
+    auto out = std::make_shared<ai::Scene>();
+    auto& sc = *out;
+    sc.dna = seed.genes;
+    sc.grow = layers;
+    const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
+    if (!ls) return out;
+    const auto stage = size_t(juce::jlimit(0, int(ls->stage.size()) - 1, playStage_.load()));
+    const Genome own = patchAt(seed.genes, seed.locks, branches, selBranch(), selGrowth());
+    for (size_t i = 0; i < size_t(kLayers); ++i) {
+        Genome g = ls->hasSound[i] ? ls->sound[i] : own;
+        sc.source[i] = ls->hasSound[i] ? "a factory sound" : "the DNA of the seed itself";
+        if (const auto& ob = ls->onBranch[i]; ob.branch >= 0) {
+            g = patchAt(seed.genes, seed.locks, branches, ob.branch, ob.growth);
+            sc.source[i] = "a mutation of the DNA";
+        } else if (ls->grown[i].on) {
+            g = grownSound(ls->grown[i], seed.genes);
+            sc.source[i] = "grown from the DNA";
+        }
+        g[F1C] = juce::jlimit(0.0f, 1.0f, g[F1C] + (ls->stage[stage].brightness - 0.5f) * 0.4f);
+        for (size_t m = 0; m < size_t(numMacros); ++m)
+            for (const auto& t : shared.macros[m])
+                if (t.gene >= 0) g[size_t(t.gene)] = juce::jlimit(0.0f, 1.0f, g[size_t(t.gene)] + pMacro[m]->load() * t.depth);
+        sc.sound[i] = g;
+        sc.gain[i] = layerAudible(i) ? pLevel[i]->load() * branchGain_[i].load() : 0.0f;
+    }
+    for (size_t m = 0; m < size_t(numMacros); ++m)
+        if (const float v = pMacro[m]->load(); v > 0.01f)
+            sc.macros << (sc.macros.isEmpty() ? "" : ", ") << macroNames_[m] << " " << juce::roundToInt(v * 100.0f) << " %";
+    // An early stage may leave a layer out; then the last one shows them all.
+    auto complete = [](const keimling::PlaySnapshot& p) {
+        std::array<bool, 3> has{};
+        for (const auto& n : p.notes) has[size_t(n.part)] = true;
+        return has[0] && has[1] && has[2];
+    };
+    const auto& snap = complete(ls->stage[stage]) ? ls->stage[stage] : ls->stage.back();
+    sc.notes = snap.notes;
+    sc.loopBeats = snap.loopLengthBeats;
+    sc.bpm = double(hostPlaying_.load() ? songBpm_.load() : pTempo->load());
+    sc.reverb = pReverb->load();
+    sc.reverbSize = pRevSize->load();
+    sc.transpose = int(pTranspose->load());
+    return out;
+}
+
+bool KeimlingProcessor::askEar(const std::array<bool, 3>& layers) {
+    if (!ai::loadSettings().on || !ai::key::present()) return false;
+    ai::Request q;
+    q.listen = true;
+    q.dice = dice();
+    q.scene = scene(layers);
+    {
+        std::lock_guard<std::mutex> lock(bankMutex_);
+        q.seed = bank_.active();
+    }
+    asked_ = {true, false, true, layers, soundSlot_, editCount_.load()};
+    ai_.start(std::move(q));
+    ++harmonyVersion_;
+    return true;
 }
 
 bool KeimlingProcessor::askAi(bool everything) {
@@ -691,7 +771,8 @@ bool KeimlingProcessor::askAi(bool everything) {
         keimling::Rng rng(q.dice);
         keimling::throwGenes(q.seed.genome, rng);  // for the genes the model is not asked about
     }
-    asked_ = {true, everything, soundSlot_, editCount_.load()};
+    if (everything) q.scene = scene({true, true, true});
+    asked_ = {true, everything, false, {}, soundSlot_, editCount_.load()};
     ai_.start(std::move(q));
     ++harmonyVersion_;
     return true;
@@ -707,6 +788,28 @@ void KeimlingProcessor::takeAi() {
     asked_.open = false;
     if (asked_.slot != soundSlot_ || asked_.edit != editCount_) {
         tell(u8("Du hast inzwischen etwas geändert, der KI-Vorschlag wurde verworfen."));
+        return;
+    }
+    if (!r.ok && asked_.listen) {
+        growHere(asked_.layers);
+        tell(r.note + " " + u8("Die neuen Klänge kommen von Keimling selbst."));
+        return;
+    }
+    if (asked_.listen) {
+        editHarmony({}, [&](HSeed& s) { s.layerSounds = r.seed.layerSounds; });
+        juce::Array<juce::var> layers;
+        for (size_t i = 0; i < r.heard.size(); ++i) {
+            auto* x = new juce::DynamicObject();
+            layers.add(juce::var(x));
+            x->setProperty("heard", r.heard[i]);
+            x->setProperty("issue", r.issue[i]);
+        }
+        auto* o = new juce::DynamicObject();
+        aiReport_ = juce::var(o);
+        o->setProperty("text", r.note);
+        o->setProperty("jev", r.jev);
+        o->setProperty("layers", layers);
+        tell(r.note);
         return;
     }
     if (!r.ok) {
@@ -729,6 +832,8 @@ void KeimlingProcessor::takeAi() {
 juce::var KeimlingProcessor::aiVar() const {
     auto* o = new juce::DynamicObject();
     o->setProperty("busy", asked_.open);
+    o->setProperty("listen", asked_.open && asked_.listen);
+    o->setProperty("report", aiReport_);
     o->setProperty("note", aiNote_);
     o->setProperty("n", aiNoteId_);
     return juce::var(o);
@@ -881,6 +986,13 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     if (name == "h.variation" || name == "h.randomGenes") {  // "ai": may ask the language model, the answer comes later
         const bool everything = name == "h.randomGenes";
         if (!bool(a["ai"]) || !askAi(everything)) localVariation(everything);
+        return harmonyVar();
+    }
+    if (name == "h.grow") {  // new sounds out of the DNA for one layer (i) or all; "ai": the AI listens first
+        std::array<bool, 3> layers{true, true, true};
+        if (a.hasProperty("i"))
+            for (size_t i = 0; i < layers.size(); ++i) layers[i] = int(a["i"]) == int(i);
+        if (!bool(a["ai"]) || !askEar(layers)) growHere(layers);
         return harmonyVar();
     }
     if (name == "h.ki") return aiSettings(a);

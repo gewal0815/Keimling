@@ -66,7 +66,74 @@ Genome patchAt (const Genome& genes, const std::array<bool, NG>& locks, const Br
     for (int i = 0; i < NG; ++i)
         if (! locks[(size_t) i])
             out[(size_t) i] = fold01 (genes[(size_t) i] + br[(size_t) branch].d[(size_t) i] * k);
-    return out;
+    return inTune (genes, out);
+}
+
+Genome inTune (const Genome& base, const Genome& changed)
+{
+    Genome g = changed;
+    const auto& d = geneDefs();
+    auto real = [&] (const Genome& x, int i) { return mapGene (d[(size_t) i], x[(size_t) i]); };
+    auto put = [&] (int i, float value) { g[(size_t) i] = unmapGene (d[(size_t) i], value); };
+    auto most = [&] (int i, float value) { g[(size_t) i] = std::min (g[(size_t) i], std::max (base[(size_t) i], unmapGene (d[(size_t) i], value))); };
+    auto least = [&] (int i, float value) { g[(size_t) i] = std::max (g[(size_t) i], std::min (base[(size_t) i], unmapGene (d[(size_t) i], value))); };
+
+    // Pitch: osc 1 plays the note, the others the same, an octave or a fifth above.
+    g[O1S] = base[O1S];
+    g[MP] = base[MP];
+    const float oct = juce::jlimit (real (base, O1O), real (base, O1O) + 1.0f, real (g, O1O));
+    put (O1O, oct);
+    for (const int o : { O2O, O3O })      // at most an octave below, or it turns to mud
+        put (o, juce::jlimit (std::min (oct - 1.0f, real (base, o)), std::max (oct + 2.0f, real (base, o)), real (g, o)));
+    for (const int o : { O2S, O3S })
+    {
+        const float now = real (g, o);
+        if (now == real (base, o)) continue;
+        const float root = real (g, O1S);
+        float best = root;
+        for (const float step : { 0.0f, 7.0f, 12.0f })
+            if (std::abs (root + step) <= 12.0f && std::abs (root + step - now) < std::abs (best - now)) best = root + step;
+        put (o, best);
+        if (best - root == 7.0f) { most (o == O2S ? O2L : O3L, 0.4f); most (FM, 0.4f); }
+    }
+    for (const int f : { O1F, O2F, O3F }) g[(size_t) f] = juce::jlimit (base[(size_t) f] - 0.09f, base[(size_t) f] + 0.09f, g[(size_t) f]);   // 9 cents
+    g[O1F] = base[O1F];
+    most (O1D, 26.0f);
+    most (L1P, 18.0f);
+    most (GL, 0.05f);
+    most (DFT, 0.5f);
+    most (FM, 1.4f);
+    most (MF, 0.35f);
+
+    // The tone has to come through.
+    least (O1L, 0.45f);
+    most (NL, 0.16f);
+    most (O2L, 0.8f);
+    most (O3L, 0.7f);
+    auto open = [&] (int type, int freq, int res, bool on)
+    {
+        const int t = (int) real (g, type);
+        const bool same = t == (int) real (base, type);     // a filter of its own may stand where it stands
+        auto range = [&] (float lo, float hi)
+        {
+            const float f = real (g, freq), own = real (base, freq);
+            put (freq, juce::jlimit (same ? std::min (lo, own) : lo, same ? std::max (hi, own) : hi, f));
+        };
+        if (! on) return;
+        if (t == 0) range (320.0f, 18000.0f);               // low-pass
+        else if (t == 1) { range (250.0f, 1300.0f); most (res, 0.45f); }   // band-pass
+        else range (30.0f, 220.0f);                         // high-pass
+        most (res, 0.75f);
+    };
+    open (F1T, F1C, F1R, true);
+    open (F2T, F2C, F2R, real (g, F2M) > 0.05f);
+    const int t1 = (int) real (g, F1T);
+    least (F1E, t1 == 0 ? -0.5f : 0.0f);
+    if (t1 != 0) most (F1E, 1.0f);
+    most (AA, 1.0f);
+    most (L1A, 0.6f);
+    most (L1C, 1.6f);
+    return g;
 }
 
 bool isValidUuid (const juce::String& u)

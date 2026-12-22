@@ -69,7 +69,7 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
   8 s limit, one more round if there is time. The model names chords, the notes are built by the arranger from
   `Seed::composed` (one chord per bar, repeated over the loop, no substitutes or passing chords).
 - `applyProposal()` refuses anything outside the lists, breaks of `judge()` and lines too close to the chords before.
-  Then Jev (`typesafe/jev-1.13`, alpha decisions API) scores harmony, parts and stages. A proposal needs 0.4, or at least
+  Then Jev (`typesafe/jev-1.13`, decisions API) scores harmony, parts and stages. A proposal needs 0.4, or at least
   the score of a local variation (never below 0.2). Without Jev the score of `judge()` decides.
 - Flat keys are spelled with flats in requests. With sharps Jev scored good progressions near zero.
 - `harmonyVar().ai` = busy, note, counter. An edit, undo, slot change or loaded state meanwhile drops the answer
@@ -77,6 +77,28 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 - The key: Windows DPAPI file in the user's Keimling folder, macOS keychain, elsewhere a file with mode 600. It is never
   sent to the page, never in a state, preset or message. Requests hold key, chords, style and settings, no names.
 - Tests: `InstrumentTests ki` runs `AiTest.cpp` alone, with a made-up server (`ai::setTransport`).
+
+## Sounds that grow (`Ear.h`, `Grow.h`)
+- `listen()` renders a note with the real `Synth` and measures it: share of the sound that belongs to the played note,
+  loudness, brightness, noise, attack, tail, movement. `distance()` says how different two sounds are.
+- `inTune()` (`SoundSeed.h`) goes over every branch and random sound. Colour may change freely, the played note may not:
+  before, 98 % of random sounds and most far branches had another pitch than the key. Now 2 % and up to 10 %.
+- A layer can hold `dna:` + two hex digits per gene in `Seed::layerSounds`. It is the difference to the DNA it grew from,
+  so a gene of the plant moves all layers. Pitch, switches and level are kept as they are. `grownSound()` is cheap and runs
+  on the audio thread.
+- `Character` = ten traits (brightness, warmth, ... space). `characterOf()` mixes DNA, settings and chance, `growBest()`
+  grows six to eight sounds and keeps the best one: in tune, audible, close to the character, unlike the sound before.
+- `h.grow` grows all layers or one (`i`). "Gene würfeln" uses it too, factory sounds stay selectable.
+
+## The AI that listens (`AiEar.h`)
+- `h.grow` with `ai: true`: `scene()` collects what plays now (patches with stage, macros and faders, notes, reverb).
+  On the job thread `render()` makes six seconds, `factsText()` lists measurements, DNA, settings and effects.
+- `qwen/qwen3.8-omni-flash` hears bass, pad and arpeggio alone and the mix, names one issue per layer and plans ten traits
+  for each. About 9 s and 0.0005 $. With reasoning on it took 20 to 30 s and heard no better.
+- Jev cannot hear. It compares the analysis with the measurements and judges the plan. In a test true analyses reached
+  0.30 to 0.90, false ones hardly more than 0.28 (one of 14 passed), so 0.35 is needed. One more try, then Keimling grows the
+  sounds on its own.
+- `harmonyVar().ai.report` holds the last analysis for the page.
 
 ## Dev tool
 `-DKEIMLING_BUILD_RENDER_TOOL=ON` builds `keimling_render`, which hosts the built VST3 and writes a WAV.
@@ -95,6 +117,7 @@ Each slot has its own sound, bass always plays, mutation changes the seed itself
 - Mutation: chance per loop that one random harmony gene drifts by up to 0.12. Not during an offline bounce.
 - Loading a ready-made Keimling turns the reverb to 30 % if it was off.
 - "Gene würfeln" keeps key and scale.
+- Which traits make which sound in `grow()`, and that a grown sound keeps its place when quite another DNA is loaded.
 - What the model may set and in which ranges (density from 50 %), how many bars must change, the Jev threshold.
 - 4/4 only; the DAW's time signature is not read yet.
 - The balance of the ready-made Keimlinge was measured, not judged by ear.

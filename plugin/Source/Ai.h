@@ -3,6 +3,8 @@
 // built here. Everything runs on its own thread, the audio thread never waits for it.
 #pragma once
 
+#include "Grow.h"
+
 #include <juce_core/juce_core.h>
 #include <keimling/Check.h>
 
@@ -38,12 +40,16 @@ using Transport = std::function<Reply (const juce::String& url, const juce::Stri
                                        int timeoutMs, const std::function<bool()>& cancelled)>;
 void setTransport (Transport);
 
+struct Scene;                                          // what the layers sound like now, AiEar.h
+
 struct Request
 {
     keimling::Seed seed;
     bool everything = false;     // also density and sounds ("Gene würfeln")
     uint64_t dice = 0;
     juce::String key, model;
+    std::shared_ptr<const Scene> scene;   // for new sounds: "everything" or "listen"
+    bool listen = false;         // the AI listens and only the sounds change
 };
 
 struct Result
@@ -52,15 +58,18 @@ struct Result
     keimling::Seed seed;
     juce::String note;           // for the user, in German
     double judge = 0.0, jev = 0.0;
+    std::array<juce::String, 3> heard, issue;   // after listening: per layer
     juce::StringArray log;       // what became of each proposal (for tests)
 };
 
 // The pieces, open for tests.
+juce::var answerOf (const Reply&);                     // the JSON the model wrote, void if there is none
 juce::String requestBody (const Request&, int direction);
-bool applyProposal (const juce::var& proposal, const Request&, keimling::Seed& out, juce::String& why);
+bool applyProposal (const juce::var& proposal, const Request&, keimling::Seed& out, std::array<km::Character, 3>& sounds, juce::String& why);
 juce::String jevBody (const keimling::Seed&);
 double jevScore (const juce::var& answer);             // 0..1, below 0 = no usable answer
 constexpr double kJevAccept = 0.4;                     // good enough in any case
+constexpr double kJevEar = 0.35;                       // an analysis: true ones reached 0.30 to 0.90, false ones hardly 0.28
 constexpr double kJevFloor = 0.2;                      // below this never; between, it must beat our own variation
 
 // One question at a time. Message thread, except run().
@@ -77,6 +86,7 @@ public:
 private:
     void run() override;
     Result compose();
+    Result listen();
     Result checkKey();
     std::vector<Reply> askAll (const juce::StringArray& urls, const juce::StringArray& bodies, int timeoutMs);
     Request req_;

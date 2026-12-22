@@ -22,6 +22,7 @@ static var args (std::initializer_list<std::pair<const char*, var>> kv)
 static var sample (const var& schema, juce::Random& r, int items)
 {
     if (const auto* e = schema["enum"].getArray()) return (*e)[r.nextInt (e->size())];
+    if (schema["type"].toString() == "string") return "Ein Satz.";
     if (schema["type"].toString() == "array")
     {
         juce::Array<var> a;
@@ -42,12 +43,12 @@ static String wrapped (const String& content)
 static String jevSays (double good)
 {
     const auto a = args ({ { "probabilities", args ({ { "good", good }, { "bad", 1.0 - good } }) } });
-    return juce::JSON::toString (args ({ { "answers", args ({ { "harmony", a }, { "parts", a }, { "stages", a } }) } }));
+    return juce::JSON::toString (args ({ { "answers", args ({ { "harmony", a }, { "parts", a }, { "stages", a }, { "analysis", a }, { "plan", a } }) } }));
 }
 
 enum class World { Good, Broken, Prose, WrongKey, NoMoney, Offline, Slow, JevNo, JevDown };
 static std::atomic<int> world { 0 }, chats { 0 }, jevs { 0 };
-static std::atomic<bool> leaked { false };
+static std::atomic<bool> leaked { false }, heardSound { false };
 
 static ai::Reply fake (const String& url, const String& key, const String& body, int, const std::function<bool()>& cancelled)
 {
@@ -70,7 +71,23 @@ static ai::Reply fake (const String& url, const String& key, const String& body,
     if (w == World::Prose) return { 200, wrapped ("Gerne! Hier ist eine neue Folge: Am F C G") };
     juce::Random r (n * 7919);
     const auto schema = juce::JSON::parse (body)["response_format"]["json_schema"]["schema"];
-    const auto ask = juce::JSON::parse (body)["messages"][1]["content"].toString();
+    const auto said = juce::JSON::parse (body)["messages"][1]["content"];
+    const auto ask = said.toString();
+    if (said.isArray())   // the model that listens
+    {
+        int clips = 0;
+        for (const auto& c : *said.getArray())
+            if (const auto a = c["input_audio"]; a.isObject())
+            {
+                juce::MemoryOutputStream wav;
+                const bool ok = juce::Base64::convertFromBase64 (wav, a["data"].toString());
+                clips += ok && wav.getDataSize() > 100000 && std::memcmp (wav.getData(), "RIFF", 4) == 0;
+            }
+        heardSound = clips == 4;
+        if (w == World::Broken) return { 200, n % 2 ? R"({"error":{"message":"busy"}})" : wrapped (R"([{"bass":3}])") };
+        const auto v = sample (schema, r, 1);
+        return { 200, wrapped (juce::JSON::toString (n % 2 ? v : var (juce::Array<var> { v }))) };
+    }
     auto v = sample (schema, r, ask.fromFirstOccurrenceOf ("Exactly ", false, false).getIntValue());
     if (w == World::Broken)
     {
@@ -152,6 +169,40 @@ int aiTests()
     CHECK (go (World::Good, "h.randomGenes") && p.harmonyVar()["layers"][0].toString().isNotEmpty() && p.harmonyVar()["layers"][2].toString().isNotEmpty(),
            "Gene würfeln: die KI wählt auch die Klänge");
     CHECK (p.harmonyVar()["key"] == h0["key"], "Gene würfeln lässt die Tonart stehen");
+
+    CHECK (p.harmonyVar()["layers"][1].toString().startsWith ("dna:"), "Die neuen Klänge sind aus der DNA gewachsen");
+
+    // The AI listens: rendered sound goes out, new sounds come back, the notes stay
+    {
+        auto layers = [&] { return juce::JSON::toString (p.harmonyVar()["layers"], true); };
+        before = line (p);
+        auto was = layers();
+        const int undo = (int) p.harmonyVar()["undo"];
+        CHECK (go (World::Good, "h.grow") && heardSound && layers() != was && line (p) == before, "KI hört zu: neue Klänge, gleiche Noten");
+        const auto rep = p.harmonyVar()["ai"]["report"];
+        CHECK (rep["layers"].size() == 3 && rep["layers"][2]["heard"].toString().isNotEmpty() && (double) rep["jev"] > 0.5, "Die Analyse ist lesbar, mit Jevs Urteil");
+        CHECK ((int) p.harmonyVar()["undo"] == juce::jmin (100, undo + 1), "Neue Klänge sind ein Schritt für Rückgängig");
+        p.command ("h.undo", {});
+        CHECK (layers() == was, "Rückgängig bringt die alten Klänge");
+        const auto h = p.harmonyVar()["layers"];
+        world = int (World::Good);
+        p.command ("h.grow", args ({ { "i", 2 }, { "ai", true } }));
+        settle (p);
+        const auto g = p.harmonyVar()["layers"];
+        CHECK (g[0] == h[0] && g[1] == h[1] && g[2] != h[2], "Nur das Arpeggio neu");
+        struct Case { World w; const char* says; const char* name; };
+        for (const Case c : { Case { World::Broken, "brauchbar", "KI hört zu: Antwort ohne Inhalt" }, Case { World::Offline, "Keine Antwort", "KI hört zu: kein Internet" },
+                              Case { World::NoMoney, "Guthaben", "KI hört zu: Limit erreicht" }, Case { World::JevNo, "abgelehnt", "KI hört zu: Jev lehnt ab" } })
+        {
+            was = layers();
+            CHECK (go (c.w, "h.grow") && layers() != was && note().contains (String::fromUTF8 (c.says)) && note().contains ("Keimling selbst"), c.name);
+        }
+        was = layers();
+        world = int (World::Slow);
+        p.command ("h.grow", ask);
+        p.command ("h.kiStop", {});
+        CHECK (layers() == was && ! (bool) p.harmonyVar()["ai"]["busy"], "KI hört zu: Abbrechen lässt den Klang stehen");
+    }
 
     // Many different answers: always playable
     int fine = 0;
