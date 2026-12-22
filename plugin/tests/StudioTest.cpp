@@ -174,7 +174,7 @@ static void audioClipTests()
             heard = heard && worst (x, 24000, x.size(), [] (size_t) { return 0.0f; }) > 0.3f;
             most = std::max (most, p.audioPool().loadedBytes());
         }
-        juce::Thread::sleep (2500);
+        for (int k = 0; k < 100 && p.audioPool().loadedBytes() >= 3u << 20; ++k) juce::Thread::sleep (100);       // langsame Rechner brauchen länger als die eine Sekunde
         std::printf ("   3 Minuten: hoechstens %d kB, danach %d kB im Speicher\n", (int) (most / 1024), (int) (p.audioPool().loadedBytes() / 1024));
         CHECK (heard && p.audioPool().loadedBytes() < 3u << 20, "lange Datei wird gestreamt, Unbenutztes entladen");
         CHECK (p.command ("peaks", args ({ { "file", juce::String (files.back()) } }))["data"].toString().length() > 40000, "Wellenform vorhanden");

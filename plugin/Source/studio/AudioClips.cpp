@@ -273,13 +273,15 @@ void AudioPool::run()
     }
 }
 
+static juce::int64 nowMs() { return (juce::int64) juce::Time::getMillisecondCounterHiRes(); }
+
 // Das dringendste fehlende Stück laden
 bool AudioPool::stream()
 {
     std::vector<std::shared_ptr<const AudioPlan>> ps;
     { const std::lock_guard<std::mutex> l (lock); ps = plans; }
     const std::lock_guard<std::mutex> g (io);
-    ++pass;
+    pass = nowMs();
     const double perBeat = 60.0 / std::max (1.0, eng.bpm.load());
     const double seek = eng.seekTo.load(), pos = seek >= 0 ? seek : eng.position.load();
     AudioSource* best = nullptr; int bestChunk = 0; double bestTime = 1e9;
@@ -325,7 +327,7 @@ void AudioPool::evict()
         {
             auto& t = s->table[(size_t) i];
             if (t.load() == nullptr) continue;
-            if (pass - s->used[(size_t) i] > 100)          // rund eine Sekunde
+            if (pass - s->used[(size_t) i] > 1000)         // eine Sekunde nicht gebraucht
             {
                 std::unique_ptr<AudioSource::Chunk> c (t.exchange (nullptr));
                 old.push_back ({ std::move (c), eng.cycleStamp() });

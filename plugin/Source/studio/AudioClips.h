@@ -44,7 +44,7 @@ private:
     juce::int64 frames = 0;
     double engineRate = 44100;
     std::unique_ptr<std::atomic<Chunk*>[]> table;
-    std::vector<uint32_t> used;                           // Arbeits-Thread: letzter Durchgang, der das Stück brauchte
+    std::vector<juce::int64> used;                        // Arbeits-Thread: wann das Stück zuletzt gebraucht wurde (ms)
     std::unique_ptr<juce::AudioFormatReader> reader;
 };
 
@@ -136,7 +136,7 @@ private:
     std::vector<Old> old;
     std::atomic<int> pending { 0 };
     std::atomic<size_t> bytes { 0 };
-    uint32_t pass = 0;
+    juce::int64 pass = 0;                                 // Zeit des laufenden Durchgangs (ms)
     double rate = 44100;
 
     // Importe laufen getrennt, damit eine lange Datei die Wiedergabe nicht aufhält
