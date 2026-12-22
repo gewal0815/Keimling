@@ -109,6 +109,9 @@ struct MidiMap { int ch = 0, cc = 0; std::string target; };   // ch 1..16
 // Automation: Wert 0..1 eines Ziels (gleiche Adressen wie MIDI-Lernen) über die Zeit
 struct AutoLane { std::string target; bool on = true; std::vector<std::pair<double, float>> pts; };
 
+// Marker im Lineal; end > start: Bereich, der sich als Cycle setzen lässt
+struct Marker { std::string id, name; double start = 0, end = -1; };
+
 struct Project
 {
     std::string uuid, name = "Neues Projekt";
@@ -121,7 +124,10 @@ struct Project
     Bus busA { "FX A · Hall" }, busB { "FX B · Delay" }, master { "Master" };
     std::vector<MidiMap> maps;
     std::vector<AutoLane> autom;
+    std::vector<Marker> markers;           // nach Position sortiert
     std::array<std::string, numMacros> macros {};
+    juce::var view;                        // Zoom, Spurhöhen, Ausschnitt der Oberfläche; kein Teil von Undo
+    int load = 0;                          // das wievielte geladene Projekt dieser Sitzung (nicht gespeichert)
     int sel = 0;                           // gewählte Spur (bekommt Omni-MIDI)
 };
 
