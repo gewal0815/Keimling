@@ -325,11 +325,199 @@ static void keimlingTests()
     }
 }
 
+// Gruppenspuren: Mischweg, Solo und Stumm, Inserts, Kreise, Undo, Speichern
+static void groupTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    auto trk = [&] (const juce::String& id) -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    auto add = [&] (const char* inst, int pitch)
+    {
+        const auto id = p.command ("addTrack", args ({ { "inst", inst } }))["id"].toString();
+        if (pitch > 0)
+        {
+            const auto c = p.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 64 } }));
+            juce::Array<juce::var> ns, n { 0.0, 64.0, pitch, 0.8 }; ns.add (n);
+            p.command ("notes", args ({ { "track", id }, { "clip", juce::String (trk (id).clips[0].id) }, { "notes", ns } }));
+        }
+        return id;
+    };
+    auto set = [&] (const juce::String& id, const char* k, juce::var v) { return p.command ("track", args ({ { "id", id }, { k, v } })); };
+    const auto a = add ("synth", 57), b = add ("synth", 69);
+    p.command ("transport", args ({ { "loop", false } }));
+    auto level = [&] { p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 0.4); p.command ("play", {}); render (p, 1.0); return render (p, 0.5).rms; };
+    const double both = level();
+    set (b, "mute", true); const double onlyA = level(); set (b, "mute", false);
+
+    juce::Array<juce::var> ids { a, b };
+    const auto g = p.command ("addTrack", args ({ { "inst", "group" }, { "route", ids } }))["id"].toString();
+    CHECK (trk (g).inst == Inst::Group && trk (a).out == g.toStdString() && trk (b).out == g.toStdString() && trk (g).out.empty(), "neue Gruppe nimmt die gewählten Spuren auf");
+    CHECK (std::abs (level() / both - 1) < 0.1, "Gruppe auf 0 dB klingt wie ohne Gruppe");
+    set (g, "vol", 0.63); const double half = level(); set (g, "vol", 0.7937);
+    CHECK (std::abs (half / both - 0.5) < 0.06, "Fader der Gruppe regelt alle Spuren");
+    set (g, "mute", true); CHECK (level() < 1e-5, "Stumm auf der Gruppe"); set (g, "mute", false);
+    set (a, "solo", true); CHECK (std::abs (level() / onlyA - 1) < 0.1, "Solo einer Spur in der Gruppe"); set (a, "solo", false);
+    const auto c = add ("synth", 64);
+    set (g, "solo", true); CHECK (std::abs (level() / both - 1) < 0.1, "Solo der Gruppe spielt ihre Spuren und sonst nichts"); set (g, "solo", false);
+
+    const auto outer = p.command ("addTrack", args ({ { "inst", "group" } }))["id"].toString();
+    CHECK ((int) set (g, "out", outer)["v"] > 0 && trk (g).out == outer.toStdString(), "Gruppe in Gruppe");
+    CHECK (! (bool) set (outer, "out", g) && ! (bool) set (g, "out", g) && ! (bool) set (a, "out", b) && trk (outer).out.empty(), "kein Kreis, keine Spur als Ausgang");
+    set (c, "mute", true); set (outer, "vol", 0.63); CHECK (std::abs (level() / both - 0.5) < 0.06, "zwei Gruppen hintereinander"); set (outer, "vol", 0.7937);
+    trk (outer).out = g.toStdString(); p.command ("transport", args ({ { "loop", false } }));       // beschädigtes Projekt mit Kreis
+    CHECK (std::isfinite (level()), "ein Kreis im Projekt wird gelöst"); trk (outer).out.clear(); p.command ("transport", args ({ { "loop", false } }));
+
+    CHECK (! (bool) p.command ("addClip", args ({ { "track", g }, { "start", 0 } })) && ! (bool) p.command ("setInstrument", args ({ { "id", g }, { "inst", "synth" } })), "Gruppen haben keine Clips und kein Instrument");
+    {
+        auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256); q.applyProjectVar (p.projectVar());
+        bool ok = q.project().tracks.size() == p.project().tracks.size();
+        for (size_t i = 0; ok && i < q.project().tracks.size(); ++i) ok = q.project().tracks[i].out == p.project().tracks[i].out && q.project().tracks[i].inst == p.project().tracks[i].inst;
+        CHECK (ok, "Gruppen gespeichert und geladen");
+    }
+    p.command ("delTrack", args ({ { "id", g } }));
+    CHECK (trk (a).out == outer.toStdString() && std::abs (level() / both - 1) < 0.1, "Gruppe gelöscht: Spuren laufen eine Ebene weiter außen");
+    p.command ("undo", {});
+    CHECK (trk (a).out == g.toStdString() && std::abs (level() / both - 1) < 0.1, "Undo bringt die Gruppe zurück");
+}
+
+// FX-Kanäle mit Sends und Kompressor mit Sidechain
+static void sendTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    auto trk = [&] (const juce::String& id) -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    auto add = [&] (const char* inst, int pitch, double len)
+    {
+        const auto id = p.command ("addTrack", args ({ { "inst", inst } }))["id"].toString();
+        const auto c = p.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 64 } }));
+        juce::Array<juce::var> ns, n { 0.0, len, pitch, 0.8 }; ns.add (n);
+        p.command ("notes", args ({ { "track", id }, { "clip", juce::String (trk (id).clips[0].id) }, { "notes", ns } }));
+        return id;
+    };
+    auto set = [&] (const juce::String& id, const char* k, juce::var v) { return p.command ("track", args ({ { "id", id }, { k, v } })); };
+    const auto a = add ("synth", 57, 64);
+    p.command ("transport", args ({ { "loop", false } }));
+    auto level = [&] { p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 1.0); p.command ("play", {}); render (p, 1.0); return render (p, 0.5).rms; };
+    const double dry = level();
+
+    // ein leerer FX-Kanal gibt weiter, was der Send schickt
+    juce::Array<juce::var> ids { a };
+    const auto f = p.command ("addTrack", args ({ { "inst", "fx" }, { "route", ids } }))["id"].toString();
+    CHECK (trk (f).inst == Inst::Fx && trk (a).sends.size() == 1 && trk (a).sends[0].to == f.toStdString(), "FX-Kanal mit Send von der gewählten Spur");
+    set (a, "send", args ({ { "to", f }, { "level", 0.7937 } }));
+    CHECK (std::abs (level() / dry - 2) < 0.1, "Send auf 0 dB kommt voll im FX-Kanal an");
+    set (f, "mute", true); CHECK (std::abs (level() / dry - 1) < 0.05, "FX-Kanal stumm"); set (f, "mute", false);
+    set (a, "solo", true); CHECK (std::abs (level() / dry - 2) < 0.1, "Solo einer Spur lässt ihren FX-Kanal offen"); set (a, "solo", false);
+    set (a, "mute", true); CHECK (level() < 1e-5, "stumme Spur schickt nichts"); set (a, "mute", false);
+    const auto b = add ("synth", 69, 64);
+    set (f, "solo", true); CHECK (std::abs (level() / dry - 2) < 0.1, "Solo auf dem FX-Kanal öffnet nur, was ihn speist"); set (f, "solo", false);
+    set (b, "mute", true);
+    p.command ("track", args ({ { "id", a }, { "live", true }, { "send", args ({ { "to", f }, { "level", 0.63 } }) } }));
+    CHECK (std::abs (level() / dry - 1.5) < 0.08, "Send als Regler");
+
+    const auto f2 = p.command ("addTrack", args ({ { "inst", "fx" }, { "fx", "reverb" } }))["id"].toString();
+    CHECK (trk (f2).name == "FX Hall" && trk (f2).fx.size() == 1 && trk (f2).fx[0].params[4] == 100, "FX-Kanal mit Hall, nur Effektanteil");
+    CHECK ((int) set (f, "send", args ({ { "to", f2 } }))["v"] > 0 && ! (bool) set (f2, "send", args ({ { "to", f } })) && ! (bool) set (a, "send", args ({ { "to", b } })), "FX in FX, aber nie im Kreis");
+    {
+        auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256); q.applyProjectVar (p.projectVar());
+        CHECK (q.project().tracks[0].sends.size() == 1 && std::abs (q.project().tracks[0].sends[0].level - 0.63f) < 1e-3f, "Sends gespeichert und geladen");
+    }
+    p.command ("delTrack", args ({ { "id", f } }));
+    CHECK (trk (a).sends.empty() && std::abs (level() / dry - 1) < 0.05, "FX-Kanal gelöscht, Send weg");
+    p.command ("undo", {});
+    CHECK (trk (a).sends.size() == 1 && trk (f).sends.size() == 1, "Undo bringt FX-Kanal und Sends zurück");
+    set (a, "send", args ({ { "to", f }, { "off", true } })); CHECK (trk (a).sends.empty(), "Send entfernt");
+
+    // Sidechain: eine stumme Spur drückt a
+    const auto ta = "t:" + a;
+    p.command ("addFx", args ({ { "target", ta }, { "kind", "comp" } }));
+    for (auto [i, v] : { std::pair<int, double> { 0, 0.0 }, { 1, 20.0 }, { 4, 0.0 } }) p.command ("fxParam", args ({ { "target", ta }, { "slot", 0 }, { "i", i }, { "v", v } }));
+    const double open = level();
+    CHECK (std::abs (open / dry - 1) < 0.05, "Schwelle 0 dB: der Kompressor greift nicht ein");
+    p.command ("fxParam", args ({ { "target", ta }, { "slot", 0 }, { "i", 0 }, { "v", -48.0 } }));
+    const auto kick = add ("synth", 45, 1.0);                       // nur der erste Schlag
+    set (kick, "mute", true);
+    CHECK ((int) p.command ("fxKey", args ({ { "target", ta }, { "slot", 0 }, { "key", kick } }))["v"] > 0, "Sidechain gewählt");
+    p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 2.0); p.command ("play", {});
+    render (p, 0.2); const double ducked = render (p, 0.1).rms; render (p, 3.0); const double free = render (p, 0.5).rms;
+    CHECK (ducked < 0.3 * dry && std::abs (free / dry - 1) < 0.1, "die stumme Spur drückt, danach ist der Klang wieder da");
+    CHECK (! (bool) p.command ("fxKey", args ({ { "target", ta }, { "slot", 0 }, { "key", a } })), "keine Sidechain auf sich selbst");
+    p.command ("delTrack", args ({ { "id", kick } })); CHECK (trk (a).fx[0].key.empty(), "Quelle gelöscht, Sidechain gelöst");
+}
+
+// Einfrieren: klingt gleich, das Instrument ist entladen, die Spur gesperrt
+static void freezeTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.setNonRealtime (true);             // der Test rechnet schneller als Echtzeit: auf die Datei warten, statt Lücken zu hören
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    p.command ("transport", args ({ { "loop", false }, { "bpm", 120 } }));
+    const auto id = p.command ("addTrack", args ({ { "inst", "keimling" } }))["id"].toString();
+    auto trk = [&]() -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    p.command ("addFx", args ({ { "target", "t:" + id }, { "kind", "eq" } }));
+    p.command ("track", args ({ { "id", id }, { "vol", 0.7 }, { "pan", 0.3 } }));
+    auto listen = [&]
+    {
+        p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 1.0); p.command ("play", {});
+        std::vector<double> v; for (int i = 0; i < 24; ++i) { v.push_back (render (p, 0.25).rms); }
+        p.command ("stop", {}); return v;
+    };
+    auto freeze = [&]
+    {
+        if (! p.command ("freeze", args ({ { "id", id }, { "on", true } })).isObject()) return false;
+        const auto end = juce::Time::getMillisecondCounter() + 40000;
+        while (trk().frozen.empty() && juce::Time::getMillisecondCounter() < end) p.pumpMessages();
+        return ! trk().frozen.empty();
+    };
+    const auto before = listen();
+    CHECK (freeze(), "Keimling-Spur eingefroren");
+    CHECK (p.instrumentOf (id) == nullptr && p.engine().graph()->nodes[0].fx.empty(), "Instrument und Inserts sind entladen");
+    const auto after = listen();
+    double worst = 0, loud = 0; for (size_t i = 0; i < before.size(); ++i) { worst = std::max (worst, std::abs (before[i] - after[i])); loud = std::max (loud, before[i]); }
+    std::printf ("   lautestes Stueck %.4f, groesster Unterschied %.4f\n", loud, worst);
+    CHECK (loud > 0.01 && worst < 0.12 * loud, "eingefroren klingt wie vorher, mit Fader und Pan");
+    const auto cid = juce::String (trk().clips[0].id); const auto n = trk().clips[0].notes.size();
+    CHECK (! p.command ("notes", args ({ { "track", id }, { "clip", cid }, { "notes", juce::Array<juce::var>() } })).isObject() && trk().clips[0].notes.size() == n && ! p.command ("addFx", args ({ { "target", "t:" + id }, { "kind", "eq" } })).isObject(), "gesperrt, solange sie eingefroren ist");
+    CHECK (p.command ("track", args ({ { "id", id }, { "vol", 0.5 } })).isObject() && trk().vol == 0.5f, "Fader bleibt frei");
+    {
+        const auto v = p.projectVar();
+        auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256); q.applyProjectVar (v);
+        CHECK (q.project().tracks[0].frozen == trk().frozen && q.instrumentOf (id) == nullptr, "eingefroren gespeichert und geladen");
+        const auto f = audioFile (trk().frozen), away = f.withFileExtension ("weg"); f.moveFileTo (away);
+        q.applyProjectVar (v); CHECK (q.project().tracks[0].frozen.empty() && q.instrumentOf (id) != nullptr, "fehlt die Datei, spielt die Spur wieder selbst");
+        away.moveFileTo (f);
+    }
+    std::vector<std::string> files { trk().frozen };
+    p.command ("freeze", args ({ { "id", id }, { "on", false } }));
+    CHECK (trk().frozen.empty() && p.instrumentOf (id) != nullptr && trk().fx.size() == 1, "aufgetaut: Instrument und Inserts sind zurück");
+    p.command ("track", args ({ { "id", id }, { "vol", 0.7 } }));
+    const auto thawed = listen(); worst = 0; for (size_t i = 0; i < before.size(); ++i) worst = std::max (worst, std::abs (before[i] - thawed[i]));
+    CHECK (worst < 0.12 * loud, "aufgetaut klingt wie vorher");
+    CHECK (freeze(), "noch einmal eingefroren"); files.push_back (trk().frozen);
+    p.command ("transport", args ({ { "bpm", 100 } })); CHECK (trk().frozen.empty(), "neues Tempo taut auf");
+    p.command ("undo", {}); CHECK (trk().frozen == files.back(), "Undo friert wieder ein");
+    p.command ("undo", {}); CHECK (trk().frozen.empty(), "Undo taut auf");
+    p.command ("freeze", args ({ { "id", id }, { "on", true } })); p.pumpMessages(); p.pumpMessages();
+    const int count = audioDir().getNumberOfChildFiles (juce::File::findFiles);
+    p.command ("freeze", args ({ { "id", id }, { "on", false } })); for (int i = 0; i < 5; ++i) p.pumpMessages();
+    CHECK (trk().frozen.empty() && audioDir().getNumberOfChildFiles (juce::File::findFiles) == count - 1, "Abbrechen lässt keine Datei liegen");
+    const auto g = p.command ("addTrack", args ({ { "inst", "group" } }))["id"].toString();
+    CHECK (! p.command ("freeze", args ({ { "id", g }, { "on", true } })).isObject(), "Gruppen lassen sich nicht einfrieren");
+    pMem.reset();
+    for (auto& f : files) { audioFile (f).deleteFile(); audioFile (f).withFileExtension ("peaks").deleteFile(); }
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);       // auch bei einem Absturz ist zu sehen, wie weit der Test kam
     juce::SystemStats::setApplicationCrashHandler ([] (void*) { std::printf ("ABSTURZ\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8()); });
     juce::ScopedJuceInitialiser_GUI gui;
+    groupTests();
+    sendTests();
+    freezeTests();
     keimlingTests();
     audioClipTests();
 
@@ -682,6 +870,24 @@ int main (int argc, char** argv)
         auto p3Mem = std::make_unique<StudioProcessor>(); auto& p3 = *p3Mem; p3.prepareToPlay (48000, 512);
         p3.setStateInformation (mb.getData(), (int) mb.getSize());
         CHECK (p3.project().tracks.back().inst == Inst::Plugin && ! p3.project().tracks.back().pluginState.empty(), "Plugin-Zustand im Projekt gespeichert");
+
+        // Einfrieren eines fremden Plugins
+        const auto tid = r["id"].toString();
+        auto hosted = [&]() -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == tid) return t; return p.project().tracks[0]; };
+        const auto cid = p.command ("addClip", args ({ { "track", tid }, { "start", 0 }, { "len", 4 } }))["id"];
+        juce::Array<juce::var> note { 0.0, 4.0, 60, 0.9 }, notes; notes.add (note);
+        p.command ("notes", args ({ { "track", tid }, { "clip", cid }, { "notes", notes } }));
+        CHECK (p.command ("freeze", args ({ { "id", tid }, { "on", true } })).isObject(), "Einfrieren des VST3 gestartet");
+        const auto until = juce::Time::getMillisecondCounter() + 40000;
+        while (hosted().frozen.empty() && juce::Time::getMillisecondCounter() < until) p.pumpMessages();
+        CHECK (! hosted().frozen.empty() && p.instrumentOf (tid) == nullptr, "VST3 eingefroren und entladen");
+        p.setNonRealtime (true);
+        p.command ("seek", args ({ { "beat", 0 } })); p.command ("play", {});
+        CHECK (render (p, 1.0).rms > 0.001, "eingefrorenes VST3 klingt"); p.command ("stop", {}); p.setNonRealtime (false);
+        const auto file = audioFile (hosted().frozen);
+        p.command ("freeze", args ({ { "id", tid }, { "on", false } }));
+        CHECK (p.instrumentOf (tid) != nullptr, "VST3 nach dem Auftauen wieder geladen");
+        file.deleteFile(); file.withFileExtension ("peaks").deleteFile();
     }
     else std::printf ("(VST3-Host-Test übersprungen: Pfad zu einem .vst3 als Argument angeben)\n");
 

@@ -178,6 +178,11 @@ int main (int argc, char** argv)
             if (k % 20 == 3) p.command ("addTrack", args ({ { "inst", "synth" } }));
             if (k % 20 == 13) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks.back().id) } }));
             if (k % 50 == 30) p.command ("undo", {});
+            // Gruppen, FX-Kanäle, Sends und Sidechain im laufenden Betrieb anlegen und lösen
+            if (k % 20 == 6 || k % 20 == 9) p.command ("addTrack", args ({ { "inst", k % 20 == 6 ? "group" : "fx" }, { "fx", "chorus" }, { "route", juce::Array<juce::var> { a } } }));
+            if (k == 0) p.command ("addFx", args ({ { "target", "m" }, { "kind", "comp" }, { "at", 0 } }));
+            if (k % 20 == 10) p.command ("fxKey", args ({ { "target", "m" }, { "slot", 0 }, { "key", a } }));
+            if (k % 20 == 16 || k % 20 == 18) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks.back().id) } }));
             if (k % 8 == 1) clipOp ("set", "gain", 0.3 + 0.01 * k);
             if (k % 16 == 2) clipOp ("split", "at", p.engine().position.load() + 0.1);
             if (k % 40 == 7) p.command ("seek", args ({ { "beat", k % 3 * 9 } }));
@@ -201,6 +206,12 @@ int main (int argc, char** argv)
             p.engine().spreadFrom = 0;          // unabhängig davon, wie schnell dieser Rechner ist
             p.command ("new", {});
             for (int i = 0; i < 32; ++i) p.command ("gene", args ({ { "id", addChordTrack (p, i) }, { "key", "o1u" }, { "v", 1.0 } }));
+            // Gruppe, FX-Kanal und Sidechain: mehrere Rechenstufen
+            juce::Array<juce::var> half; for (size_t i = 0; i < 16; ++i) half.add (juce::String (p.project().tracks[i].id));
+            const auto g = p.command ("addTrack", args ({ { "inst", "group" }, { "route", half } }))["id"].toString();
+            p.command ("addTrack", args ({ { "inst", "fx" }, { "fx", "chorus" }, { "route", half } }));
+            p.command ("addFx", args ({ { "target", "t:" + g }, { "kind", "comp" } }));
+            p.command ("fxKey", args ({ { "target", "t:" + g }, { "slot", 0 }, { "key", juce::String (p.project().tracks[20].id) } }));
             p.command ("play", {});
             auto out = renderAll (p, 64, 64 * 600);
             spread = p.engine().parallelRuns.load();

@@ -104,7 +104,7 @@ struct Comp : Fx
                     rel = std::exp (-1.0f / (get (3) * 0.001f * sr)), make = dbToGain (get (4)), mix = get (5) / 100.0f;
         for (int i = 0; i < n; ++i)
         {
-            const float x = std::max (std::abs (L[i]), std::abs (R[i]));
+            const float x = key ? key[i] : std::max (std::abs (L[i]), std::abs (R[i]));
             env = x > env ? att * env + (1 - att) * x : rel * env + (1 - rel) * x;
             const float over = gainToDb (env) - th;
             const float g = over > 0 ? dbToGain (-over * (1 - 1 / ratio)) : 1.0f;

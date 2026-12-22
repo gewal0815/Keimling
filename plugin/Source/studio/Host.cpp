@@ -137,6 +137,7 @@ std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::Strin
     }
     // Nur der Hauptausgang wird benutzt: Einzelausgänge (Omnisphere, Kontakt ...) und Sidechains aus, das spart Rechenzeit und Speicher
     inst->disableNonMainBuses();
+    inst->setNonRealtime (offline);                          // VST3 übernimmt das nur beim ersten prepareToPlay()
     inst->setRateAndBufferSizeDetails (sr, block);
     inst->prepareToPlay (sr, block);
     return inst;

@@ -23,6 +23,7 @@ public:
 
     juce::var listVar() const;                      // [{id, name, vendor, format, instrument, xml}]
     juce::String descriptionXml (const juce::String& id) const;
+    bool offline = false;                                    // vor create(): Plugins rechnen für eine Datei, nicht für den Lautsprecher
     std::unique_ptr<juce::AudioPluginInstance> create (const juce::String& xml, double sr, int block, juce::String& error);
     void addFile (const juce::File& f);             // einzelne Plugin-Datei hinzufügen
 

@@ -13,6 +13,7 @@ namespace st
 {
 inline constexpr int maxTracks = 64;
 inline constexpr int maxInserts = 8;
+inline constexpr int maxSends = 8;
 inline constexpr int numMacros = 16;
 
 // Zustand eines Plugins (bei Omnisphere & Co. mehrere MB). Kopien teilen sich den Speicher,
@@ -65,9 +66,13 @@ struct FxSlot
     bool bypass = false;
     std::string pluginXml, pluginName;   // nur bei "plugin"
     Blob pluginState;
+    std::string key;                 // Sidechain: ID der Spur, auf die der Kompressor hört, leer = eigenes Signal
 };
 
-enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3, Audio = 4 };
+enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3, Audio = 4, Group = 5, Fx = 6 };
+inline bool isBus (Inst i) { return i == Inst::Group || i == Inst::Fx; }      // bekommt sein Signal von anderen Spuren
+
+struct Send { std::string to; float level = 0; };                             // to: ID eines FX-Kanals; level: Faderstellung
 
 struct Track
 {
@@ -82,13 +87,19 @@ struct Track
     Blob keimState;           // Zustand des Keimling-Instruments (Base64)
     int keimRev = 0;          // zählt Akkordänderungen dieser Sitzung (nicht gespeichert): daran erkennt Undo, ob der Keimling mit zurück muss
     std::string midiSrc;             // Spur-ID: deren erzeugte Noten spielen diese Spur (z. B. Keimling -> VST3)
+    std::string out;                 // Ausgang: ID einer Gruppenspur, leer = Master
+    bool takes (const Clip& c) const { return ! isBus (inst) && (inst == Inst::Audio) == c.isAudio(); }
     float vol = 0.7937f, pan = 0, sendA = 0, sendB = 0;   // vol: Faderstellung 0..1 (0.7937 = 0 dB)
+    std::vector<Send> sends;                              // Wege zu selbst angelegten FX-Kanälen
     bool mute = false, solo = false, arm = false;
     int midiCh = 0;                  // 0 = Omni (folgt der Auswahl), 1..16 fester Kanal
     int input = 0;                   // Audio-Eingang: erster Kanal (ab 0)
     bool inStereo = true, monitor = false;
     std::vector<FxSlot> fx;
     std::vector<Clip> clips;
+    std::string frozen;              // eingefroren: diese Datei (ab Takt 1) spielt statt Instrument, Clips und Inserts
+    double frozenLen = 0;            // Sekunden
+    Track played (double bpm) const; // was die Engine spielt: die Spur selbst oder ihre eingefrorene Datei
 };
 
 struct Bus { std::string name; float vol = 0.7937f; std::vector<FxSlot> fx; };
@@ -117,6 +128,8 @@ struct Project
 float faderGain (float pos);              // Faderstellung -> linearer Pegel
 juce::String newId();
 Project makeDefaultProject();             // leeres Projekt mit Hall/Delay auf den FX-Kanälen
+bool feeds (const Project&, const std::string& from, const std::string& to);      // kommt das Signal (oder MIDI) von from irgendwie bei to an?
+void forgetTrack (Project&, const std::string& id);                               // Sends, Sidechains und deren Automation zu einer Spur lösen
 Track makeTrack (Inst inst, const std::string& name, int colour);
 FxSlot makeFx (const std::string& id);
 

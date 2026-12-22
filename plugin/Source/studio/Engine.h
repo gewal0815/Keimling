@@ -28,7 +28,7 @@ struct FxRT
     juce::MidiBuffer noMidi;
     std::atomic<bool> bypass { false };
     void prepare (double sr, int block);
-    void process (float* L, float* R, int n, double bpm);
+    void process (float* L, float* R, int n, double bpm, const float* key = nullptr);
 };
 
 // Pegel ohne Knacksen: läuft in wenigen Millisekunden zum Zielwert
@@ -50,6 +50,9 @@ struct ChannelRT
     void meter (const float* L, const float* R, int n);
 };
 
+// Weg einer Spur zu einem FX-Kanal. Gehört der Spur und dem Graph gemeinsam
+struct SendRT { std::string to; std::atomic<float> level { 0 }; Smooth s; };
+
 struct TrackRT : ChannelRT
 {
     std::string id, pluginXml;
@@ -61,6 +64,7 @@ struct TrackRT : ChannelRT
     std::unique_ptr<ParamTap> tap;                       // nach plug und sub: wird vor ihnen zerstört
     juce::AudioProcessor* proc() const { return plug ? (juce::AudioProcessor*) plug.get() : sub.get(); }
     juce::AudioBuffer<float> pbuf;
+    std::vector<std::shared_ptr<SendRT>> sends;         // Message-Thread; der Audio-Thread liest den Graph
     std::shared_ptr<const EventList> events;            // Message-Thread; der Audio-Thread liest den Graph
     std::shared_ptr<const AudioPlan> audio;             // Audio-Clips, ebenso
     std::atomic<Recorder*> rec { nullptr };             // gehört StudioProcessor, bis die Aufnahme fertig ist
@@ -77,6 +81,7 @@ struct TrackRT : ChannelRT
     std::vector<BEv> bev;
     juce::MidiBuffer midi;
     std::vector<float> oL, oR;
+    std::vector<float> key;                             // Pegel vor dem Fader für Sidechains: wirkt auch, wenn die Spur stumm ist
     Smooth mon;
     // Audio-Clips: wo die Wiedergabe steht. Jeder Sprung (Start, Stopp, Cycle, Schnitt) wird in wenigen ms ausgeblendet
     struct { const AudioSource* src = nullptr; juce::int64 frame = 0; float gain = 1; } voice;
@@ -84,6 +89,7 @@ struct TrackRT : ChannelRT
     std::vector<float> env, wetL, wetR;
     float costUs = 0;                                   // gemittelte Rechenzeit
     bool asleep = false;
+    bool fed = false;                                   // Gruppe, FX-Kanal: in diesem Block kam ein Signal an
     void prepare (double sr, int block);
 private:
     juce::SpinLock patchLock;
@@ -96,21 +102,26 @@ private:
 // ausgetauscht (Engine::publish) und danach nie mehr verändert.
 struct Graph
 {
+    struct Insert { FxRT* f = nullptr; int key = -1; bool operator== (const Insert& o) const { return f == o.f && key == o.key; } };      // key: Spur für die Sidechain
+    struct Send { std::shared_ptr<SendRT> s; int to = -1; bool operator== (const Send& o) const { return s == o.s && to == o.to; } };
     struct Node
     {
         TrackRT* t = nullptr;
-        std::vector<FxRT*> fx;
+        std::vector<Insert> fx;
+        std::vector<Send> sends;     // nur in FX-Kanäle
         std::shared_ptr<const EventList> events;
         std::shared_ptr<const AudioPlan> audio;
         int src = -1;                // MIDI-Quelle (Index) oder -1
-        bool isSource = false;
+        int out = -1;                // Gruppe, in die gemischt wird, oder -1 = Master
+        bool isSource = false;       // ihre Noten spielen eine andere Spur
+        bool isKey = false;          // eine Sidechain hört auf sie
         bool canSleep = false;       // nur eingebaute Klänge und Effekte
-        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && audio == o.audio && src == o.src; }
+        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && audio == o.audio && src == o.src && out == o.out && sends == o.sends; }
     };
     std::vector<Node> nodes;
-    std::vector<FxRT*> fxA, fxB, fxM;
-    bool chainedSources = false;     // eine Quelle hat selbst eine Quelle: nacheinander rechnen
-    void finish();                   // Quellen und Schlafmodus bestimmen
+    std::vector<std::vector<int>> stages;   // Rechenreihenfolge: jede Stufe braucht nur Signale der Stufen davor und läuft auf mehreren Kernen
+    std::vector<Insert> fxA, fxB, fxM;
+    void finish();                   // Reihenfolge und Schlafmodus bestimmen, Rückkopplungen lösen
     bool same (const Graph& o) const { return nodes == o.nodes && fxA == o.fxA && fxB == o.fxB && fxM == o.fxM; }
 };
 
@@ -196,6 +207,8 @@ private:
     bool clipsInBlock (const Graph::Node&) const;
     void renderNode (int idx);                              // Instrument, Inserts und Fader einer Spur (beliebiger Thread)
     void renderList (int* list, int num);
+    void runFx (const std::vector<Graph::Insert>&, float* L, float* R, int n);
+    void findAudible (int nt);
     void restartPool();
     void renderClick (int n);
     void notesOff (TrackRT&, int off);
@@ -212,8 +225,9 @@ private:
     std::atomic<const Graph*> live { nullptr };
     std::atomic<uint64_t> cycles { 0 };                      // ungerade, solange process() läuft
     const Graph* cur = nullptr;                              // Audio-Thread: Graph dieses Blocks
-    struct { int n = 0; double bpm = 120; bool anySolo = false, play = false; int offset = 0; Seg segs[2] {}; int nseg = 0; } job;
+    struct { int n = 0; double bpm = 120; bool play = false; int offset = 0; Seg segs[2] {}; int nseg = 0; } job;
     std::array<int, maxTracks> order {};
+    std::array<bool, maxTracks> audible {};                 // Stumm und Solo dieses Blocks, über Gruppen und FX-Kanäle hinweg
     const float* const* liveIn = nullptr; int numLiveIn = 0;
     RtPool pool; int helpers = 0;
     juce::AudioWorkgroup workgroup;
