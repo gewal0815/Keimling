@@ -67,7 +67,7 @@ struct FxSlot
     Blob pluginState;
 };
 
-enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3, Audio = 4 };
+enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3, Audio = 4, Group = 5 };
 
 struct Track
 {
@@ -82,6 +82,8 @@ struct Track
     Blob keimState;           // Zustand des Keimling-Instruments (Base64)
     int keimRev = 0;          // zählt Akkordänderungen dieser Sitzung (nicht gespeichert): daran erkennt Undo, ob der Keimling mit zurück muss
     std::string midiSrc;             // Spur-ID: deren erzeugte Noten spielen diese Spur (z. B. Keimling -> VST3)
+    std::string out;                 // Ausgang: ID einer Gruppenspur, leer = Master
+    bool takes (const Clip& c) const { return inst != Inst::Group && (inst == Inst::Audio) == c.isAudio(); }
     float vol = 0.7937f, pan = 0, sendA = 0, sendB = 0;   // vol: Faderstellung 0..1 (0.7937 = 0 dB)
     bool mute = false, solo = false, arm = false;
     int midiCh = 0;                  // 0 = Omni (folgt der Auswahl), 1..16 fester Kanal

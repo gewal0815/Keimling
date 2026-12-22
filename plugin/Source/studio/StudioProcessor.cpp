@@ -1,3 +1,4 @@
+#include <set>
 #include "StudioProcessor.h"
 #include "../Presets.h"
 #include "../PluginProcessor.h"
@@ -276,6 +277,7 @@ void StudioProcessor::sync()
         Graph::Node nd;
         nd.t = &r; nd.fx = raw (r); nd.events = r.events; nd.audio = r.audio;
         nd.src = t.midiSrc.empty() || t.midiSrc == t.id ? -1 : trackIndex (juce::String (t.midiSrc));
+        nd.out = t.out.empty() ? -1 : trackIndex (juce::String (t.out));
         g->nodes.push_back (std::move (nd));
     }
     applyFx (eng.busA, pa, trash.fx); applyFx (eng.busB, pb, trash.fx); applyFx (eng.master, pm, trash.fx);
@@ -1138,7 +1140,7 @@ juce::var StudioProcessor::trackChords (const juce::var& a)
 {
     const auto id = S (a["track"]);
     auto* t = track (id);
-    if (! t || t->inst == Inst::Drums || t->inst == Inst::Audio) return false;
+    if (! t || t->inst == Inst::Drums || t->inst == Inst::Audio || t->inst == Inst::Group) return false;
     if (auto* k = keimling (id))
     {
         captureTrack ((size_t) trackIndex (id));
@@ -1262,7 +1264,7 @@ juce::var StudioProcessor::clipOps (const juce::var& a)
         {
             Clip c;
             if (! clipFromVar (op["data"], c)) continue;
-            if (c.isAudio() != (t->inst == Inst::Audio)) continue;
+            if (! t->takes (c)) continue;
             if (! op["start"].isVoid()) c.start = std::max (0.0, D (op["start"]));
             add (*t, std::move (c));
             continue;
@@ -1304,7 +1306,7 @@ juce::var StudioProcessor::clipOps (const juce::var& a)
             continue;
         }
         auto* c = clip (*t, op["clip"]); if (! c) continue;
-        if ((dest->inst == Inst::Audio) != c->isAudio()) dest = t;        // Audio-Clips nur auf Audio-Spuren und umgekehrt
+        if (! dest->takes (*c)) dest = t;        // Audio-Clips nur auf Audio-Spuren und umgekehrt
         if (kind == "del") t->clips.erase (t->clips.begin() + (c - t->clips.data()));
         else if (kind == "dup")
         {
@@ -1559,7 +1561,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     {
         const bool on = ! eng.recording.load();
         if (on && ! proj.tracks.empty() && std::none_of (proj.tracks.begin(), proj.tracks.end(), [] (const Track& t) { return t.arm; }))
-        { proj.tracks[(size_t) proj.sel].arm = true; changed(); }        // nichts aufnahmebereit: die gewählte Spur nehmen
+        { auto& t = proj.tracks[(size_t) proj.sel]; t.arm = t.inst != Inst::Group; changed(); }        // nichts aufnahmebereit: die gewählte Spur nehmen
         if (on) startRecorders();
         eng.recording.store (on);
         if (on) eng.playing.store (true);
@@ -1591,9 +1593,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if ((int) proj.tracks.size() >= maxTracks) return false;
         edit();
         const auto kind = S (a["inst"]);
-        const Inst inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : kind == "audio" ? Inst::Audio : Inst::Synth;
+        const Inst inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : kind == "audio" ? Inst::Audio : kind == "group" ? Inst::Group : Inst::Synth;
         auto t = makeTrack (inst, S (a["name"]).isNotEmpty() ? S (a["name"]).toStdString()
-                                  : (inst == Inst::Drums ? "Drums" : inst == Inst::Plugin ? "Plugin" : inst == Inst::Keimling ? "Keimling" : inst == Inst::Audio ? "Audio" : "Synth"),
+                                  : (inst == Inst::Drums ? "Drums" : inst == Inst::Plugin ? "Plugin" : inst == Inst::Keimling ? "Keimling" : inst == Inst::Audio ? "Audio" : inst == Inst::Group ? "Gruppe" : "Synth"),
                             (int) proj.tracks.size() % kColours);
         if (inst == Inst::Plugin)
         {
@@ -1613,6 +1615,14 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         const auto id = t.id;
         proj.tracks.insert (proj.tracks.begin() + at, std::move (t));
         proj.sel = at;
+        // route: diese Spuren laufen ab jetzt in die neue Gruppe; sie selbst dorthin, wo alle vorher waren
+        if (inst == Inst::Group)
+            if (auto* ids = a["route"].getArray())
+            {
+                std::set<std::string> before;
+                for (auto& v : *ids) if (auto* r = track (S (v)); r && r->id != id) { before.insert (r->out); r->out = id; }
+                if (before.size() == 1) track (juce::String (id))->out = *before.begin();
+            }
         changed();
         auto o = okv(); set (o, "id", juce::String (id)); return o;
     }
@@ -1622,6 +1632,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         captureTrack ((size_t) i);       // damit Undo die Spur mit ihrem Klang zurückbringt
         edit();
         dropTargets ("t:" + S (a["id"]) + ".");
+        for (auto& t : proj.tracks) if (t.out == proj.tracks[(size_t) i].id) t.out = proj.tracks[(size_t) i].out;       // Gruppe weg: ihre Spuren rücken eine Ebene nach außen
         proj.tracks.erase (proj.tracks.begin() + i);
         if (proj.sel > i) --proj.sel;
         return done();
@@ -1629,7 +1640,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (name == "setInstrument")
     {
         // Instrument einer Spur wechseln; Clips, Mixer und Inserts bleiben
-        const int i = trackIndex (S (a["id"])); if (i < 0) return false;
+        const int i = trackIndex (S (a["id"])); if (i < 0 || proj.tracks[(size_t) i].inst == Inst::Group) return false;
         const auto kind = S (a["inst"]);
         std::string xml, plugName;
         if (kind == "plugin")
@@ -1683,6 +1694,15 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (name == "track")
     {
         auto* t = track (a["id"]); if (! t) return false;
+        if (! a["out"].isVoid() && S (a["out"]).isNotEmpty())
+        {
+            // Ausgang nur in eine Gruppe, und nie im Kreis
+            auto* g = track (a["out"]);
+            if (! g || g->inst != Inst::Group) return false;
+            size_t steps = 0;
+            for (auto* o = g; o; o = o->out.empty() ? nullptr : track (juce::String (o->out)))
+                if (o == t || ++steps > proj.tracks.size()) return false;
+        }
         if (! (bool) a["live"]) edit();      // live: Reglerbewegung, Undo nur am Anfang (gesture)
         if (! a["name"].isVoid()) t->name = S (a["name"]).substring (0, 60).toStdString();
         if (! a["colour"].isVoid()) t->colour = (int) a["colour"];
@@ -1692,10 +1712,11 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if (! a["sendB"].isVoid()) t->sendB = juce::jlimit (0.0f, 1.0f, (float) D (a["sendB"]));
         if (! a["mute"].isVoid()) t->mute = (bool) a["mute"];
         if (! a["solo"].isVoid()) t->solo = (bool) a["solo"];
-        if (! a["arm"].isVoid()) t->arm = (bool) a["arm"];
+        if (! a["arm"].isVoid()) t->arm = (bool) a["arm"] && t->inst != Inst::Group;
         if (! a["input"].isVoid()) t->input = juce::jlimit (0, 255, (int) a["input"]);
         if (! a["inStereo"].isVoid()) t->inStereo = (bool) a["inStereo"];
         if (! a["monitor"].isVoid()) t->monitor = (bool) a["monitor"];
+        if (! a["out"].isVoid()) t->out = S (a["out"]).toStdString();
         if (! a["midiCh"].isVoid()) t->midiCh = juce::jlimit (0, 16, (int) a["midiCh"]);
         if (! a["midiSrc"].isVoid()) t->midiSrc = S (a["midiSrc"]) == juce::String (t->id) ? std::string() : S (a["midiSrc"]).toStdString();
         if (! a["drum"].isVoid()) { const int k = (int) a["drum"]["i"]; if (k >= 0 && k < Drums::NumParams) t->drum[(size_t) k] = (float) D (a["drum"]["v"]); }
@@ -1781,7 +1802,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     // ---- Clips ----
     if (name == "addClip")
     {
-        auto* t = track (a["track"]); if (! t || t->inst == Inst::Audio) return false;
+        auto* t = track (a["track"]); if (! t || t->inst == Inst::Audio || t->inst == Inst::Group) return false;
         edit();
         Clip c; c.id = newId().toStdString(); c.start = std::max (0.0, D (a["start"])); c.len = std::max (0.25, D (a["len"], 4));
         c.name = S (a["name"]).toStdString();

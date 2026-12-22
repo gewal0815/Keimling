@@ -134,6 +134,16 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await call('seek', { beat: 4 }); await pause(100); await page.click('#bRec'); await pause(1500); await shot('7-aufnahme'); await page.click('#bStop'); await pause(900);
   c = (await proj()).tracks[1].clips; ok(c.length === 1 && Math.abs(c[0].start - 4) < .1 && c[0].len > 2 && !(await call('tick')).r, 'Aufnahme liegt als Clip auf der Spur');
   await page.mouse.click(...await at(6, 58 + 45)); await pause(300); await shot('8-audio');
+  // Gruppen: zwei Spurköpfe mit Strg wählen, Gruppe anlegen, Ausgang im Inspektor und im Mixer
+  await call('new', { demo: true }); await pause(400);
+  await page.locator('.th').nth(0).locator('.no').click(); await page.locator('.th').nth(1).locator('.no').click({ modifiers: ['Control'] });
+  await page.locator('.th').nth(1).locator('.no').click({ button: 'right' }); await page.locator('#menu div', { hasText: 'Neue Gruppe aus 2 Spuren' }).click(); await pause(400);
+  p = await proj(); const g = p.tracks[2]; ok(p.tracks.length === 3 && g.inst === 5 && p.tracks[0].out === g.id && p.tracks[1].out === g.id, 'Gruppe aus zwei gewählten Spuren');
+  ok(await page.locator('.th').nth(2).locator('button.e').count() === 0 && await page.locator('#insp .members .n').count() === 2, 'Inspektor zeigt die Spuren der Gruppe'); await shot('9-gruppe');
+  await page.locator('#insp .members .n').first().click(); await pause(200); await page.locator('#insp select[title^="Ausgang"]').selectOption(''); await pause(300);
+  ok(!(await proj()).tracks[0].out, 'Ausgang im Inspektor gewählt');
+  await key('F3'); await pause(200); await page.locator('.strip').nth(0).locator('select.out').selectOption(g.id); await pause(300);
+  ok((await proj()).tracks[0].out === g.id, 'Ausgang im Mixer gewählt'); await shot('10-mixer-gruppe'); await key('F3'); await pause(150);
   ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
   await br.close(); be.stdin.end();
   console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);

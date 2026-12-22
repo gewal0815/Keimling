@@ -325,11 +325,68 @@ static void keimlingTests()
     }
 }
 
+// Gruppenspuren: Mischweg, Solo und Stumm, Inserts, Kreise, Undo, Speichern
+static void groupTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    auto trk = [&] (const juce::String& id) -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    auto add = [&] (const char* inst, int pitch)
+    {
+        const auto id = p.command ("addTrack", args ({ { "inst", inst } }))["id"].toString();
+        if (pitch > 0)
+        {
+            const auto c = p.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 64 } }));
+            juce::Array<juce::var> ns, n { 0.0, 64.0, pitch, 0.8 }; ns.add (n);
+            p.command ("notes", args ({ { "track", id }, { "clip", juce::String (trk (id).clips[0].id) }, { "notes", ns } }));
+        }
+        return id;
+    };
+    auto set = [&] (const juce::String& id, const char* k, juce::var v) { return p.command ("track", args ({ { "id", id }, { k, v } })); };
+    const auto a = add ("synth", 57), b = add ("synth", 69);
+    p.command ("transport", args ({ { "loop", false } }));
+    auto level = [&] { p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 0.4); p.command ("play", {}); render (p, 1.0); return render (p, 0.5).rms; };
+    const double both = level();
+    set (b, "mute", true); const double onlyA = level(); set (b, "mute", false);
+
+    juce::Array<juce::var> ids { a, b };
+    const auto g = p.command ("addTrack", args ({ { "inst", "group" }, { "route", ids } }))["id"].toString();
+    CHECK (trk (g).inst == Inst::Group && trk (a).out == g.toStdString() && trk (b).out == g.toStdString() && trk (g).out.empty(), "neue Gruppe nimmt die gewählten Spuren auf");
+    CHECK (std::abs (level() / both - 1) < 0.1, "Gruppe auf 0 dB klingt wie ohne Gruppe");
+    set (g, "vol", 0.63); const double half = level(); set (g, "vol", 0.7937);
+    CHECK (std::abs (half / both - 0.5) < 0.06, "Fader der Gruppe regelt alle Spuren");
+    set (g, "mute", true); CHECK (level() < 1e-5, "Stumm auf der Gruppe"); set (g, "mute", false);
+    set (a, "solo", true); CHECK (std::abs (level() / onlyA - 1) < 0.1, "Solo einer Spur in der Gruppe"); set (a, "solo", false);
+    const auto c = add ("synth", 64);
+    set (g, "solo", true); CHECK (std::abs (level() / both - 1) < 0.1, "Solo der Gruppe spielt ihre Spuren und sonst nichts"); set (g, "solo", false);
+
+    const auto outer = p.command ("addTrack", args ({ { "inst", "group" } }))["id"].toString();
+    CHECK ((int) set (g, "out", outer)["v"] > 0 && trk (g).out == outer.toStdString(), "Gruppe in Gruppe");
+    CHECK (! (bool) set (outer, "out", g) && ! (bool) set (g, "out", g) && ! (bool) set (a, "out", b) && trk (outer).out.empty(), "kein Kreis, keine Spur als Ausgang");
+    set (c, "mute", true); set (outer, "vol", 0.63); CHECK (std::abs (level() / both - 0.5) < 0.06, "zwei Gruppen hintereinander"); set (outer, "vol", 0.7937);
+    trk (outer).out = g.toStdString(); p.command ("transport", args ({ { "loop", false } }));       // beschädigtes Projekt mit Kreis
+    CHECK (std::isfinite (level()), "ein Kreis im Projekt wird gelöst"); trk (outer).out.clear(); p.command ("transport", args ({ { "loop", false } }));
+
+    CHECK (! (bool) p.command ("addClip", args ({ { "track", g }, { "start", 0 } })) && ! (bool) p.command ("setInstrument", args ({ { "id", g }, { "inst", "synth" } })), "Gruppen haben keine Clips und kein Instrument");
+    {
+        auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256); q.applyProjectVar (p.projectVar());
+        bool ok = q.project().tracks.size() == p.project().tracks.size();
+        for (size_t i = 0; ok && i < q.project().tracks.size(); ++i) ok = q.project().tracks[i].out == p.project().tracks[i].out && q.project().tracks[i].inst == p.project().tracks[i].inst;
+        CHECK (ok, "Gruppen gespeichert und geladen");
+    }
+    p.command ("delTrack", args ({ { "id", g } }));
+    CHECK (trk (a).out == outer.toStdString() && std::abs (level() / both - 1) < 0.1, "Gruppe gelöscht: Spuren laufen eine Ebene weiter außen");
+    p.command ("undo", {});
+    CHECK (trk (a).out == g.toStdString() && std::abs (level() / both - 1) < 0.1, "Undo bringt die Gruppe zurück");
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);       // auch bei einem Absturz ist zu sehen, wie weit der Test kam
     juce::SystemStats::setApplicationCrashHandler ([] (void*) { std::printf ("ABSTURZ\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8()); });
     juce::ScopedJuceInitialiser_GUI gui;
+    groupTests();
     keimlingTests();
     audioClipTests();
 

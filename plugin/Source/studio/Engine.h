@@ -84,6 +84,7 @@ struct TrackRT : ChannelRT
     std::vector<float> env, wetL, wetR;
     float costUs = 0;                                   // gemittelte Rechenzeit
     bool asleep = false;
+    bool fed = false;                                   // Gruppe: in diesem Block kam ein Signal an
     void prepare (double sr, int block);
 private:
     juce::SpinLock patchLock;
@@ -103,14 +104,16 @@ struct Graph
         std::shared_ptr<const EventList> events;
         std::shared_ptr<const AudioPlan> audio;
         int src = -1;                // MIDI-Quelle (Index) oder -1
+        int out = -1;                // Gruppe, in die gemischt wird, oder -1 = Master
         bool isSource = false;
         bool canSleep = false;       // nur eingebaute Klänge und Effekte
-        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && audio == o.audio && src == o.src; }
+        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && audio == o.audio && src == o.src && out == o.out; }
     };
     std::vector<Node> nodes;
+    std::vector<int> groups;         // Gruppen in Rechenreihenfolge: innere vor äußeren
     std::vector<FxRT*> fxA, fxB, fxM;
     bool chainedSources = false;     // eine Quelle hat selbst eine Quelle: nacheinander rechnen
-    void finish();                   // Quellen und Schlafmodus bestimmen
+    void finish();                   // Quellen, Gruppen und Schlafmodus bestimmen, Rückkopplungen lösen
     bool same (const Graph& o) const { return nodes == o.nodes && fxA == o.fxA && fxB == o.fxB && fxM == o.fxM; }
 };
 
@@ -214,6 +217,7 @@ private:
     const Graph* cur = nullptr;                              // Audio-Thread: Graph dieses Blocks
     struct { int n = 0; double bpm = 120; bool anySolo = false, play = false; int offset = 0; Seg segs[2] {}; int nseg = 0; } job;
     std::array<int, maxTracks> order {};
+    std::array<bool, maxTracks> audible {};                 // Stumm und Solo dieses Blocks, über Gruppen hinweg
     const float* const* liveIn = nullptr; int numLiveIn = 0;
     RtPool pool; int helpers = 0;
     juce::AudioWorkgroup workgroup;

@@ -130,6 +130,7 @@ button.e.on{background:var(--sel);border-color:var(--sel);color:#221c05}
 textarea{width:100%;height:100px;padding:6px;font:11px ui-monospace,Consolas,monospace;user-select:text}
 #mixer .box{width:96vw;height:86vh;max-height:none;grid-template-rows:auto minmax(0,1fr)}
 #strips{display:flex;gap:6px;overflow-x:auto;min-height:0;padding-bottom:6px}
+.inout{width:100%}.inout .out{width:100%;margin-top:4px;font-size:11px}.members{display:flex;flex-direction:column;gap:3px}.members .n{text-align:left}
 .strip{flex:none;width:136px;background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:6px;display:grid;grid-template-rows:auto auto auto auto auto minmax(110px,1fr) auto auto;gap:4px;justify-items:center}
 .strip.sel{border-color:var(--moss)}
 .strip .nm{font-weight:600;width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:4px solid var(--c);padding-top:3px}
@@ -265,8 +266,18 @@ const snapV=()=>+$('snap').value;
 const audioIns=()=>(tickD.au&&tickD.au.in)||[];
 const audioLabel=t=>'Eingang '+(t.input+1)+(t.inStereo?'/'+(t.input+2):'')+(t.monitor?' · hörbar':'');
 const snapB=b=>snapOn?Math.round(b/snapV())*snapV():b;
-const INST={0:'Synth',1:'Drums',2:'VST3',3:'Keimling',4:'Audio'};
-const instName=t=>t.inst===2?(t.pluginName||'VST3'):t.inst===0?'Synth · '+t.preset:t.inst===4?audioLabel(t):INST[t.inst]||'Spur';
+const INST={0:'Synth',1:'Drums',2:'VST3',3:'Keimling',4:'Audio',5:'Gruppe'};
+const instName=t=>t.inst===2?(t.pluginName||'VST3'):t.inst===0?'Synth · '+t.preset:t.inst===4?audioLabel(t):t.inst===5?'Gruppe · '+(n=>n===1?'1 Spur':n+' Spuren')(membersOf(t).length):INST[t.inst]||'Spur';
+// Gruppen: was hineinläuft, wohin eine Spur laufen darf (nie im Kreis), neue Gruppe aus den gewählten Spuren
+const membersOf=g=>P.tracks.filter(o=>o.out===g.id);
+const inside=(t,g)=>{for(let o=g,n=0;o&&n<65;o=trackById(o.out||''),n++)if(o.id===t.id)return true;return false};
+const outsFor=t=>P.tracks.filter(g=>g.inst===5&&!inside(t,g));
+const setOut=(t,out)=>cmd('track',{id:t.id,out});
+let tsel=new Set();
+async function newGroup(t){const ids=tsel.has(t.id)&&tsel.size>1?[...tsel].filter(trackById):[t.id];const last=Math.max(...ids.map(id=>P.tracks.findIndex(o=>o.id===id)));
+const r=await cmd('addTrack',{inst:'group',route:ids,at:last+1});tsel=new Set();if(r)toast(ids.length>1?ids.length+' Spuren laufen in die neue Gruppe':'„'+t.name+'“ läuft in die neue Gruppe')}
+function outSelect(t){const s=el('select');s.title='Ausgang: wohin diese Spur läuft';s.setAttribute('aria-label','Ausgang von '+t.name);s.append(new Option('→ Master',''),...outsFor(t).map(g=>new Option('→ '+g.name,g.id)),new Option('Neue Gruppe …','+'));s.value=t.out||'';
+s.onchange=()=>{if(s.value==='+')newGroup(t);else setOut(t,s.value)};return s}
 const instLabel=t=>instName(t)+(t.midiSrc&&trackById(t.midiSrc)?' ← '+trackById(t.midiSrc).name:'');
 const dbText=v=>{const g=v*v*v*2;const d=20*Math.log10(g);return g<=0.0001?'-∞':(Math.abs(d)<0.05?'0.0':d.toFixed(1))+' dB'};
 const panText=v=>{const p=Math.round(v*100);return p===0?'Mitte':p<0?'L'+(-p):'R'+p};
@@ -301,9 +312,10 @@ const trackRow=i=>rows.find(r=>r.k==='t'&&r.i===i);
 /* ================= Der e-Knopf und die Ansichten ================= */
 const wins=new Map();
 const isOpen=key=>wins.has(key)||(tickD.open||[]).includes(key);
+const viewBtn=(t,title)=>t.inst===5?'':eBtn(t.id,title,()=>openTrackView(t));
 function eBtn(key,title,fn){const b=el('button','e'+(isOpen(key)?' on':''),'e');b.dataset.ekey=key;b.title=title;b.setAttribute('aria-label',title);b.onclick=ev=>{ev.stopPropagation();fn()};b.ondblclick=ev=>ev.stopPropagation();return b}
 function markOpen(){document.querySelectorAll('[data-ekey]').forEach(b=>b.classList.toggle('on',isOpen(b.dataset.ekey)))}
-async function openTrackView(t,keep){selectTrack(t.id);
+async function openTrackView(t,keep){selectTrack(t.id);if(t.inst===5){showTab('ins');return}
 if(t.inst===2||t.inst===3){const r=await call('openView',{id:t.id,keep:!!keep});if(!r)toast('„'+instName(t)+'“ ist nicht geladen. Über den Instrument-Namen neu wählen.');return}
 if(keep&&wins.has(t.id))return;
 toggleWin(t.id,()=>{const x=trackById(t.id);return x&&(x.inst<2||x.inst===4)?x.name+' · '+INST[x.inst]:null},b=>renderInst(b,trackById(t.id),true),760)}
@@ -336,12 +348,12 @@ $('pickF').oninput=()=>{pk.cur=0;renderPick()};
 $('pickF').onkeydown=e=>{if(!pk)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pk.cur+=e.key==='ArrowDown'?1:-1;renderPick()}else if(e.key==='Enter'){const it=pickList()[pk.cur];if(it)choose(it)}};
 $('pickScan').onclick=()=>{call('scan',{});toast('Plugin-Suche läuft …')};
 const instItems=()=>[{g:'Keimling und eingebaute Instrumente',name:'Keimling',sub:'Akkorde, Phasen und Klang-DNA',a:{inst:'keimling'}},
-{g:'Keimling und eingebaute Instrumente',name:'Synth',sub:'66 Regler, Presets',a:{inst:'synth'}},{g:'Keimling und eingebaute Instrumente',name:'Drums',sub:'Schlagzeug auf GM-Noten',a:{inst:'drums'}},{g:'Audio',name:'Audio-Spur',sub:'Mikrofon oder Instrument aufnehmen, Audiodateien importieren',a:{inst:'audio',arm:true}},
+{g:'Keimling und eingebaute Instrumente',name:'Synth',sub:'66 Regler, Presets',a:{inst:'synth'}},{g:'Keimling und eingebaute Instrumente',name:'Drums',sub:'Schlagzeug auf GM-Noten',a:{inst:'drums'}},{g:'Audio',name:'Audio-Spur',sub:'Mikrofon oder Instrument aufnehmen, Audiodateien importieren',a:{inst:'audio',arm:true}},{g:'Mischen',name:'Gruppe',sub:'Mehrere Spuren mit einem Fader und gemeinsamen Effekten',a:{inst:'group'}},
 ...(window._plugs||[]).filter(p=>p.instrument).map(p=>({g:'VST3-Instrumente',name:p.name,sub:p.vendor,a:{inst:'plugin',pluginId:p.id}}))];
 const fxItems=()=>[...META.fx.map(f=>({g:'Eingebaute Effekte',name:f.name,a:{kind:f.id}})),...(window._plugs||[]).filter(p=>!p.instrument).map(p=>({g:'VST3-Effekte',name:p.name,sub:p.vendor,a:{kind:'plugin',pluginId:p.id}}))];
 function addTrackDialog(){pick('Spur hinzufügen: Instrument wählen',instItems,async it=>{const r=await cmd('addTrack',Object.assign({at:P.tracks.length?P.sel+1:0},it.a));
 if(!r){toast('„'+it.name+'“ konnte nicht geladen werden');return}const t=trackById(r.id);if(t)openTrackView(t,true);const row=trackRow(P.sel);if(row)$('scrollY').scrollTop=Math.max(0,row.y+row.h-$('scrollY').clientHeight+20)},{scan:true})}
-function changeInst(t){pick('Instrument für „'+t.name+'“',instItems,async it=>{closeWin(t.id);const r=await cmd('setInstrument',Object.assign({id:t.id},it.a));if(r){const x=trackById(t.id);if(x)openTrackView(x,true)}else toast('„'+it.name+'“ konnte nicht geladen werden')},{scan:true})}
+function changeInst(t){if(t.inst===5){selectTrack(t.id);return}pick('Instrument für „'+t.name+'“',()=>instItems().filter(i=>i.a.inst!=='group'),async it=>{closeWin(t.id);const r=await cmd('setInstrument',Object.assign({id:t.id},it.a));if(r){const x=trackById(t.id);if(x)openTrackView(x,true)}else toast('„'+it.name+'“ konnte nicht geladen werden')},{scan:true})}
 function addFx(target,at){pick('Effekt für „'+chName(target)+'“',fxItems,async it=>{const n=fxListFor(target).length;const r=await cmd('addFx',Object.assign({target},at!=null?{at}:{},it.a));if(r)openFxView(target,at!=null?at:n);else toast('Nicht möglich (höchstens 8 Inserts)')},{scan:true})}
 
 /* Inserts als Liste: An/Aus, Name, e (Inspektor und Mixer) */
@@ -366,7 +378,10 @@ if(!t){I.append(el('div','mut','Keine Spur gewählt.'));const b=el('button','pri
 const sec=(h,...c)=>{const s=el('section');if(h)s.append(el('h5','',h));s.append(...c);I.append(s);return s};
 const nm=el('input','txt');nm.type='text';nm.value=t.name;nm.setAttribute('aria-label','Spurname');nm.style.fontWeight='600';nm.style.borderLeft='5px solid '+COLS[t.colour%12];nm.onchange=()=>cmd('track',{id:t.id,name:nm.value});nm.onkeydown=e=>{if(e.key==='Enter')nm.blur()};
 const ms=el('div','row ms');ms.append(...msr(t));sec('',nm,ms);
-const ir=el('div','sl');const ib=el('button','n',instName(t));ib.title='Instrument wechseln';ib.onclick=()=>changeInst(t);ir.append(ib,eBtn(t.id,'Ansicht von '+instName(t)+' öffnen',()=>openTrackView(t)));sec('Instrument',ir);
+const ir=el('div','sl');const ib=el('button','n',instName(t));ib.title='Instrument wechseln';ib.onclick=()=>changeInst(t);ir.append(ib,viewBtn(t,'Ansicht von '+instName(t)+' öffnen'));if(t.inst!==5)sec('Instrument',ir);
+else{const ms=membersOf(t),l=el('div','members');ms.forEach(o=>{const b=el('button','n',o.name);b.style.borderLeft='4px solid '+COLS[o.colour%12];b.title='Spur auswählen';b.onclick=()=>selectTrack(o.id);l.append(b)});
+if(!ms.length)l.append(el('div','mut','Noch leer. Bei einer Spur unter „Ausgang“ diese Gruppe wählen.'));sec('Spuren in der Gruppe',l)}
+sec('Ausgang',outSelect(t));
 const slide=(label,val,def,min,fmt,key)=>{const l=el('label','lv');const i=el('input');i.type='range';i.min=min;i.max=1;i.step=.001;i.value=val;const v=el('span','',fmt(val));i.onpointerdown=()=>{dragging=true;cmd('gesture',{},{pull:false})};
 i.oninput=()=>{t[key]=+i.value;v.textContent=fmt(+i.value);live('track',{id:t.id,[key]:+i.value},t.id+key)};const end=()=>{if(dragging){dragging=false;setTimeout(pull,80)}};i.onpointerup=end;i.onpointercancel=end;i.ondblclick=()=>cmd('track',{id:t.id,[key]:def});
 i.oncontextmenu=e=>{e.preventDefault();learnMenu(`t:${t.id}.${key}`,e.clientX,e.clientY)};
@@ -377,27 +392,27 @@ sec('Inserts',slotList('t:'+t.id,2));
 sec('Sends',slide('Hall',t.sendA,0,0,dbText,'sendA'),slide('Delay',t.sendB,0,0,dbText,'sendB'));
 if(t.inst===4){const ins=audioIns(),si=el('select');si.title='Eingang des Audiogeräts';for(let i=0;i<Math.max(ins.length,2,t.input+1);i++)si.append(new Option((i+1)+(ins[i]?' · '+ins[i]:''),i));si.value=t.input;si.onchange=()=>cmd('track',{id:t.id,input:+si.value});
 const tg=(n,k,h)=>{const b=el('button',t[k]?'on':'',n);b.title=h;b.onclick=()=>cmd('track',{id:t.id,[k]:!t[k]});return b},rw=el('div','row');rw.append(tg('Stereo','inStereo','Zwei Eingänge als Stereopaar'),tg('Mithören','monitor','Eingang durch Effekte und Mixer hören'));sec('Audio-Eingang',si,rw)}
-else{const s1=el('select');s1.title='MIDI-Eingang';s1.append(new Option('Alle Kanäle (gewählte Spur)',0),...Array.from({length:16},(_,k)=>new Option('Kanal '+(k+1),k+1)));s1.value=t.midiCh;s1.onchange=()=>cmd('track',{id:t.id,midiCh:+s1.value});
+else if(t.inst!==5){const s1=el('select');s1.title='MIDI-Eingang';s1.append(new Option('Alle Kanäle (gewählte Spur)',0),...Array.from({length:16},(_,k)=>new Option('Kanal '+(k+1),k+1)));s1.value=t.midiCh;s1.onchange=()=>cmd('track',{id:t.id,midiCh:+s1.value});
 const s2=el('select');s2.title='Noten einer anderen Spur spielen diese Spur';s2.append(new Option('Keine andere Spur',''),...P.tracks.filter(o=>o.id!==t.id&&(o.inst===3||o.inst===2)).map(o=>new Option('Noten von '+o.name,o.id)));s2.value=t.midiSrc||'';s2.onchange=()=>cmd('track',{id:t.id,midiSrc:s2.value});
 sec('MIDI-Eingang',s1,s2);}
 const own='t:'+t.id,ab=el('button',autoOpen.has(own)?'on':'','Automation '+(autoOpen.has(own)?'ausblenden':'anzeigen'));ab.onclick=()=>toggleAuto(own);sec('Automation',ab);I.scrollTop=st}
 function msr(t){const mk=(txt,cls,on,key,title)=>{const x=el('button',cls+(on?' on':''),txt);x.title=title;x.onclick=e=>{e.stopPropagation();cmd('track',{id:t.id,[key]:!on})};return x};
-return[mk('M','m',t.mute,'mute','Stumm (M)'),mk('S','s',t.solo,'solo','Solo (S)'),mk('●','rec',t.arm,'arm','Aufnahmebereit (R)')]}
+return[mk('M','m',t.mute,'mute','Stumm (M)'),mk('S','s',t.solo,'solo','Solo (S)'),t.inst===5?'':mk('●','rec',t.arm,'arm','Aufnahmebereit (R)')]}
 
 /* ================= Spurköpfe ================= */
 function renderHeads(){const H=$('heads');H.innerHTML='';
 rows.forEach(r=>{if(r.k==='a'){H.append(autoHead(r));return}const t=r.t,i=r.i;
-const d=el('div','th'+(i===P.sel?' sel':''));d.style.height=r.h+'px';d.dataset.i=i;const c=el('div','col');c.style.background=COLS[t.colour%12];
+const d=el('div','th'+(i===P.sel||tsel.has(t.id)?' sel':''));d.style.height=r.h+'px';d.dataset.i=i;const c=el('div','col');c.style.background=COLS[t.colour%12];
 const b=el('div','body');const r1=el('div','r1'),r2=el('div','r2');const nm=el('div','nm',t.name);nm.title=t.name+' (Doppelklick: umbenennen)';nm.ondblclick=e=>{e.stopPropagation();rename(t)};
-r1.append(nm,...msr(t),eBtn(t.id,'Ansicht öffnen: '+instName(t)+' (E)',()=>openTrackView(t)));
+r1.append(nm,...msr(t),viewBtn(t,'Ansicht öffnen: '+instName(t)+' (E)'));
 const sl=el('button','slot',instLabel(t));sl.title='Instrument wechseln: '+instLabel(t);sl.onclick=e=>{e.stopPropagation();changeInst(t)};
 const own='t:'+t.id,au=el('button',autoOpen.has(own)?'on':'','A');au.title='Automation anzeigen'+(lanesOf(own).length?' ('+lanesOf(own).length+')':'');if(lanesOf(own).length&&!autoOpen.has(own))au.style.color='var(--sel)';au.onclick=e=>{e.stopPropagation();toggleAuto(own)};
 const more=el('button','','⋯');more.title='Spur-Menü';more.onclick=e=>{e.stopPropagation();trackMenu(t,e.clientX,e.clientY)};r2.append(sl,au,more);
 b.append(r1);if(r.h>=50)b.append(r2);const cv=el('canvas','mtr');cv.dataset.meter='t'+i;const rz=el('div','rz');rz.title='Spurhöhe ziehen';
 rz.onpointerdown=e=>{e.stopPropagation();rz.setPointerCapture(e.pointerId);const y=e.clientY,h=r.h;rz.onpointermove=m=>{trackH.set(t.id,clamp(h+m.clientY-y,28,240));layout();d.style.height=trackH.get(t.id)+'px';drawLanes()};rz.onpointerup=()=>{rz.onpointermove=null;renderHeads()}};
 d.append(c,el('div','no',i+1),b,cv,rz);
-d.onclick=()=>selectTrack(t.id);d.ondblclick=()=>openTrackView(t);
-d.oncontextmenu=e=>{e.preventDefault();selectTrack(t.id);trackMenu(t,e.clientX,e.clientY)};
+d.onclick=e=>{if(e.ctrlKey||e.metaKey){if(!tsel.size&&selTrack())tsel.add(selTrack().id);tsel.has(t.id)?tsel.delete(t.id):tsel.add(t.id);renderHeads();return}if(tsel.size){tsel=new Set();renderHeads()}selectTrack(t.id)};d.ondblclick=()=>openTrackView(t);
+d.oncontextmenu=e=>{e.preventDefault();if(!tsel.has(t.id)){tsel=new Set();selectTrack(t.id)}trackMenu(t,e.clientX,e.clientY)};
 // Spur am Kopf ziehen: Reihenfolge ändern
 d.onpointerdown=e=>{if(e.button||e.target.closest('button,.rz'))return;const y0=e.clientY;let to=null;
 const mv=m=>{if(to==null&&Math.abs(m.clientY-y0)<8)return;document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'));const o=document.elementFromPoint(d.getBoundingClientRect().left+40,m.clientY);const h=o&&o.closest('.th');if(h){to=+h.dataset.i;if(to!==i)h.classList.add('drop')}else if(to==null)to=i};
@@ -408,7 +423,8 @@ const add=el('div');add.style.cssText='height:90px;padding:9px';const b=el('butt
 async function dice(t){const r=await cmd('chords',{track:t.id});toast(r?'Neue Akkorde in „'+t.name+'“':'Nicht möglich')}
 function rename(t){promptBox('Spurname',t.name,v=>cmd('track',{id:t.id,name:v}))}
 function trackMenu(t,x,y){const sub=items=>()=>setTimeout(()=>menu(x,y,items),0);
-menu(x,y,[['Ansicht öffnen (E)',()=>openTrackView(t,true)],...(t.inst===3?[['Akkorde würfeln',()=>dice(t)]]:[]),['Instrument wechseln …',()=>changeInst(t)],['Insert-Effekt hinzufügen …',()=>addFx('t:'+t.id)],['Automation ein-/ausblenden',()=>toggleAuto('t:'+t.id)],
+menu(x,y,[...(t.inst===5?[]:[['Ansicht öffnen (E)',()=>openTrackView(t,true)]]),...(t.inst===3?[['Akkorde würfeln',()=>dice(t)]]:[]),...(t.inst===5?[]:[['Instrument wechseln …',()=>changeInst(t)]]),
+['Ausgang ▸',sub([[(t.out?'':'✓ ')+'Master',()=>setOut(t,'')],...outsFor(t).map(g=>[(t.out===g.id?'✓ ':'')+g.name,()=>setOut(t,g.id)])])],[tsel.has(t.id)&&tsel.size>1?'Neue Gruppe aus '+tsel.size+' Spuren':'Neue Gruppe für diese Spur',()=>newGroup(t)],['Insert-Effekt hinzufügen …',()=>addFx('t:'+t.id)],['Automation ein-/ausblenden',()=>toggleAuto('t:'+t.id)],
 ['Farbe ▸',sub(COLS.map((c,i)=>[`<span style="color:${c}">■</span> Farbe ${i+1}`,()=>cmd('track',{id:t.id,colour:i}),true]))],
 ['Umbenennen',()=>rename(t)],['Duplizieren',()=>cmd('dupTrack',{id:t.id})],['Alle Clips der Spur auswählen',()=>{sel=new Set(t.clips.map(c=>c.id));drawLanes()}],
 ['Spur löschen',()=>{closeWin(t.id);closeFxWins('t:'+t.id);cmd('delTrack',{id:t.id})}]])}
@@ -490,6 +506,7 @@ for(let b=Math.floor(scrollX);bx(b)<w;b+=sub){const X=bx(b);x.fillStyle=b%4===0?
 if(P.loop){x.fillStyle='rgba(124,207,138,.05)';x.fillRect(bx(P.loopStart),0,(P.loopEnd-P.loopStart)*ppb,h)}
 const moving=g&&g.kind==='move'&&g.moved&&!g.copy,sizing=g&&(g.kind==='len'||g.kind==='trim')&&g.moved;
 rows.forEach(r=>{if(r.k==='a'){drawAuto(x,w,r);return}const t=r.t;
+if(t.inst===5){x.fillStyle=COLS[t.colour%12]+'14';x.fillRect(0,r.y+3,w,r.h-7);x.fillStyle=COLS[t.colour%12];x.font='12px system-ui';x.fillText(membersOf(t).map(o=>o.name).join(' · ')||'Leere Gruppe: bei einer Spur als Ausgang wählen',10,r.y+r.h/2+4)}
 if(t.inst===3&&!t.clips.length){x.fillStyle=COLS[t.colour%12]+'1c';x.fillRect(0,r.y+3,w,r.h-7);x.fillStyle=COLS[t.colour%12];x.font='12px system-ui';x.fillText('Leere Keimling-Spur: Rechtsklick, dann „Akkorde würfeln“',10,r.y+r.h/2+4)}
 t.clips.forEach(cl=>{const on=sel.has(cl.id);if(moving&&on)return;if(sizing&&on){const e=cl.start+cl.len;if(g.kind==='len')drawClip(x,w,t,cl,r,cl.start,Math.max(.0625,cl.len+g.d),0,true);else{const s=clamp(cl.start+g.d,0,e-.0625);drawClip(x,w,t,cl,r,s,e-s,cl.start-s,true)}}else drawClip(x,w,t,cl,r,cl.start,cl.len,0)});
 if(!autoOpen.has('t:'+t.id))lanesOf('t:'+t.id).forEach(l=>{if(l.on&&l.pts.length)curve(x,w,l,r,'rgba(255,209,102,.55)',1)})});
@@ -515,7 +532,7 @@ if(Y>=y0-1&&Y<y0+9){if(X>=xi-2&&X<=xi+9)o.edge='fi';else if(X>=xo-2&&X<=xo+9)o.e
 if(!o.edge&&Math.abs(Y-gainY(c.gain,y0,h))<4)o.edge='g'}break}}
 return o}
 let drag=null;
-const L=$('lanes'),fitsT=(t,c)=>t&&(t.inst===4)===!!c.file;
+const L=$('lanes'),fitsT=(t,c)=>t&&t.inst!==5&&(t.inst===4)===!!c.file;
 L.addEventListener('pointerdown',e=>{if(!P||e.button!==0)return;zone='arr';const h=laneHit(e);if(!h.row){if(!e.shiftKey)sel.clear();drag={kind:'band',b0:h.b,Y0:h.Y,X:h.X,Y:h.Y,base:new Set(sel)};L.setPointerCapture(e.pointerId);drawLanes();return}
 if(h.row.k==='a'){autoDown(e,h);return}
 if(h.ti!==P.sel){P.sel=h.ti;cmd('select',{id:h.t.id},{pull:false});renderHeads();renderInspector();if(tab!=='edit')renderPane()}
@@ -529,7 +546,7 @@ if(h.edge==='fi'||h.edge==='fo'||h.edge==='g'){if(tool!=='sel')return;const k={f
 const was=sel.has(h.c.id);if(!was)sel=new Set([h.c.id]);
 drag={kind:h.edge==='r'?'len':h.edge==='l'?'trim':'move',c:h.c,b0:h.b,ti:h.ti,d:0,dt:0,items:selClips(),copy:e.altKey,moved:false,was};L.setPointerCapture(e.pointerId);dragging=true;drawLanes();return}
 if(!e.shiftKey)sel.clear();
-if(tool==='draw'&&h.t.inst!==4){const s=Math.floor(h.b/snapV())*snapV();drag={kind:'new',t:h.t,s,e:s+Math.max(snapV(),1),ti:h.ti}}
+if(tool==='draw'&&h.t.inst<4){const s=Math.floor(h.b/snapV())*snapV();drag={kind:'new',t:h.t,s,e:s+Math.max(snapV(),1),ti:h.ti}}
 else drag={kind:'band',b0:h.b,Y0:h.Y,X:h.X,Y:h.Y,base:new Set(sel)};
 L.setPointerCapture(e.pointerId);drawLanes()});
 L.addEventListener('pointermove',e=>{if(!P)return;if(!drag){const h=laneHit(e);L.style.cursor=h.row&&h.row.k==='a'?(h.pt>=0?'grab':'crosshair'):h.c?(tool==='sel'||tool==='draw'?(h.edge==='g'?'ns-resize':h.edge?'ew-resize':'grab'):'pointer'):tool==='draw'?'crosshair':'default';return}
@@ -563,11 +580,11 @@ L.addEventListener('pointerup',laneUp);
 L.addEventListener('pointercancel',()=>{drag=null;dragging=false;pull()});
 L.addEventListener('dblclick',async e=>{const h=laneHit(e);if(!h.row){addTrackDialog();return}if(!h.t||tool!=='sel')return;
 if(h.c){if(!h.c.file)openEditor(h.t.id,h.c.id);return}
-if(h.t.inst===4){chooseAudio(h.t.id,snapB(h.b));return}
+if(h.t.inst===4){chooseAudio(h.t.id,snapB(h.b));return}if(h.t.inst===5)return;
 const s=Math.floor(h.b/4)*4;const r=await cmd('addClip',{track:h.t.id,start:s,len:4});if(r&&r.id)openEditor(h.t.id,r.id)});
 L.addEventListener('contextmenu',e=>{e.preventDefault();const h=laneHit(e);if(h.row&&h.row.k==='a'){const l=h.row.l;if(h.pt>=0){l.pts.splice(h.pt,1);cmd('autoSet',{target:l.target,pts:l.pts});return}
 menu(e.clientX,e.clientY,[['Weiteren Parameter automatisieren …',()=>autoPick(h.row.own)],[l.on?'Automation ausschalten':'Automation einschalten',()=>cmd('autoSet',{target:l.target,on:!l.on})],['Alle Punkte löschen',()=>cmd('autoSet',{target:l.target,pts:[]})],['Automation entfernen',()=>cmd('autoRemove',{target:l.target})]]);return}
-if(!h.c){menu(e.clientX,e.clientY,[...(h.t&&h.t.inst===4?[['Audio hier importieren …',()=>chooseAudio(h.t.id,snapB(h.b))]]:[]),...(h.t&&h.t.inst===3?[['Akkorde würfeln',()=>dice(h.t)]]:[]),...(h.t&&h.t.inst!==4?[['Neuer Clip hier',async()=>{const r=await cmd('addClip',{track:h.t.id,start:Math.floor(h.b/4)*4,len:4});if(r&&r.id)openEditor(h.t.id,r.id)}],...(h.t.inst===0||h.t.inst===2?[['Akkorde hier erzeugen …',()=>{chordSet.start=Math.floor(h.b/4)*4;showTab('chords')}]]:[])]:[]),...(clipB?[['Einfügen (Strg+V)',paste]]:[]),...(!h.t||h.t.inst!==4?[['Audio importieren …',()=>chooseAudio('',Math.max(0,snapB(h.b)))]]:[]),['Spur hinzufügen … (T)',addTrackDialog]]);return}
+if(!h.c){menu(e.clientX,e.clientY,[...(h.t&&h.t.inst===4?[['Audio hier importieren …',()=>chooseAudio(h.t.id,snapB(h.b))]]:[]),...(h.t&&h.t.inst===3?[['Akkorde würfeln',()=>dice(h.t)]]:[]),...(h.t&&h.t.inst<4?[['Neuer Clip hier',async()=>{const r=await cmd('addClip',{track:h.t.id,start:Math.floor(h.b/4)*4,len:4});if(r&&r.id)openEditor(h.t.id,r.id)}],...(h.t.inst===0||h.t.inst===2?[['Akkorde hier erzeugen …',()=>{chordSet.start=Math.floor(h.b/4)*4;showTab('chords')}]]:[])]:[]),...(clipB?[['Einfügen (Strg+V)',paste]]:[]),...(!h.t||h.t.inst!==4?[['Audio importieren …',()=>chooseAudio('',Math.max(0,snapB(h.b)))]]:[]),['Spur hinzufügen … (T)',addTrackDialog]]);return}
 if(!sel.has(h.c.id))sel=new Set([h.c.id]);selectTrack(h.t.id);drawLanes();const t=h.t,c=h.c,n=sel.size;
 const takes=c.file?t.clips.filter(k=>k!==c&&k.file===c.file&&k.start<c.start+c.len-.01&&k.start+k.len>c.start+.01):[];
 menu(e.clientX,e.clientY,[...(c.file?[['Lautstärke …',()=>promptBox('Clip-Lautstärke in dB',(20*Math.log10(Math.max(c.gain,.001))).toFixed(1),v=>{const d=parseFloat(String(v).replace(',','.'));if(isFinite(d))ops(selClips().filter(i=>i.c.file).map(i=>({op:'set',track:i.t.id,clip:i.c.id,gain:Math.pow(10,clamp(d,-60,12)/20)})))})],
@@ -757,6 +774,7 @@ s.append(ks);pane.append(s)})}
 else if(t.inst===1){pane.append(head);const ks=el('div','knobs');META.drum.forEach((n,i)=>ks.append(knob({label:n,norm:t.drum[i],def:i===4?.8:.5,fmt:v=>Math.round(v*100)+' %',target:`t:${t.id}.drum.${i}`,
 gesture:()=>cmd('gesture',{},{pull:false}),set:(v,lv)=>{t.drum[i]=v;live('track',{id:t.id,drum:{i,v}},'d'+i)}})));pane.append(ks);
 pane.append(el('div','mut','Noten: 36 Kick · 37 Rimshot · 38 Snare · 39 Clap · 42 Hi-Hat zu · 44 Pedal · 46 Hi-Hat offen · 41–50 Toms · 49/57 Crash · 51 Ride · 56 Cowbell'))}
+else if(t.inst===5){head.append(el('span','mut','Eine Gruppe hat kein Instrument. Ihre Effekte stehen unter „Inserts“.'));pane.append(head)}
 else if(t.inst===4){pane.append(head);const ins=audioIns(),sel=el('select');
 for(let i=0;i<Math.max(ins.length,2,t.input+1);i++)sel.append(new Option((i+1)+(ins[i]?' · '+ins[i]:''),i));sel.value=t.input;sel.onchange=()=>cmd('track',{id:t.id,input:+sel.value});
 const tog=(txt,key,title)=>{const x=el('button',t[key]?'on':'',txt);x.title=title;x.onclick=()=>cmd('track',{id:t.id,[key]:!t[key]});return x};
@@ -767,7 +785,7 @@ else{const b=el('button','pri',t.inst===3?'Keimling öffnen':'Plugin-Fenster öf
 head.append(el('span','mut',t.inst===3?'Keimling: Akkorde, Phasen und Klang-DNA':(t.pluginName||'VST3')),b);pane.append(head);
 pane.append(el('div','mut','Parameter als Drehregler: Rechtsklick zum MIDI-Lernen oder für ein Makro. Bewegungen während der Aufnahme werden als Automation gespeichert.'));
 const ks=el('div','knobs');ks.style.marginTop='6px';pane.append(ks);paramKnobs(ks,{id:t.id},'t:'+t.id+'.pp.')}
-if(win||t.inst===4)return;const kb=el('div','kb');pane.append(el('div','mut','Klaviatur spielt die gewählte Spur'),kb);buildKb(kb)}
+if(win||t.inst>3)return;const kb=el('div','kb');pane.append(el('div','mut','Klaviatur spielt die gewählte Spur'),kb);buildKb(kb)}
 async function paramKnobs(box,who,prefix){const ps=await call('pluginParams',who);box.innerHTML='';if(!Array.isArray(ps)){box.append(el('div','mut','Plugin nicht geladen.'));return}
 if(!ps.length)box.append(el('div','mut','Dieses Plugin meldet keine Parameter.'));
 const nice=t=>{t=String(t==null?'':t);const n=parseFloat(t);if(/^-?\d+(\.\d+)?$/.test(t.trim()))return Math.abs(n)>=100?n.toFixed(0):Math.abs(n)>=10?n.toFixed(1):n.toFixed(2);return t.length>14?t.slice(0,14)+'…':t};
@@ -836,7 +854,7 @@ if(R[0].startsWith('fx')){const s=fxListFor(t.startsWith('t:')?t.split('.')[0]:t
 /* ================= Mixer ================= */
 function renderMixer(){if(dragging)return;const S=$('strips');S.innerHTML='';
 const strip=(name,colour,o)=>{const s=el('div','strip'+(o.sel?' sel':''));const nm=el('div','nm',name);nm.style.setProperty('--c',colour);if(o.t)nm.onclick=()=>selectTrack(o.t.id);s.append(nm);
-if(o.t){const r=el('div','sl');r.style.width='100%';const b=el('button','n',instName(o.t));b.title='Instrument wechseln';b.onclick=()=>changeInst(o.t);r.append(b,eBtn(o.t.id,'Ansicht von '+instName(o.t)+' öffnen',()=>openTrackView(o.t)));s.append(r)}else s.append(el('div'));
+if(o.t){const r=el('div','sl');r.style.width='100%';const b=el('button','n',instName(o.t));b.title='Instrument wechseln';b.onclick=()=>changeInst(o.t);r.append(b,viewBtn(o.t,'Ansicht von '+instName(o.t)+' öffnen'));const os=outSelect(o.t);os.className='out';const w=el('div','inout');w.append(r,os);s.append(w)}else s.append(el('div'));
 s.append(slotList(o.target,1));
 if(o.sends){const r=el('div','knobs');r.style.justifyContent='center';o.sends.forEach(x=>r.append(x));s.append(r)}else s.append(el('div'));
 if(o.pan)s.append(o.pan);else s.append(el('div'));

@@ -128,11 +128,29 @@ void Graph::finish()
     {
         if (nd.src < 0 || nd.src >= (int) nodes.size()) nd.src = -1;
         else nodes[(size_t) nd.src].isSource = true;
-        nd.canSleep = nd.t->inst == Inst::Synth || nd.t->inst == Inst::Drums || nd.t->inst == Inst::Audio;
+        nd.canSleep = nd.t->inst == Inst::Synth || nd.t->inst == Inst::Drums || nd.t->inst == Inst::Audio || nd.t->inst == Inst::Group;
         for (auto* f : nd.fx) if (f->plug) nd.canSleep = false;
     }
     chainedSources = false;
     for (auto& nd : nodes) chainedSources |= nd.isSource && nd.src >= 0;
+
+    // Ausgänge: nur in Gruppen, nie im Kreis
+    const int n = (int) nodes.size();
+    for (auto& nd : nodes)
+        if (nd.out < 0 || nd.out >= std::min (n, maxTracks) || nodes[(size_t) nd.out].t->inst != Inst::Group) nd.out = -1;
+    std::vector<int> depth ((size_t) n);
+    for (int i = 0; i < n; ++i)
+    {
+        int d = 0;
+        for (int o = nodes[(size_t) i].out; o >= 0; o = nodes[(size_t) o].out)
+            if (o == i || ++d > n) { nodes[(size_t) i].out = -1; d = 0; break; }
+        depth[(size_t) i] = d;
+    }
+    groups.clear();
+    for (int i = 0; i < std::min (n, maxTracks); ++i) if (nodes[(size_t) i].t->inst == Inst::Group) groups.push_back (i);
+    for (auto& i : depth) i = 0;
+    for (int i : groups) for (int o = nodes[(size_t) i].out; o >= 0; o = nodes[(size_t) o].out) ++depth[(size_t) i];
+    std::stable_sort (groups.begin(), groups.end(), [&] (int a, int b) { return depth[(size_t) a] > depth[(size_t) b]; });
 }
 
 // ---------- Engine ----------
@@ -401,6 +419,24 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
     job.n = n; job.bpm = bpmNow; job.anySolo = false; job.play = play;
     job.nseg = nseg; for (int k = 0; k < nseg; ++k) job.segs[k] = segs[k];
     for (auto& nd : nodes) job.anySolo |= nd.t->solo.load();
+    // Solo: eine Gruppe öffnet alles, was in sie fließt; eine Spur hält ihre Gruppen offen
+    for (int i = 0; i < nt; ++i) audible[(size_t) i] = ! job.anySolo;
+    if (job.anySolo)
+        for (int i = 0; i < nt; ++i)
+        {
+            const bool solo = nodes[(size_t) i].t->solo.load();
+            if (solo) audible[(size_t) i] = true;
+            for (int o = nodes[(size_t) i].out; o >= 0; o = nodes[(size_t) o].out)
+                if (solo) audible[(size_t) o] = true;
+                else if (nodes[(size_t) o].t->solo.load()) audible[(size_t) i] = true;
+        }
+    for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].t->mute.load()) audible[(size_t) i] = false;
+    for (int i : cur->groups)
+    {
+        auto& t = *nodes[(size_t) i].t;
+        std::fill (t.oL.begin(), t.oL.begin() + n, 0.0f); std::fill (t.oR.begin(), t.oR.begin() + n, 0.0f);
+        t.fed = false;
+    }
     int num = 0;
     for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].isSource) order[(size_t) num++] = i;
     if (num > 0)
@@ -422,26 +458,32 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
         }
     }
     num = 0;
-    for (int i = 0; i < nt; ++i) if (! nodes[(size_t) i].isSource) order[(size_t) num++] = i;
+    for (int i = 0; i < nt; ++i) if (! nodes[(size_t) i].isSource && nodes[(size_t) i].t->inst != Inst::Group) order[(size_t) num++] = i;
     renderList (order.data(), num);
 
     // Mischen
-    for (int k = 0; k < nt; ++k)
+    auto mix = [&] (int k)
     {
         auto* t = nodes[(size_t) k].t;
-        if (t->asleep) continue;
-        const bool audible = ! t->mute.load() && (! job.anySolo || t->solo.load());
-        const float sa = audible ? faderGain (t->sendA.load()) : 0.0f, sb = audible ? faderGain (t->sendB.load()) : 0.0f;
+        if (t->asleep) return;
+        const int to = nodes[(size_t) k].out;
+        auto* g = to >= 0 ? nodes[(size_t) to].t : nullptr;
+        if (g) g->fed = true;
+        float* dl = g ? g->oL.data() : mL.data(); float* dr = g ? g->oR.data() : mR.data();
+        const bool on = audible[(size_t) k];
+        const float sa = on ? faderGain (t->sendA.load()) : 0.0f, sb = on ? faderGain (t->sendB.load()) : 0.0f;
         const float* l = t->oL.data(); const float* r = t->oR.data();
         for (int i = 0; i < n; ++i)
         {
             const auto x = (size_t) i;
             const float ga = t->sa.next (sa), gb = t->sb.next (sb);
-            mL[x] += l[i]; mR[x] += r[i];
+            dl[i] += l[i]; dr[i] += r[i];
             aL[x] += l[i] * ga; aR[x] += r[i] * ga;
             bL[x] += l[i] * gb; bR[x] += r[i] * gb;
         }
-    }
+    };
+    for (int k = 0; k < nt; ++k) if (nodes[(size_t) k].t->inst != Inst::Group) mix (k);
+    for (int k : cur->groups) { renderNode (k); mix (k); }       // innere Gruppen zuerst
 
     // FX-Kanäle
     for (auto* b : { &busA, &busB })
@@ -532,7 +574,7 @@ void Engine::renderNode (int idx)
     float* L = t.oL.data(); float* R = t.oR.data();
 
     // Schlafmodus: eingebaute Klänge, die seit 3 s ausgeklungen sind, kosten nichts
-    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && (t.monitor.load() || t.arm.load() || t.rec.load() != nullptr || clipsInBlock (nd))))
+    if (nd.canSleep && ! t.fed && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && (t.monitor.load() || t.arm.load() || t.rec.load() != nullptr || clipsInBlock (nd))))
     {
         if (! t.asleep) { std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f); }
         t.asleep = true; t.costUs = 0;
@@ -540,11 +582,11 @@ void Engine::renderNode (int idx)
     }
     t.asleep = false;
 
-    renderTrack (nd, L, R, n);
+    if (t.inst == Inst::Group) t.bev.clear();            // das Signal der Spuren liegt schon im Puffer
+    else renderTrack (nd, L, R, n);
     runFx (nd.fx, L, R, n, job.bpm);
 
-    const bool audible = ! t.mute.load() && (! job.anySolo || t.solo.load());
-    const float g = audible ? faderGain (t.vol.load()) : 0.0f, p = t.pan.load();
+    const float g = audible[(size_t) idx] ? faderGain (t.vol.load()) : 0.0f, p = t.pan.load();
     const float tgl = g * std::cos ((p + 1) * kPi / 4) * 1.41421f, tgr = g * std::sin ((p + 1) * kPi / 4) * 1.41421f;
     float pk = 0;
     for (int i = 0; i < n; ++i)
