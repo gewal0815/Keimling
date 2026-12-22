@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <atomic>
 #include <map>
 #include <memory>
 
@@ -27,13 +28,16 @@ public:
     void addFile (const juce::File& f);             // einzelne Plugin-Datei hinzufügen
 
     static juce::String stateOf (juce::AudioPluginInstance&);
-    static void restoreState (juce::AudioPluginInstance&, const juce::String& base64);
+    void restoreState (juce::AudioPluginInstance&, const juce::String& base64);
 
     // Fenster für jede Ansicht: fremde Plugins und das eingebettete Keimling-Instrument
     void openEditor (juce::AudioProcessor*, const juce::String& title);
     void closeEditor (juce::AudioProcessor*);
     bool isEditorOpen (juce::AudioProcessor* p) const { return p && windows.count (p) > 0; }
     void closeAll();
+
+    // > 0, solange ein Plugin geladen, eingestellt oder sein Fenster geöffnet wird
+    std::atomic<int> busy { 0 };
 
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList known;

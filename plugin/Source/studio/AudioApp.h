@@ -20,13 +20,18 @@ public:
     {
         juce::String type, device;
         double sampleRate = 0;
-        int buffer = 0, latencyIn = 0, latencyOut = 0, xruns = 0;    // Samples, vom Treiber gemeldet
+        int buffer = 0, latencyIn = 0, latencyOut = 0;    // Samples, vom Treiber gemeldet
+        bool panel = false, smaller = false;          // Treiber hat ein eigenes Fenster; bietet kleinere Puffer an
         juce::StringArray inputs;                                    // Namen der offenen Eingänge
         double ms (int samples) const { return sampleRate > 0 ? 1000.0 * samples / sampleRate : 0; }
     };
     Info info();
-    int dropouts();                       // Treiber-Aussetzer + zu späte Blöcke seit dem letzten Zurücksetzen
+    int dropouts();                       // vom Treiber gemeldete oder zu späte Blöcke seit dem letzten Zurücksetzen
+    int dropoutsWhileLoading();           // davon, während ein Plugin geladen oder geöffnet wurde
     void resetDropouts();
+    void openDriverPanel();               // eigenes Fenster des Treibers (Puffer, Modus); danach mit den neuen Werten öffnen
+    juce::String advice();                // was der Benutzer für weniger Latenz oder Aussetzer tun kann, sonst leer
+    static bool tooSlow (const Info&);    // Ein- + Ausgang ab 5 ms
 
     // Auswahl-Regeln, ohne Gerät testbar
     static int bestBuffer (const juce::Array<int>& sizes, int fallback);
@@ -39,6 +44,8 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void openMidiInputs();
     juce::String tryType (const juce::String& type);
+    void tune();                          // kleinster sinnvoller Puffer auf dem offenen Gerät
+    bool setBuffer (int size);            // true, wenn der Treiber ihn wirklich benutzt
 
     juce::PropertiesFile& settings;
     std::unique_ptr<StudioProcessor> proc;
@@ -47,6 +54,13 @@ private:
     juce::MidiDeviceListConnection midiWatch;
     juce::StringArray knownMidi;
     juce::Component::SafePointer<juce::DialogWindow> dialog;
-    int xrunBase = 0, lateBase = 0;
+    bool tuned = false;
+
+    struct Drops { std::atomic<int> driver { 0 }, late { 0 }; int count() const { return std::max (driver.load(), late.load()); } };
+    Drops drops[2];                       // [0] bei laufendem Ton, [1] beim Laden von Plugins
+    // nur im Audio-Callback (und davor in audioDeviceAboutToStart)
+    juce::AudioIODevice* device = nullptr;
+    int rate = 48000, lastXruns = 0, settle = 0, loadHold = 0;
+    bool firstBlock = true;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioApp)
 };

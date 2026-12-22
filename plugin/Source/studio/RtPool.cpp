@@ -23,6 +23,21 @@ static inline void relax()
 }
 
 #if JUCE_WINDOWS
+using AvSetFn = HANDLE (WINAPI*) (LPCWSTR, LPDWORD);
+static HMODULE avrtDll() { static const HMODULE m = LoadLibraryW (L"avrt.dll"); return m; }     // bleibt bis zum Programmende geladen
+static AvSetFn avSet()
+{
+    static const AvSetFn f = avrtDll() ? reinterpret_cast<AvSetFn> (reinterpret_cast<void*> (GetProcAddress (avrtDll(), "AvSetMmThreadCharacteristicsW"))) : nullptr;
+    return f;
+}
+void prepareAudioBoost() { avSet(); }
+void boostAudioThread() { DWORD idx = 0; if (auto f = avSet()) f (L"Pro Audio", &idx); }
+#else
+void prepareAudioBoost() {}
+void boostAudioThread() {}
+#endif
+
+#if JUCE_WINDOWS
 // Eigener std::thread: der Echtzeit-Thread von JUCE würde unter Windows den ganzen Prozess auf
 // Echtzeit-Priorität heben und damit Maus, Treiber und Plugin-Fenster ausbremsen.
 struct RtPool::Worker
@@ -30,22 +45,16 @@ struct RtPool::Worker
     explicit Worker (RtPool& p, double) : th ([&p]
     {
         // MMCSS „Pro Audio“: dieselbe Klasse, die ASIO-Treiber und DAWs benutzen
-        HMODULE avrt = LoadLibraryW (L"avrt.dll");
-        using SetFn = HANDLE (WINAPI*) (LPCWSTR, LPDWORD);
+        const HMODULE avrt = avrtDll();
         using RevertFn = BOOL (WINAPI*) (HANDLE);
         HANDLE task = nullptr;
-        if (avrt)
-        {
-            DWORD idx = 0;
-            if (auto f = reinterpret_cast<SetFn> (reinterpret_cast<void*> (GetProcAddress (avrt, "AvSetMmThreadCharacteristicsW"))))
-                task = f (L"Pro Audio", &idx);
-        }
+        DWORD idx = 0;
+        if (auto f = avSet()) task = f (L"Pro Audio", &idx);
         if (! task) SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         p.loop();
         if (task)
             if (auto f = reinterpret_cast<RevertFn> (reinterpret_cast<void*> (GetProcAddress (avrt, "AvRevertMmThreadCharacteristics"))))
                 f (task);
-        if (avrt) FreeLibrary (avrt);
     }) {}
     ~Worker() { th.join(); }
     std::thread th;

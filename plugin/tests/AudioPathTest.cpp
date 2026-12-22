@@ -66,19 +66,24 @@ static float difference (const juce::AudioBuffer<float>& a, const juce::AudioBuf
 }
 
 // ---------------- nachgebautes Audiogerät ----------------
+struct Driver { juce::Array<int> sizes { 32, 64, 128, 256, 512 }; int preferred = 512, reserve = 35; bool insist = false, panel = false; int panelSets = 0; };
+static Driver driver;                 // Verhalten des Treibers, je Test umstellbar
 struct FakeDevice : juce::AudioIODevice
 {
     explicit FakeDevice (const juce::String& n) : AudioIODevice (n, "ASIO") {}
     juce::StringArray getOutputChannelNames() override { return { "Out 1", "Out 2" }; }
     juce::StringArray getInputChannelNames() override { return { "In 1", "In 2", "In 3", "In 4" }; }
     juce::Array<double> getAvailableSampleRates() override { return { 44100.0, 48000.0 }; }
-    juce::Array<int> getAvailableBufferSizes() override { return { 32, 64, 128, 256, 512 }; }
-    int getDefaultBufferSize() override { return 512; }
+    juce::Array<int> getAvailableBufferSizes() override { return driver.sizes; }
+    int getDefaultBufferSize() override { return driver.preferred; }
+    bool hasControlPanel() const override { return driver.panel; }
+    bool showControlPanel() override { driver.sizes = { driver.panelSets }; driver.preferred = driver.panelSets; return true; }
+    int getXRunCount() const noexcept override { return xruns; }
     juce::String open (const juce::BigInteger& in, const juce::BigInteger& out, double r, int b) override
     {
         if (getName() == "Defekt ASIO") return "kein Geraet angeschlossen";
         ins = in; ins.setRange (4, 200, false); outs = out; outs.setRange (2, 200, false);
-        rate = r > 0 ? r : 48000; size = b > 0 ? b : 512; opened = true; return {};
+        rate = r > 0 ? r : 48000; size = b > 0 && ! std::exchange (driver.insist, false) ? b : driver.preferred; opened = true; return {};
     }
     void close() override { stop(); opened = false; }
     bool isOpen() override { return opened; }
@@ -91,9 +96,9 @@ struct FakeDevice : juce::AudioIODevice
     int getCurrentBitDepth() override { return 24; }
     juce::BigInteger getActiveOutputChannels() const override { return outs; }
     juce::BigInteger getActiveInputChannels() const override { return ins; }
-    int getOutputLatencyInSamples() override { return size + 40; }
-    int getInputLatencyInSamples() override { return size + 30; }
-    juce::BigInteger ins, outs; double rate = 48000; int size = 512; bool opened = false; juce::AudioIODeviceCallback* cb = nullptr;
+    int getOutputLatencyInSamples() override { return size + driver.reserve + 5; }
+    int getInputLatencyInSamples() override { return size + driver.reserve - 5; }
+    juce::BigInteger ins, outs; double rate = 48000; int size = 512, xruns = 0; bool opened = false; juce::AudioIODeviceCallback* cb = nullptr;
 };
 struct FakeType : juce::AudioIODeviceType
 {
@@ -117,6 +122,12 @@ int main (int argc, char** argv)
         p.engine().setThreads (2);
         p.command ("new", {});
         const auto a = addChordTrack (p); addChordTrack (p, 7); addChordTrack (p, 12);
+        const auto keim = p.command ("addTrack", args ({ { "inst", "keimling" } }))["id"].toString();
+        {
+            juce::Array<juce::var> notes;
+            for (int n = 0; n < 1000; ++n) { juce::Array<juce::var> q { n * 0.25, 0.2, 48 + n % 24, 0.8 }; notes.add (q); }
+            p.command ("addClip", args ({ { "track", keim }, { "start", 0 }, { "len", 1000 }, { "notes", notes } }));
+        }
         p.command ("transport", args ({ { "loop", false } }));
         // dazu ein Audio-Clip, der waehrenddessen verschoben, geteilt und angesprungen wird
         const auto wav = juce::File::createTempFile (".wav");
@@ -329,6 +340,41 @@ int main (int argc, char** argv)
             std::printf ("   %d Takes\n", (int) takes.size());
             CHECK (takes.size() == 4 && loud == 1 && ! takes.back().mute && takes.back().name == "Take 3" && std::abs (takes.back().len - 2) < 1e-6, "Cycle-Aufnahme legt Takes an");
             if (! takes.empty()) { const auto f = takes[0].file; st::audioFile (f).deleteFile(); st::audioFile (f).withFileExtension ("peaks").deleteFile(); }
+            // Aussetzer: Anlauf zaehlt nicht, Laden getrennt, sonst normal
+            {
+                app.chooseLowLatency();
+                app.devices().closeAudioDevice(); app.chooseLowLatency();
+                dev = static_cast<FakeDevice*> (app.devices().getCurrentAudioDevice());
+                app.resetDropouts();
+                auto blocks = [&] (int n) { for (int k = 0; k < n; ++k) dev->cb->audioDeviceIOCallbackWithContext (in, 4, out, 2, 64, {}); };
+                dev->xruns += 5; blocks (48000 / 64 + 1);
+                const int startUp = app.dropouts();
+                dev->xruns += 2; blocks (1);
+                const int steady = app.dropouts() - app.dropoutsWhileLoading();
+                ++p.pluginHost().busy; dev->xruns += 7; blocks (1); --p.pluginHost().busy;
+                CHECK (startUp == 0 && steady >= 2 && app.dropoutsWhileLoading() >= 7, "Aussetzer: Anlauf nicht, Laden getrennt gezaehlt");
+                app.resetDropouts(); CHECK (app.dropouts() == 0, "Aussetzer zuruecksetzen");
+            }
+            // Treiber verschiedener Art: jeder muss auf den kleinsten sinnvollen Puffer kommen oder den Weg dorthin zeigen
+            auto with = [&] (Driver d) { app.devices().closeAudioDevice(); driver = d; app.chooseLowLatency(); return app.info(); };
+            {
+                Driver d; d.insist = true;
+                CHECK (with (d).buffer == 64, "Treiber nimmt erst im zweiten Anlauf 64 Samples");
+                d = {}; d.reserve = 70;
+                CHECK (with (d).buffer == 32 && ! AudioApp::tooSlow (app.info()), "viel Reserve im Treiber: 32 Samples");
+                d.reserve = 400;
+                CHECK (with (d).buffer == 64 && AudioApp::tooSlow (app.info()), "32 Samples bringen nichts: 64 bleiben");
+                d = {}; d.sizes = { 448 }; d.preferred = 448; d.panel = true; d.panelSets = 64;
+                const auto fixed = with (d);
+                CHECK (fixed.buffer == 448 && ! fixed.smaller && app.advice().contains ("448 Samples"), "Treiber gibt den Puffer vor: Hinweis nennt ihn");
+                CHECK (p.tickVar()["au"]["slow"] && p.tickVar()["au"]["tip"].toString().isNotEmpty(), "Hinweis steht auch in der Oberflaeche");
+                app.openDriverPanel();
+                CHECK (app.info().buffer == 64 && app.advice().isEmpty() && p.getBlockSize() == 64, "Aenderung im Treiberfenster gilt sofort");
+                // im Treiberfenster kleiner gestellt, obwohl der alte Puffer weiter erlaubt waere
+                driver.panelSets = 32; app.openDriverPanel();
+                CHECK (app.info().buffer == 32, "Treiberfenster gewinnt gegen den alten Puffer");
+                with ({});
+            }
             auto status = p.tickVar()["au"];
             CHECK (status["buf"].toString() == "64" && status["in"].size() == 4, "Status fuer die Oberflaeche");
         }
