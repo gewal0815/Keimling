@@ -126,6 +126,8 @@ struct Project
     std::vector<AutoLane> autom;
     std::vector<Marker> markers;           // nach Position sortiert
     std::array<std::string, numMacros> macros {};
+    juce::var view;                        // Zoom, Spurhöhen, Ausschnitt der Oberfläche; kein Teil von Undo
+    int load = 0;                          // das wievielte geladene Projekt dieser Sitzung (nicht gespeichert)
     int sel = 0;                           // gewählte Spur (bekommt Omni-MIDI)
 };
 

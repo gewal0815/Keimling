@@ -195,6 +195,8 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await key('Alt+z'); ok(near(await eW(), e0), 'Zoom im Editor zurück'); await key('Shift+H'); ok(await eH() > eh0 * 1.1, 'Umschalt+H: höhere Tasten'); await key('h'); ok(near(await eW(), e0 * 1.25) && await wid() === a1, 'H zoomt im Editor, wenn er aktiv ist');
   await key('Shift+F'); await pause(100); await shot('19-editor-alles'); ok(await page.evaluate(() => { const h = document.getElementById('edH'); return h.scrollLeft < 2; }), 'ganzer Clip im Editor');
   await page.mouse.click(Eb.x + 400, Eb.y + 8); await pause(200); ok((await call('tick')).b > 1, 'Klick im Editor-Lineal setzt die Position');
+  await page.mouse.move(la.x + 200, la.y + 30); await page.keyboard.down('Control'); await page.mouse.wheel(0, -100); await page.keyboard.up('Control'); await key('Control+ArrowDown'); await pause(1500); const wv = await wid(), hv = [await rowH(0), await rowH(1)].join(); await page.reload(); await page.waitForSelector('.th'); await pause(500);
+  ok(near(await wid(), wv, .01) && [await rowH(0), await rowH(1)].join() === hv, 'Zoom und Spurhöhen sind nach dem Neuladen wieder da');
   // Spur ganz nach unten ziehen
   await page.mouse.click(la.x + 500, la.y + 300); const h1 = await page.locator('.th').nth(0).locator('.no').boundingBox(), h2 = await page.locator('.th').nth(1).boundingBox(), first = (await proj()).tracks[0].id;
   await drag([h1.x + 8, h1.y + 40], [h1.x + 8, h2.y + h2.height - 6]); ok((await proj()).tracks[1].id === first, 'Spur ans Ende gezogen');

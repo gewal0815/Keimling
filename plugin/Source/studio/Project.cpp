@@ -273,7 +273,7 @@ var toVar (const Project& p, bool withStates)
     set (o, "uuid", juce::String (p.uuid)); set (o, "name", juce::String (p.name));
     set (o, "bpm", r4 (p.bpm)); set (o, "loopStart", r4 (p.loopStart)); set (o, "loopEnd", r4 (p.loopEnd));
     set (o, "loop", p.loop); set (o, "metronome", p.metronome); set (o, "bars", p.bars); set (o, "snap", r4 (p.snap));
-    set (o, "sel", p.sel);
+    set (o, "sel", p.sel); if (p.view.isObject()) set (o, "view", p.view);
     juce::Array<var> tr; for (auto& t : p.tracks) tr.add (trackToVar (t, withStates)); set (o, "tracks", tr);
     set (o, "busA", busToVar (p.busA, withStates)); set (o, "busB", busToVar (p.busB, withStates)); set (o, "master", busToVar (p.master, withStates));
     juce::Array<var> maps;
@@ -308,7 +308,7 @@ bool fromVar (const var& v, Project& out)
     p.loopStart = std::max (0.0, num (v, "loopStart", 0)); p.loopEnd = std::max (p.loopStart + 1, num (v, "loopEnd", 16));
     p.loop = flag (v, "loop", true); p.metronome = flag (v, "metronome");
     p.bars = juce::jlimit (4, 512, (int) num (v, "bars", 64)); p.snap = juce::jlimit (0.0625, 16.0, num (v, "snap", 1));
-    p.sel = (int) num (v, "sel", 0);
+    p.sel = (int) num (v, "sel", 0); p.view = v["view"];
     if (auto* a = v["tracks"].getArray())
         for (auto& tv : *a) { Track t; if (trackFromVar (tv, t) && p.tracks.size() < (size_t) maxTracks) p.tracks.push_back (std::move (t)); }
     busFromVar (v["busA"], p.busA); busFromVar (v["busB"], p.busB); busFromVar (v["master"], p.master);

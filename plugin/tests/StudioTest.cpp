@@ -483,6 +483,20 @@ static void midiFileTests()
     auto pv = p.projectVar(); p.applyProjectVar (pv);
     CHECK (p.project().markers.size() == 3 && p.project().markers[2].name == "Refrain" && p.project().markers[1].end == 48, "Marker gespeichert und geladen");
 
+    // Cycle, Klick und Raster legen keinen Undo-Schritt an und bleiben bei Undo stehen
+    p.command ("track", args ({ { "id", synth }, { "vol", 0.3 } }));
+    const int steps = (int) p.command ("project", {})["undo"];
+    p.command ("transport", args ({ { "loop", false }, { "loopStart", 8 }, { "loopEnd", 24 }, { "metronome", true }, { "snap", 0.25 } }));
+    p.command ("view", args ({ { "view", args ({ { "ppb", 77 } }) } }));
+    CHECK ((int) p.command ("project", {})["undo"] == steps, "Cycle, Klick und Raster sind kein Undo-Schritt");
+    p.command ("undo", {});
+    CHECK (p.project().tracks[0].vol > 0.5f && ! p.project().loop && p.project().loopEnd == 24 && p.project().metronome && p.project().snap == 0.25, "Undo nimmt die Bearbeitung zurück, nicht den Cycle");
+    pv = p.projectVar(); p.applyProjectVar (pv);
+    CHECK ((int) p.project().view["ppb"] == 77, "Ansicht wird mit dem Projekt gespeichert");
+
+    p.command ("new", {}); p.command ("undo", {});
+    CHECK (! p.project().tracks.empty() && ! p.project().loop && (int) p.project().view["ppb"] == 77, "Undo nach „Neues Projekt“ bringt auch Cycle und Ansicht zurück");
+
     const auto f = juce::File::createTempFile (".mid");
     CHECK (p.command ("exportMidi", args ({ { "path", f.getFullPathName() } })).isObject() && f.getSize() > 100, "MIDI-Datei geschrieben");
     auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256);

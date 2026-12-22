@@ -132,6 +132,7 @@ private:
     juce::MidiMessageCollector uiMidi;
     st::PluginHost host;
     std::atomic<int> ver { 1 };
+    int loads = 0;                                 // zählt geladene Projekte: an Project::load erkennt die Oberfläche, wann sie dessen Ansicht übernimmt
     std::vector<st::Project> undoStack, redoStack;
     // Ausgetauschte Laufzeitobjekte: erst freigeben, wenn der Audio-Thread sie sicher nicht mehr benutzt
     struct Trash

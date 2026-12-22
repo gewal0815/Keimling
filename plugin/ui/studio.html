@@ -270,7 +270,7 @@ const dec=x=>{if(typeof x!=='string')return x;try{return JSON.parse(new TextDeco
 function raw(name,args){return new Promise(res=>{const b=B();if(!b){res(null);return}const id=pid++;pend.set(id,res);b.emitEvent('__juce__invoke',{name:'cmd',params:[name,args||{}],resultId:id})})}
 async function call(name,args){let r=await raw(name,args);if(typeof r==='string'&&r.startsWith('CHUNK:')){const[,id,n]=r.split(':');let s='';for(let i=0;i<+n;i++)s+=await raw('chunk',{id:+id,i});return dec(s)}return dec(r)}
 let P=null,META=null,known=0,busy=false;
-async function pull(){busy=true;const p=await call('project');busy=false;if(p&&p.tracks){P=p;known=p.v;const e=$('err');if(e.textContent.startsWith('Keine Verbindung')){e.style.display='none';e.textContent=''}renderAll()}}
+async function pull(){busy=true;const p=await call('project');busy=false;if(p&&p.tracks){P=p;known=p.v;takeView();const e=$('err');if(e.textContent.startsWith('Keine Verbindung')){e.style.display='none';e.textContent=''}renderAll()}}
 // Eingefrorene Spuren sind gesperrt: sagen, warum nichts passiert
 function frozenHit(a){if(!P||!a)return;const ids=[a.id,a.track,String(a.target||'').replace(/^t:/,''),...(a.ops||[]).flatMap(o=>[o.track,o.toTrack])],t=P.tracks.find(t=>ids.includes(t.id)&&(t.frozen||tickD.fz&&feeds(t.id,tickD.fz.id)));
 if(t)toast('„'+t.name+'“ '+(t.frozen?'ist eingefroren. Zum Bearbeiten auftauen (Spur-Menü ⋯)':'wird gerade eingefroren'));return t}
@@ -346,7 +346,8 @@ if(editClip&&!findClip(editClip.t,editClip.c)){editClip=null;for(const t of P.tr
 const all=new Set();P.tracks.forEach(t=>t.clips.forEach(c=>all.add(c.id)));sel.forEach(id=>{if(!all.has(id))sel.delete(id)});
 layout();renderHeads();renderInspector();syncScroll();drawRuler();drawLanes();renderPane();renderWins();if($('mixer').classList.contains('open'))renderMixer();
 for(let i=knobs.length-1;i>=0;i--)if(!knobs[i].k.isConnected)knobs.splice(i,1);
-const t=selTrack();$('tinfo').textContent=t?'Spur: '+t.name+' · '+instLabel(t):''}
+trackInfo()}
+function trackInfo(){const t=selTrack();$('tinfo').textContent=t?'Spur: '+t.name+' · '+instLabel(t):''}
 function findClip(tid,cid){const t=trackById(tid);return t&&t.clips.find(c=>c.id===cid)}
 
 /* Zeilen: Spuren und darunter ihre Automationsspuren */
@@ -603,7 +604,7 @@ let drag=null;
 const L=$('lanes'),fitsT=(t,c)=>t&&!isBus(t)&&(t.inst===4)===!!c.file;
 L.addEventListener('pointerdown',e=>{if(!P||e.button!==0)return;zone='arr';const h=laneHit(e);if(tool==='zoom'){drag={kind:'zoom',b0:h.b,X0:h.X,Y0:h.Y,X:h.X,Y:h.Y,alt:e.altKey};L.setPointerCapture(e.pointerId);return}if(!h.row){if(!e.shiftKey)sel.clear();drag={kind:'band',b0:h.b,Y0:h.Y,X:h.X,Y:h.Y,base:new Set(sel)};L.setPointerCapture(e.pointerId);drawLanes();return}
 if(h.row.k==='a'){autoDown(e,h);return}
-if(h.ti!==P.sel){P.sel=h.ti;cmd('select',{id:h.t.id},{pull:false});renderHeads();renderInspector();if(tab!=='edit')renderPane()}
+if(h.ti!==P.sel){P.sel=h.ti;cmd('select',{id:h.t.id},{pull:false});renderHeads();renderInspector();trackInfo();if(tab!=='edit')renderPane()}
 const many=c=>sel.has(c.id)?selClips():[{t:h.t,c}];
 if(h.c&&tool==='erase'){ops(many(h.c).map(i=>({op:'del',track:i.t.id,clip:i.c.id})));return}
 if(h.c&&tool==='mute'){const m=!h.c.mute;ops(many(h.c).map(i=>({op:'set',track:i.t.id,clip:i.c.id,mute:m})));return}
@@ -709,7 +710,7 @@ let zFree=0;// bis dahin springt die Ansicht beim Abspielen nicht zur Position z
 function zMark(w,k){const z=Z[w],n=Date.now();if(z.k!==k||n-z.t>900){z.un.push(zView[w]());if(z.un.length>60)z.un.shift();z.re=[]}z.k=k;z.t=n;zFree=n+1500}
 function zUndo(w,re){const z=Z[w],a=re?z.re:z.un,b=re?z.un:z.re;if(!a.length){toast(re?'Kein Zoom zum Wiederholen':'Kein Zoom zum Zurücknehmen');return}b.push(zView[w]());z.k='';zFree=Date.now()+1500;zShow[w](a.pop())}
 const zW=()=>zone==='edit'&&tab==='edit'&&editClip?'ed':'arr';
-const wheelF=e=>Math.abs(e.deltaY)>=40?(e.deltaY<0?1.2:1/1.2):Math.exp(-e.deltaY*.01);// Mausrad in Stufen, Trackpad fließend
+const wheelF=e=>{const d=e.deltaY||e.deltaX;return Math.abs(d)>=40?(d<0?1.2:1/1.2):Math.exp(-d*.01)};// Mausrad in Stufen, Trackpad fließend
 // Waagerecht. at: Stelle im Fenster, die stehen bleibt; ohne: die Abspielposition, sonst die Mitte
 function zoomX(w,f,at){const A=w==='arr',c=A?null:edClip();if(!A&&(!c||!ed.geo))return;zMark(w,'x');const W=A?L.clientWidth:ed.geo.w-ed.geo.KW,k=A?ppb:ed.pxb,s=A?scrollX:ed.sx;
 if(at==null){const X=((A?tickD.b:tickD.b-c.start)-s)*k;at=X>=0&&X<=W?X:W/2}const b=s+at/k,n=clamp(k*f,Z[w].lo,Z[w].hi);
@@ -731,6 +732,13 @@ function zoomTracks(){if(zEx){const v=zEx;zEx=null;zMark('arr','ex');laneH=v.lan
 const t=selTrack();if(!t)return;zMark('arr','ex');zEx=zView.arr();const l=picked(t),H=$('scrollY').clientHeight;laneH=28;trackH.clear();l.forEach(id=>trackH.set(id,clamp(H*.7/l.length,60,400)));layout();renderHeads();drawLanes();$('scrollY').scrollTop=Math.max(0,trackRow(P.sel).y-30);drawLanes()}
 function zoomMenu(x,y,w){const W=w==='arr'?L.clientWidth:ed.geo?ed.geo.w-ed.geo.KW:600,at=w==='arr'?scrollX:ed.sx;menu(x,y,[[w==='arr'?'Ganzes Projekt (Umschalt+F)':'Ganzer Clip (Umschalt+F)',()=>zoomFull(w)],['Auswahl (Alt+S)',()=>zoomSel(w)],['Auswahl, nur in der Breite',()=>zoomSel(w,false)],...(w==='arr'?[['Cycle-Bereich',()=>zoomTo(w,P.loopStart,P.loopEnd)],['Gewählte Spur groß, andere klein (Z)',zoomTracks]]:[]),
 ['h','Im Fenster zeigen'],...[1,2,4,8,16,32,64].map(n=>[n===1?'1 Takt':n+' Takte',()=>zoomTo(w,at,at+n*4)]),['h','Verlauf'],['Zoom zurück (Alt+Z)',()=>zUndo(w)],['Zoom wiederholen (Alt+Umschalt+Z)',()=>zUndo(w,true)]])}
+// Zoom, Spurhöhen und Ausschnitt gehören zum Projekt und sind nach dem Laden wieder da
+let viewOf=null,viewSent='';const viewNow=()=>JSON.stringify(Object.assign(zView.arr(),{e:{pxb:ed.pxb,rh:ed.rh},snapOn,follow,insp:!document.body.classList.contains('noinsp'),bottom:document.body.style.getPropertyValue('--bottom')}));
+function takeView(){if(P.load===viewOf)return;viewOf=P.load;for(const z of Object.values(Z)){z.un=[];z.re=[]}zEx=null;const v=P.view;if(!v||!(v.ppb>0)||!Array.isArray(v.tr)){scrollX=0;return}
+ppb=clamp(v.ppb,Z.arr.lo,Z.arr.hi);scrollX=Math.max(0,+v.scrollX||0);laneH=clamp(+v.laneH||58,28,400);trackH.clear();v.tr.forEach(x=>trackH.set(x[0],clamp(+x[1]||58,28,400)));if(v.e){ed.pxb=clamp(+v.e.pxb||60,Z.ed.lo,Z.ed.hi);ed.rh=clamp(+v.e.rh||11,5,40)}
+snapOn=v.snapOn!==false;follow=v.follow!==false;$('bSnap').classList.toggle('on',snapOn);$('bFollow').classList.toggle('on',follow);document.body.classList.toggle('noinsp',v.insp===false);$('bInsp').classList.toggle('on',v.insp!==false);if(/^\d+(\.\d+)?px$/.test(v.bottom))document.body.style.setProperty('--bottom',v.bottom);
+setTimeout(()=>{$('scrollY').scrollTop=+v.top||0},0)}
+setInterval(()=>{if(!P||dragging||busy||P.load!==viewOf)return;const s=viewNow();if(s!==viewSent){viewSent=s;call('view',{view:JSON.parse(s)})}},700);
 // Zoom-Regler an den Rändern
 const zSliders=[];
 function zSlider(w,v){const el0=el('div','zs '+(v?'v':'h')),k=el('i');el0.append(k);el0.title=v?(w==='arr'?'Spurhöhe':'Tastenhöhe'):'Zoom';const z=Z[w],lo=v?z.vlo:z.lo,hi=v?z.vhi:z.hi,cur=()=>w==='arr'?(v?laneH:ppb):(v?ed.rh||11:ed.pxb),set=f=>v?zoomY(w,f):zoomX(w,f);
@@ -764,6 +772,7 @@ RU.addEventListener('pointercancel',()=>{md=rd=null;dragging=false;pull()});
 RU.addEventListener('pointerup',()=>{if(md){const d=md;md=null;dragging=false;if(d.moved)cmd('marker',{id:d.m.id,start:d.m.start});else{goBeat(d.m.start);drawRuler()}return}const d=rd;rd=null;dragging=false;if(!d||d.k==='seek'||d.k==='zoom')return;if(d.moved)cmd('transport',{loopStart:P.loopStart,loopEnd:P.loopEnd,loop:P.loop});else if(d.k==='new')cmd('transport',{loop:!P.loop})});
 
 /* ================= Key-Editor ================= */
+const DRUMK={35:'Kick',36:'Kick',37:'Rim',38:'Snare',39:'Clap',40:'Snare',41:'Tom',42:'Hat zu',43:'Tom',44:'Hat Fuß',45:'Tom',46:'Hat offen',47:'Tom',48:'Tom',49:'Crash',50:'Tom',51:'Ride',52:'Crash',53:'Ride',55:'Crash',56:'Glocke',57:'Crash',59:'Ride'};
 const edClip=()=>editClip&&P&&findClip(editClip.t,editClip.c),edRows=gh=>clamp(Math.round(gh/ed.rh),6,128);
 let ed={lo:36,rows:48,rh:11,pxb:60,sx:0,sel:new Set(),drag:null,len:0};
 function openEditor(tid,cid){editClip={t:tid,c:cid};sel=new Set([cid]);ed.sel.clear();const c=findClip(tid,cid);
@@ -777,8 +786,10 @@ const KW=44,TH=19,VH=Math.min(46,h*.25),gh=Math.max(40,h-VH-TH);ed.rows=edRows(g
 x.fillStyle='#16211a';x.fillRect(0,0,w,TH);x.save();x.beginPath();x.rect(KW,0,w-KW,TH);x.clip();x.font='11px system-ui';timeline(x,ed.sx+c.start,ed.pxb,w-KW,(b,big,X,t)=>{x.fillStyle=big>1?'#93a89a':'#6d8175';x.fillRect(KW+X,TH-(big>1?11:big?6:3),1,big>1?11:big?6:3);if(t)x.fillText(t,KW+X+3,TH-6)});
 {const X=nx(tickD.b-c.start);x.fillStyle='#ff7a59';x.beginPath();x.moveTo(X-5,TH-8);x.lineTo(X+5,TH-8);x.lineTo(X,TH);x.fill()}x.restore();zPlace();
 x.save();x.translate(0,TH);
+const isDr=(trackById(editClip.t)||{}).inst===1;
 for(let r=0;r<ed.rows;r++){const p=ed.lo+ed.rows-1-r,blk=[1,3,6,8,10].includes(p%12);x.fillStyle=blk?'#101a14':'#15221a';x.fillRect(KW,r*rh,w-KW,rh);
-x.fillStyle=blk?'#1b2820':'#dfe8e2';x.fillRect(0,r*rh,KW-2,rh-.5);if(p%12===0){x.fillStyle='#55705f';x.font='10px system-ui';x.fillText('C'+(Math.floor(p/12)-1),KW-24,r*rh+rh-2)}}
+x.fillStyle=blk?'#1b2820':'#dfe8e2';x.fillRect(0,r*rh,KW-2,rh-.5);if(isDr&&DRUMK[p]&&rh>=9){x.fillStyle=blk?'#a9bcb0':'#24382c';x.font='9px system-ui';x.fillText(DRUMK[p],3,r*rh+rh/2+3)}
+else if(p%12===0){x.fillStyle='#55705f';x.font='10px system-ui';x.fillText('C'+(Math.floor(p/12)-1),KW-24,r*rh+rh-2)}}
 const g=edG(),gs=g*ed.pxb>=6?g:ed.pxb>=6?1:4;for(let q=Math.ceil((c.start+ed.sx)/gs-1e-6)*gs;q<=c.start+c.len+1e-6;q+=gs){const X=nx(q-c.start),b=q;if(X>w)break;if(X<KW)continue;x.fillStyle=b%4===0?'rgba(255,255,255,.18)':b%1===0?'rgba(255,255,255,.08)':'rgba(255,255,255,.03)';x.fillRect(X,0,1,gh)}
 x.fillStyle='rgba(0,0,0,.45)';x.fillRect(Math.max(KW,nx(c.len)),0,w,gh);
 x.save();x.beginPath();x.rect(KW,0,w-KW,h);x.clip();

@@ -575,7 +575,7 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     for (auto& r : rts) had.insert (r->id);
     for (auto& t : p.tracks) if (! t.frozen.empty() && (! canFreezeHere() || ! audioFile (t.frozen).existsAsFile())) t.frozen.clear();      // Datei fehlt oder das Tempo kommt von der DAW: die Spur spielt wieder selbst
     freezeQueue.clear(); cancelFreeze();
-    proj = std::move (p);
+    proj = std::move (p); proj.load = ++loads;
     autoApplied.clear(); autoTouch.clear();
     changed();
     // Weiterverwendete Instrumente und Effekte behalten sonst ihren jetzigen Klang statt des gespeicherten
@@ -1526,8 +1526,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
 
     // ---- lesen ----
     if (name == "meta") return meta();
-    if (name == "project") { auto v = toVar (proj, false); set (v, "v", ver.load()); set (v, "undo", (int) undoStack.size()); set (v, "redo", (int) redoStack.size()); return v; }
+    if (name == "project") { auto v = toVar (proj, false); set (v, "v", ver.load()); set (v, "load", proj.load); set (v, "undo", (int) undoStack.size()); set (v, "redo", (int) redoStack.size()); return v; }
     if (name == "tick") return tickVar();
+    if (name == "view") { proj.view = a["view"]; return true; }       // die Oberfläche merkt sich Zoom und Ausschnitt im Projekt
     if (name == "plugins") return host.listVar();
 
     if (blockedByFreeze (name, a)) return false;
@@ -1535,7 +1536,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (freezing && (name == "undo" || name == "redo" || name == "new" || (name == "transport" && ! a["bpm"].isVoid()))) cancelFreeze();
 
     // ---- Datei ----
-    if (name == "new") { freezeQueue.clear(); edit(); host.closeAll(); proj = makeDefaultProject(); if ((bool) a["demo"]) addDemoContent(); return done(); }
+    if (name == "new") { freezeQueue.clear(); edit(); host.closeAll(); proj = makeDefaultProject(); proj.load = ++loads; if ((bool) a["demo"]) addDemoContent(); return done(); }
     if (name == "rename") { edit(); proj.name = S (a["name"]).substring (0, 80).toStdString(); return done(); }
     if (name == "save")
     {
@@ -1593,6 +1594,13 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         to.push_back (std::move (proj));
         proj = std::move (from.back());
         from.pop_back();
+        // Cycle, Klick, Raster und Ansicht sind keine Bearbeitung: sie bleiben, wie sie gerade sind
+        const auto& now = to.back();
+        if (now.load == proj.load)
+        {
+            proj.loop = now.loop; proj.loopStart = now.loopStart; proj.loopEnd = now.loopEnd;
+            proj.metronome = now.metronome; proj.snap = now.snap; proj.bars = std::max (proj.bars, now.bars); proj.view = now.view;
+        }
         for (auto& t : proj.tracks)         // Akkorde geändert: der Keimling geht mit zurück, sonst zeigt sein Fenster etwas anderes als die Spur
         {
             auto it = revs.find (t.id);
@@ -1636,9 +1644,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (name == "seek") { eng.seekTo.store (std::max (0.0, D (a["beat"]))); return okv(); }
     if (name == "transport")
     {
-        edit();
         if (! a["bpm"].isVoid())
         {
+            edit();
             const double was = proj.bpm;
             proj.bpm = juce::jlimit (20.0, 300.0, D (a["bpm"]));
             if (proj.bpm != was) for (auto& t : proj.tracks) t.frozen.clear();        // die Datei hat das alte Tempo
