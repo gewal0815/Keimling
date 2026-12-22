@@ -137,6 +137,7 @@ public:
     static int defaultThreads();
     void setThreads (int helpers);
     int threads() const { return helpers; }
+    std::atomic<float> spreadFrom { 0.25f };                // ab dieser Auslastung verteilen; Tests setzen 0 = immer
     std::atomic<int> parallelRuns { 0 };                    // verteilte Blöcke (Diagnose, Tests)
     void setWorkgroup (const juce::AudioWorkgroup& g) { workgroup = g; }   // gilt ab dem nächsten prepare()
 
