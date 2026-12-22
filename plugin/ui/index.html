@@ -547,10 +547,10 @@ $('gtabs').append(...GTAB.map(([n],i)=>{const b=el('button',{textContent:n});b.d
 $('gtabs').onclick=e=>{const b=e.target.closest('[data-i]');if(b){gt=+b.dataset.i;buildG()}};
 const LID=['lvlBass','lvlPad','lvlArp'];
 /* Woher eine Ebene ihren Klang nimmt: Samen, ein Ast der Pflanze oder ein fertiger Klang */
-function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('option',{value:'dna',textContent:'Neu aus der DNA'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
+function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('option',{value:'dna',textContent:'Neu aus DNA'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
 [...new Set(presets.map(p=>p.cat))].forEach(c=>{const g=el('optgroup',{label:c});presets.filter(p=>p.cat===c&&p.cat!=='Init').forEach(p=>g.append(el('option',{value:p.name,textContent:p.name})));if(g.children.length)s.append(g)});
 s.onchange=()=>{const v=s.value,o=onAst(H.layers[i]);if(v==='dna'){hrun('h.grow',{i});return}hrun('h.layer',{i,name:/^a\d$/.test(v)?astName(+v[1],o?o.t:.6):v})};
-s.up=()=>{const o=onAst(H.layers[i]);const g=isGrown(H.layers[i]);s.options[1].textContent=g?'Aus der DNA gewachsen':'Neu aus der DNA';s.value=o?'a'+o.b:g?'dna':H.layers[i]};return s}
+s.up=()=>{const o=onAst(H.layers[i]);const g=isGrown(H.layers[i]);s.options[1].textContent=g?'Gewachsen':'Neu aus DNA';s.value=o?'a'+o.b:g?'dna':H.layers[i]};return s}
 let lCtl=[];
 /* Stumm und Solo je Ebene. Klick auf den Namen: nur diese hören, noch ein Klick: wieder alle */
 const LP=['Bass','Pad','Arp'],isM=i=>H.p['mute'+LP[i]]>.5,isS=i=>H.p['solo'+LP[i]]>.5,heard=i=>!isM(i)&&(isS(i)||!LP.some((_,k)=>isS(k)));
