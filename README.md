@@ -63,7 +63,8 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 
 **Arrangement wie in Cubase**
 - Bis zu **64 Spuren**: Keimling, Synth mit Presets, Drums oder **VST3-Instrument**.
-- Zeitleiste mit Lineal und Cycle (oben im Lineal ziehen, unten Position setzen), Raster, Zoom (Strg+Mausrad).
+- Zeitleiste mit Lineal und Cycle (oben im Lineal ziehen, unten Position setzen), Raster, Marker (Einfg), MIDI-Import und -Export.
+- Zoom wie in Cubase, im Arrangement und im Key-Editor getrennt: G/H, Umschalt+G/H, Strg+Mausrad, Lupe, Umschalt+F (alles), Alt+S (Auswahl), Alt+Z (zurück).
 - **e** steht an jeder Spur, jedem VST und jedem Insert (Spurkopf, Inspektor, Mixer), öffnet die Ansicht und leuchtet, solange sie offen ist.
 - **+ Spur** (T): alle Instrumente in einer Liste mit Suche. Das Instrument einer Spur lässt sich später wechseln, die Clips bleiben.
 - **Inspektor** links: Instrument, Pegel, Pan, Inserts, Sends und MIDI-Eingang der gewählten Spur.
