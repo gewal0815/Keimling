@@ -2,6 +2,7 @@
 #include "Synth.h"
 #include "SoundSeed.h"
 #include <cstdio>
+#include <vector>
 
 using namespace km;
 static int fails = 0;
@@ -76,6 +77,45 @@ int main()
         CHECK (changed, "Ast verändert das Erbgut");
         auto br2 = makeBranches (777);
         CHECK (br2[2].d == br[2].d, "Äste sind reproduzierbar");
+    }
+
+    // Regler wirken in klingenden Noten, ohne Knackser
+    {
+        Synth s; s.prepare (48000);
+        auto g = initGenome(); g[F1C] = 0.95f; g[O1W] = 0.0f; g[AS] = 1.0f; s.setPatch (g);
+        s.noteOn (48, 0.8f);
+        std::vector<float> L (48000), R (48000);
+        s.render (L.data(), R.data(), 24000);
+        auto level = [&] (int a, int n) { double x = 0; for (int i = a; i < a + n; ++i) x += L[(size_t) i] * L[(size_t) i]; return std::sqrt (x / n); };
+        const double before = level (16000, 8000);
+        float step0 = 0; for (int i = 16000; i < 23999; ++i) step0 = std::max (step0, std::abs (L[(size_t) i + 1] - L[(size_t) i]));
+        g[F1C] = 0.05f; g[O1L] = 0.4f; s.setPatch (g);
+        s.render (L.data() + 24000, R.data() + 24000, 24000);
+        float step1 = 0; for (int i = 23999; i < 47999; ++i) step1 = std::max (step1, std::abs (L[(size_t) i + 1] - L[(size_t) i]));
+        std::printf ("Regler in klingender Note: %.4f -> %.4f, größter Sprung %.4f / %.4f\n", before, level (40000, 8000), step0, step1);
+        CHECK (level (40000, 8000) < before * 0.5, "Filter schließt in der klingenden Note");
+        CHECK (step1 < step0 * 1.5f, "Reglerbewegung knackst nicht");
+    }
+
+    // Spielhilfen und Schlafen
+    {
+        Synth s; s.prepare (48000);
+        auto g = initGenome(); g[O1W] = 0.0f; g[F1C] = 1.0f; g[EM] = 0.5f; g[DFT] = 0.0f; g[AR] = 0.05f; s.setPatch (g);
+        std::vector<float> L (48000), R (48000);
+        auto crossings = [&] { int c = 0; for (int i = 24001; i < 48000; ++i) c += L[(size_t) i - 1] < 0 && L[(size_t) i] >= 0; return c; };
+        g[EM] = 0.0f; s.setPatch (g);
+        s.noteOn (69, 0.8f); s.render (L.data(), R.data(), 48000);
+        const int c0 = crossings();
+        s.setBend (12.0f); s.render (L.data(), R.data(), 48000);
+        std::printf ("Pitchbend: %d -> %d Schwingungen je halbe Sekunde\n", c0, crossings());
+        CHECK (std::abs (c0 - 220) <= 2 && std::abs (crossings() - 440) <= 3, "Pitchbend stimmt");
+        s.setSustain (true); s.noteOff (69); s.render (L.data(), R.data(), 48000);
+        CHECK (std::abs (L[47000]) + std::abs (L[47020]) > 0.001f, "Haltepedal hält die Note");
+        s.setSustain (false);
+        for (int i = 0; i < 6; ++i) s.render (L.data(), R.data(), 48000);
+        CHECK (s.silent(), "nach dem Ausklingen schläft der Synth");
+        s.noteOn (60, 0.8f); s.render (L.data(), R.data(), 48000);
+        CHECK (! s.silent() && std::abs (L[20000]) + std::abs (L[20040]) > 0.001f, "und wacht mit der nächsten Note auf");
     }
 
     // Undo/Redo, 3 Stufen

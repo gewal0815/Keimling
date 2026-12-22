@@ -1,18 +1,20 @@
-// Keimling processor: the chord engine plays the 63-gene synth.
+// Keimling processor: the chord engine plays the gene synth.
 //
 // A slot ("Keimling") = harmony seed (24 genes, 3 stages, keimling::Seed) plus
-// its sound (63 genes, km::Seed, stored inside the harmony seed as "sound").
+// its sound (km::Seed, stored inside the harmony seed as "sound").
 //
 // Threads:
 // - Message thread owns the slot bank and the sound seed. Edits lock bankMutex_
-//   and mark things dirty; a 30 Hz timer rebuilds the PlaySnapshot and hands
-//   the sound genome to the audio thread.
-// - Audio thread reads the snapshot atomically, plays it with the Sequencer
-//   into three synths (bass, pad, arp), adds live notes (MIDI in, on-screen
-//   keyboard) to the pad synth, and writes the generated notes to MIDI out.
-//   It never locks a mutex or allocates.
+//   and mark slots dirty; a 30 Hz timer rebuilds the LiveSlot of dirty slots.
+// - Every gene is also a host parameter (see Params.h). The timer carries host
+//   changes into the active slot and slot changes back to the parameters. The
+//   audio thread reads sound genes straight from the parameters.
+// - Audio thread: picks slot and stage by song position, plays the notes with
+//   the Sequencer into bass, pad and arp, and live notes into a fourth synth.
+//   It never locks a mutex or allocates (only an offline bounce may rebuild there).
 #pragma once
 
+#include "Params.h"
 #include "SoundSeed.h"
 #include "Synth.h"
 
@@ -22,6 +24,7 @@
 #include <keimling/seed/SeedBank.h>
 
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -43,7 +46,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 2.0; }
+    double getTailLengthSeconds() const override { return 4.0; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
@@ -52,38 +55,61 @@ public:
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
 
-    // ---- UI commands (message thread) ----
+    // ---- UI commands (message thread), see docs/plugin.md ----
     juce::var command(const juce::String& name, const juce::var& args);
     juce::var stateVar() const;          // sound seed
-    juce::var harmonyVar() const;        // active slot, stages, chords
-    juce::var positionVar() const;       // small, sent ~20x per second
+    juce::var harmonyVar() const;        // active slot, stages, performance controls
+    juce::var positionVar() const;       // small, sent ~15x per second
     juce::var branchesVar() const;
     juce::var defsVar() const;
     int stateVersion() const { return version.load(); }
     int harmonyVersion() const { return harmonyVersion_.load(); }
 
+    void syncNow() { timerCallback(); }  // carries out what the timer would do next (tests)
+
     juce::AudioProcessorValueTreeState params;
 
 private:
-    // Sound seed (their part)
-    void changed();
+    using HSeed = keimling::Seed;
+
+    // ---- Sound seed ----
+    void changed();                      // sound seed -> audio thread and parameters
     void pushHistory() { history.push(seed); }
     int selBranch() const;
     float selGrowth() const;
     void setSelection(int branch, float t);
     juce::var soundCommand(const juce::String& name, const juce::var& a, bool& handled);
 
-    // Harmony / slots
+    // ---- Harmony / slots ----
     juce::var harmonyCommand(const juce::String& name, const juce::var& a, bool& handled);
+    juce::var chordsVar(int stage) const;
+    juce::var notesVar(int stage, double from, double to) const;
+    juce::var choicesVar(int stage, int bar, int half) const;
+    juce::var exportMidi(int stage);
     void timerCallback() override;
-    void markHarmonyDirty() { harmonyDirty_.store(true); ++harmonyVersion_; }
-    void rebuildSnapshot();
-    void advanceStageClock(int bars);
+    void markHarmonyDirty() { ++harmonyVersion_; harmonyDirty_.store(true); }
+    void rebuildSlot(int slot);
     void mutateOnLoop(int loops);
     int activeSlot() const;
     void setActiveSlot(int slot);
+    void switchSlot(int slot);
     void storeSoundInSlot(int slot);     // km seed -> slot (bankMutex_ held)
     void loadSoundFromSlot(int slot);    // slot -> km seed (bankMutex_ held)
+    void soundReplaced();                // after loadSoundFromSlot: garden, history, parameters
+
+    // ---- Parameters <-> active slot ----
+    void setParam(const juce::String& id, float value);
+    void pushSoundGenes();
+    void pushHarmony();                  // genome and phase -> parameters
+    bool pullSoundGenes();
+    bool pullHarmony();                  // also called by an offline bounce
+    void gesture(juce::RangedAudioParameter*, bool begin);
+
+    // ---- Undo for harmony ----
+    struct HEdit { HSeed seed; bool withSound = false; };
+    struct HHistory { std::deque<HEdit> undo, redo; juce::String lastTag; juce::uint32 lastTime = 0; };
+    void remember(const juce::String& tag, bool withSound = false);
+    bool undoHarmony(bool redo);
 
     km::Seed seed = km::makeInitSeed();
     km::Branches branches = km::makeBranches(seed.branchSeed);
@@ -92,53 +118,92 @@ private:
     bool dirty = false;
     std::atomic<int> version{1};
 
+    // ---- Macros: each knob moves any number of genes ----
+    struct MacroTarget { int gene = -1; float depth = 0.0f; };
+    static constexpr int kMacroTargets = 12;
+    using MacroMap = std::array<std::array<MacroTarget, kMacroTargets>, km::numMacros>;
+    void resetMacros();
+
     struct Shared {
-        km::Genome genes;
-        std::array<bool, km::NG> locks;
-        km::Branches br;
+        std::array<bool, km::NG> locks{};
+        km::Branches br{};
+        MacroMap macros{};
     };
     juce::SpinLock sharedLock;
     Shared shared;
     std::atomic<int> sharedVersion{1};
+    std::array<juce::String, km::numMacros> macroNames_;
 
-    // Slots
+    // ---- Slots ----
+    static constexpr int kLayers = 3;            // bass, pad, arp
+    static constexpr int kSynths = kLayers + 1;  // + live notes
+    // Everything the audio thread needs from one slot. Immutable once built.
+    struct LiveSlot {
+        std::array<keimling::PlaySnapshot, keimling::kNumStages> stage;
+        std::array<int, keimling::kNumStages> lengths{};
+        bool loopStages = true;
+        km::Genome genes{};                          // own sound (the active slot uses the parameters)
+        std::array<bool, kSynths> hasSound{};        // layer has its own sound ...
+        std::array<km::Genome, kSynths> sound{};     // ... this one
+        std::array<std::array<int8_t, 6>, 12> keyChord{};  // one-finger chords, -1 = unused
+    };
+    using LivePtr = std::shared_ptr<const LiveSlot>;
+
     mutable std::mutex bankMutex_;
     keimling::SeedBank bank_;
+    std::array<HHistory, keimling::kNumSeedSlots> hHistory_;
     juce::Random rng_;
-    int soundSlot_ = 0;  // slot whose sound is in `seed`
+    int soundSlot_ = 0;                  // slot whose sound is in `seed`
+    std::atomic<int> boundSlot_{0};      // slot the gene parameters stand for, -1 while switching
 
-    std::shared_ptr<const keimling::PlaySnapshot> live_;
-    std::vector<std::shared_ptr<const keimling::PlaySnapshot>> retired_;
+    std::array<LivePtr, keimling::kNumSeedSlots> live_;
+    std::mutex buildMutex_;              // guards retired_
+    std::vector<LivePtr> retired_;
     std::atomic<bool> harmonyDirty_{true};
-    std::atomic<int> harmonyVersion_{1};
+    std::atomic<int> harmonyVersion_{1}, chordsVersion_{1};
 
-    // Audio thread
+    // ---- Parameters ----
+    struct Bound { juce::RangedAudioParameter* p = nullptr; std::atomic<float>* raw = nullptr; float last = 0.0f; };
+    std::array<Bound, km::NG> geneP_;
+    std::array<Bound, km::numHarmonyGenes> harmP_;
+    Bound phaseP_;
+    std::vector<Bound> watched_;         // shown in the harmony view, only watched for changes
+    std::vector<std::pair<juce::RangedAudioParameter*, juce::uint32>> openGestures_;
+
+    std::atomic<float>*pBranch = nullptr, *pGrowth = nullptr, *pPlay = nullptr, *pTempo = nullptr, *pSlot = nullptr,
+                      *pTranspose = nullptr, *pDensity = nullptr, *pReverb = nullptr, *pRevSize = nullptr, *pKeys = nullptr,
+                      *pBend = nullptr;
+    std::array<std::atomic<float>*, kSynths> pLevel{};
+    std::array<std::atomic<float>*, km::numMacros> pMacro{};
+
+    // ---- Audio thread ----
+    void updatePatches(const LiveSlot&, int slot, int stage);
+    void handleLive(const juce::MidiMessage&, int at, const LiveSlot*);
     Shared audioCopy;
-    int audioSeen = 0, lastB = -99;
-    float lastT = -1;
-    const keimling::PlaySnapshot* lastSnap_ = nullptr;
-    static constexpr int kLayers = 3;
-    km::Synth synths_[kLayers];
+    int audioSeen = 0;
+    std::array<float, km::NG + km::numMacros + 4> patchKey_{};  // everything the patches depend on
+    const LiveSlot* patchSlot_ = nullptr;
+    km::Synth synths_[kSynths];
     juce::AudioBuffer<float> layerBuf_;
+    std::array<float, kSynths> level_{};
+    juce::Reverb reverb_;
+    int reverbTail_ = 0;
     juce::MidiMessageCollector uiNotes;
     juce::MidiBuffer generated_, live_in_;
     keimling::Sequencer sequencer_;
+    std::array<std::array<int8_t, 128>, kLayers> sounding_{};   // written pitch -> transposed pitch
+    struct Held { std::array<int8_t, 6> notes{-1, -1, -1, -1, -1, -1}; };
+    std::array<Held, 128> held_{};
+    std::array<int, 128> liveRef_{};
     double sampleRate_ = 44100.0;
     double internalBeat_ = 0.0;
     bool wasPlaying_ = false;
-    int64_t lastBar_ = -1, lastLoop_ = -1;
+    int64_t lastLoop_ = -1;
 
-    std::atomic<int> pendingBars_{0}, pendingLoops_{0};
+    std::atomic<int> pendingLoops_{0};
     std::atomic<double> loopBeat_{0.0};
+    std::atomic<int> playStage_{0}, playBar_{0};
     std::atomic<bool> running_{false};
-
-    std::atomic<float>* pBranch = nullptr;
-    std::atomic<float>* pGrowth = nullptr;
-    std::atomic<float>* pPlay = nullptr;
-    std::atomic<float>* pTempo = nullptr;
-    std::atomic<float>* pSlot = nullptr;
-    std::atomic<float>* pLevel[kLayers] = {};
-    int lastSlotParam_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(KeimlingProcessor)
 };

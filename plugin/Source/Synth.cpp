@@ -66,11 +66,20 @@ static inline float blep (float t, float dt)
     return 0.0f;
 }
 
+// sin (2 pi ph) für ph in 0..1, Fehler unter 1e-7, deutlich schneller als std::sin
+static inline float sin2pi (float ph)
+{
+    float a = 0.5f - ph;
+    if (a > 0.25f) a = 0.5f - a; else if (a < -0.25f) a = -0.5f - a;
+    const float z = k2Pi * a, q = z * z;
+    return z * (1.0f + q * (-1.0f / 6 + q * (1.0f / 120 + q * (-1.0f / 5040 + q * (1.0f / 362880 - q / 39916800)))));
+}
+
 static inline float shape (int k, float ph, float dt)
 {
     switch (k)
     {
-        case 0: return std::sin (k2Pi * ph);
+        case 0: return sin2pi (ph);
         case 1: return 4.0f * std::abs (ph - 0.5f) - 1.0f;
         case 2: return 2.0f * ph - 1.0f - blep (ph, dt);
         default:
@@ -109,10 +118,59 @@ void Synth::prepare (double rate)
         echoLp[c] = 0;
     }
     chPos = echoPos = 0;
+    idle = true; quiet = 0;
+    bend = mod = pressure = vib = 0; sustain = false;
+    snap();
     echoTime = cur.m[ET] * 0.001f * (float) sr;
 }
 
-void Synth::setPatch (const Genome& g) { cur = mapGenome (g); }
+void Synth::setPatch (const Genome& g) { tgt = g; moving = true; }
+
+void Synth::snap() { now = tgt; cur = mapGenome (now); moving = false; }
+
+static bool isSwitch (int gene) { return geneDefs()[(size_t) gene].map == Map::Step; }
+
+void Synth::glide()
+{
+    const float k = 1.0f - std::exp (-(float) (kCtl * 2) / (0.008f * (float) sr));
+    bool more = false, envs = false;
+    bool ch[NG] {};
+    for (int i = 0; i < NG; ++i)
+    {
+        const auto g = (size_t) i;
+        if (now[g] == tgt[g]) continue;
+        const float d = tgt[g] - now[g];
+        if (isSwitch (i) || std::abs (d) < 1e-4f) now[g] = tgt[g];
+        else { now[g] += d * k; more = true; }
+        cur.m[i] = mapGene (geneDefs()[g], now[g]);
+        ch[i] = ! isSwitch (i);
+        envs |= i >= AA && i <= MR;
+    }
+    for (auto& v : voices)
+        if (v.active)
+        {
+            for (int i = 0; i < NG; ++i) if (ch[i]) v.p.m[i] = cur.m[i];
+            if (envs) setEnvs (v);
+        }
+    moving = more;
+}
+
+void Synth::setEnvs (Voice& v)
+{
+    auto& m = v.p.m;
+    const float rate = (float) sr, crate = (float) sr / kCtl;
+    v.amp.set (m[AA], m[AD], m[AS], m[AR], rate);
+    v.fenv.set (m[FA], m[FD], m[FS], m[FR], crate);
+    v.menv.set (m[MA], m[MD], m[MS], m[MR], crate);
+}
+
+void Synth::setSustain (bool on)
+{
+    sustain = on;
+    if (on) return;
+    for (auto& v : voices)
+        if (v.held) { v.held = false; v.amp.off(); v.fenv.off(); v.menv.off(); }
+}
 
 int Synth::activeVoices() const
 {
@@ -135,6 +193,8 @@ float Synth::lfoShape (int s, float ph, float& sh, uint32_t& rng, bool wrapped)
 
 void Synth::noteOn (int note, float velocity)
 {
+    if (moving && activeVoices() == 0) snap();     // nichts klingt: neuer Klang ab der ersten Note
+    idle = false; quiet = 0;
     Voice* v = nullptr;
     for (auto& x : voices) if (x.active && x.note == note) { v = &x; break; }
     if (! v) for (auto& x : voices) if (! x.active) { v = &x; break; }
@@ -150,6 +210,8 @@ void Synth::noteOn (int note, float velocity)
 
     const bool retrig = v->active;
     v->p = cur;
+    for (int i = 0; i < NG; ++i) if (isSwitch (i)) v->p.m[i] = mapGene (geneDefs()[(size_t) i], tgt[(size_t) i]);
+    v->held = false;
     auto& m = v->p.m;
     v->active = true;
     v->note = note;
@@ -160,10 +222,7 @@ void Synth::noteOn (int note, float velocity)
     v->pitch = (m[GL] > 0.001f && lastPitch >= 0) ? lastPitch : (float) note;
     lastPitch = (float) note;
 
-    const float rate = (float) sr, crate = (float) sr / kCtl;
-    v->amp.set (m[AA], m[AD], m[AS], m[AR], rate);
-    v->fenv.set (m[FA], m[FD], m[FS], m[FR], crate);
-    v->menv.set (m[MA], m[MD], m[MS], m[MR], crate);
+    setEnvs (*v);
     if (! retrig)
     {
         v->amp.v = v->fenv.v = v->menv.v = 0;
@@ -182,12 +241,15 @@ void Synth::noteOff (int note)
 {
     for (auto& v : voices)
         if (v.active && v.note == note && v.amp.st != 4)
-        { v.amp.off(); v.fenv.off(); v.menv.off(); }
+        {
+            if (sustain) v.held = true;
+            else { v.amp.off(); v.fenv.off(); v.menv.off(); }
+        }
 }
 
 void Synth::allNotesOff()
 {
-    for (auto& v : voices) { v.amp.off(); v.fenv.off(); v.menv.off(); }
+    for (auto& v : voices) { v.held = false; v.amp.off(); v.fenv.off(); v.menv.off(); }
 }
 
 void Synth::control (Voice& v)
@@ -206,7 +268,7 @@ void Synth::control (Voice& v)
     if (m[GL] > 0.001f) v.pitch += ((float) v.note - v.pitch) * (1.0f - std::exp (-step * 3.0f / m[GL]));
     else v.pitch = (float) v.note;
 
-    const float pm = me * m[MP] + v.l1v * m[L1P] / 100.0f;      // Halbtöne
+    const float pm = me * m[MP] + v.l1v * m[L1P] / 100.0f + bend + vib;      // Halbtöne
     const float base = 440.0f * std::pow (2.0f, (v.pitch + pm - 69.0f) / 12.0f);
     // Analog-Drift: fester Versatz pro Note plus langsames Wandern, bis ±8 Cent
     for (int o = 0; o < 3; ++o)
@@ -233,7 +295,7 @@ void Synth::control (Voice& v)
 
     const float kt = m[F1K] * ((float) v.note - 60.0f) / 12.0f;
     const float velOct = m[VF] * (v.vel - 0.7f) * 3.0f;     // Anschlag öffnet das Filter
-    const float fc1 = m[F1C] * std::pow (2.0f, fe * m[F1E] + v.l1v * m[L1C] + kt + velOct);
+    const float fc1 = m[F1C] * std::pow (2.0f, fe * m[F1E] + v.l1v * m[L1C] + kt + velOct + pressure * 2.0f);
     v.f1.set (fc1, m[F1R], rate);
     if (m[F1S] > 0.5f) v.f1b.set (fc1, m[F1R] * 0.35f, rate);
     v.f2.set (m[F2C] * std::pow (2.0f, kt), m[F2R], rate);
@@ -248,7 +310,27 @@ void Synth::render (float* L, float* R, int n)
 {
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
+    if (idle) { if (moving) snap(); return; }
 
+    // In kurzen Stücken, damit Regler und Spielhilfen fein genug wirken
+    for (int from = 0; from < n; )
+    {
+        const int len = std::min (kCtl * 2, n - from);
+        if (moving) glide();
+        if (mod > 0.0f)
+        {
+            vibPh += 5.5f * (float) len / (float) sr; if (vibPh >= 1) vibPh -= 1;
+            vib = sin2pi (vibPh) * mod * 0.5f;
+        }
+        else vib = 0;
+        renderVoices (L + from, R + from, len);
+        from += len;
+    }
+    renderFx (L, R, n);
+}
+
+void Synth::renderVoices (float* L, float* R, int n)
+{
     for (auto& v : voices)
     {
         if (! v.active) continue;
@@ -258,21 +340,19 @@ void Synth::render (float* L, float* R, int n)
         const bool steep = m[F1S] > 0.5f;
         const float drive = m[F1D], f2mix = m[F2M];
         const float nc = 0.05f + 0.95f * m[NC];
+        // Stumme Quellen gar nicht erst rechnen
+        const bool use2 = m[O2L] > 0.0f || m[FM] > 0.0f || m[MF] != 0.0f, use3 = m[O3L] > 0.0f;
+        const bool useSub = m[SUB] > 0.0f, useNoise = m[NL] > 0.0f;
 
         for (int i = 0; i < n; ++i)
         {
             if (v.ctr-- <= 0) { control (v); v.ctr = kCtl - 1; }
 
-            const float o2 = morph (v.w2, v.ph2, v.inc2);
-            advance (v.ph2, v.inc2);
-            const float o3 = morph (v.w3, v.ph3, v.inc3);
-            advance (v.ph3, v.inc3);
-            const float sub = std::sin (k2Pi * v.phs);
-            advance (v.phs, v.incs);
-            const float white = randf (v.rng) * 2 - 1;
-            v.nlp += (white - v.nlp) * nc;
-
-            const float mono = o2 * m[O2L] + o3 * m[O3L] + sub * m[SUB] + v.nlp * m[NL];
+            float mono = 0.0f, o2 = 0.0f;
+            if (use2) { o2 = morph (v.w2, v.ph2, v.inc2); advance (v.ph2, v.inc2); mono += o2 * m[O2L]; }
+            if (use3) { mono += morph (v.w3, v.ph3, v.inc3) * m[O3L]; advance (v.ph3, v.inc3); }
+            if (useSub) { mono += sin2pi (v.phs) * m[SUB]; advance (v.phs, v.incs); }
+            if (useNoise) { v.nlp += ((randf (v.rng) * 2 - 1) - v.nlp) * nc; mono += v.nlp * m[NL]; }
             float sl = mono, sr2 = mono;
             const float fmMul = 1.0f + v.fmIdx * o2;
             for (int u = 0; u < nU; ++u)
@@ -303,7 +383,12 @@ void Synth::render (float* L, float* R, int n)
         }
     }
 
-    // ---------- Effekte (aus dem aktuellen Patch) ----------
+}
+
+// ---------- Effekte (aus dem aktuellen Patch) ----------
+void Synth::renderFx (float* L, float* R, int n)
+{
+    float peak = 0.0f;
     const float dr = cur.m[DR], chMix = cur.m[CH], em = cur.m[EM], ef = cur.m[EF];
     const float vol = cur.m[VO] * cur.m[VO] * 1.6f;
     const float targetEcho = std::clamp (cur.m[ET] * 0.001f * (float) sr, 1.0f, (float) echoBuf[0].size() - 2);
@@ -345,6 +430,7 @@ void Synth::render (float* L, float* R, int n)
         }
         // leichtes Über-Kreuz-Feedback für Stereo-Tiefe
         echoBuf[0][(size_t) echoPos] = x[0] + (echoLp[0] * 0.8f + echoLp[1] * 0.2f) * ef;
+        peak = std::max (peak, std::max (std::abs (echoBuf[0][(size_t) echoPos]), std::max (std::abs (out[0]), std::abs (out[1]))));
         echoBuf[1][(size_t) echoPos] = x[1] + (echoLp[1] * 0.8f + echoLp[0] * 0.2f) * ef;
         echoPos = (echoPos + 1) % eN;
 
@@ -357,5 +443,9 @@ void Synth::render (float* L, float* R, int n)
             (c ? R : L)[i] = s;
         }
     }
+
+    // Erst wenn auch die ganze Echo-Schleife still ist, darf der Synth schlafen
+    if (peak < 1e-6f && activeVoices() == 0) { if ((quiet += n) > eN) idle = true; }
+    else quiet = 0;
 }
 } // namespace km

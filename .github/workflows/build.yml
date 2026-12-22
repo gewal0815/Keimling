@@ -49,13 +49,16 @@ jobs:
         run: cmake -S . -B build -A x64 -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_TESTS=OFF -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
 
       - name: Bauen
-        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingTests StudioTests AudioPathTests
+        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingInstrument_VST3 KeimlingTests InstrumentTests StudioTests AudioPathTests
 
       - name: Klang-Tests
         run: build\plugin\KeimlingTests_artefacts\Release\KeimlingTests.exe
 
       - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
         run: build\plugin\AudioPathTests_artefacts\Release\AudioPathTests.exe
+
+      - name: Instrument-Tests
+        run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe
 
       - name: Studio-Tests (mit VST3-Hosting)
         shell: pwsh
@@ -66,16 +69,21 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
           Expand-Archive pv.zip -DestinationPath pv
-          $out = & .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog "build\plugin\Keimling_artefacts\Release\VST3\Keimling.vst3" 2>&1 | Out-String
-          Write-Output $out
           # pluginval liefert unter Windows nicht immer einen verlässlichen Exit-Code: Ausgabe auswerten
-          if ($out -match 'SUCCESS' -and $out -notmatch 'FAILED') { exit 0 } else { exit 1 }
+          $bad = 0
+          foreach ($p in "build\plugin\Keimling_artefacts\Release\VST3\Keimling.vst3", "build\plugin\KeimlingInstrument_artefacts\Release\VST3\Keimling Instrument.vst3") {
+            $out = & .\pv\pluginval.exe --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog $p 2>&1 | Out-String
+            Write-Output $out
+            if (-not ($out -match 'SUCCESS' -and $out -notmatch 'FAILED')) { $bad = 1 }
+          }
+          exit $bad
 
       - uses: actions/upload-artifact@v4
         with:
           name: Keimling-Windows-x64
           path: |
             build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3
+            build/plugin/KeimlingInstrument_artefacts/Release/VST3/Keimling Instrument.vst3
             build/plugin/Keimling_artefacts/Release/Standalone/Keimling.exe
 
 
@@ -94,7 +102,7 @@ jobs:
 
       - name: Bauen
         run: |
-          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingTests StudioTests AudioPathTests; do
+          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingInstrument_VST3 KeimlingInstrument_AU KeimlingTests InstrumentTests StudioTests AudioPathTests; do
             cmake --build build --config Release --parallel --target "$t" -- -quiet
           done
 
@@ -104,12 +112,15 @@ jobs:
       - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
         run: build/plugin/AudioPathTests_artefacts/Release/AudioPathTests
 
+      - name: Instrument-Tests
+        run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests
+
       - name: Studio-Tests (mit VST3-Hosting)
         run: build/plugin/StudioTests_artefacts/Release/StudioTests "$PWD/build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3"
 
       - name: Ad-hoc signieren
         run: |
-          for b in build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 build/plugin/Keimling_artefacts/Release/AU/Keimling.component build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app; do
+          for b in build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 build/plugin/Keimling_artefacts/Release/AU/Keimling.component build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app "build/plugin/KeimlingInstrument_artefacts/Release/VST3/Keimling Instrument.vst3" "build/plugin/KeimlingInstrument_artefacts/Release/AU/Keimling Instrument.component"; do
             codesign --force --deep --sign - "$b"
           done
 
@@ -117,7 +128,9 @@ jobs:
         run: |
           curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pv.zip
-          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3
+          for p in "build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3" "build/plugin/KeimlingInstrument_artefacts/Release/VST3/Keimling Instrument.vst3"; do
+            ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --skip-gui-tests --validate-in-process --output-dir pvlog "$p"
+          done
 
       - name: Packen
         run: |
@@ -125,6 +138,8 @@ jobs:
           ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3 dist/Keimling-VST3.zip
           ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/AU/Keimling.component dist/Keimling-AU.zip
           ditto -c -k --keepParent build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app dist/Keimling-App.zip
+          ditto -c -k --keepParent "build/plugin/KeimlingInstrument_artefacts/Release/VST3/Keimling Instrument.vst3" dist/Keimling-Instrument-VST3.zip
+          ditto -c -k --keepParent "build/plugin/KeimlingInstrument_artefacts/Release/AU/Keimling Instrument.component" dist/Keimling-Instrument-AU.zip
 
       - uses: actions/upload-artifact@v4
         with:
