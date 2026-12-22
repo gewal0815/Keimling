@@ -1027,7 +1027,7 @@ if(t.vals&&P&&!dragging)for(const[k,v]of Object.entries(t.vals)){for(const kn of
 if(t.err)toast('Fehler: '+t.err);
 {const es=$('expStat');if(t.export&&t.export.on){es.textContent='Export '+Math.round(t.export.prog*100)+' %';window._expOn=true}else if(t.export&&t.export.file&&window._expOn){window._expOn=false;es.innerHTML='';const b=el('button','pri','WAV im Ordner zeigen');b.onclick=()=>call('reveal');es.append(b);toast('Export fertig: '+t.export.file)}}
 if(was!==t.learn&&!t.learn&&was){toast('Zugeordnet');}
-if(t.v>known&&!busy&&!dragging)pull();
+if(META&&t.v>known&&!busy&&!dragging)pull();
 if(P&&(t.p||t.b!==window._lastB)){window._lastB=t.b;const X=bx(t.b),w=L.clientWidth;
 if(t.p&&follow&&!drag&&(X>w-40||X<0))setScroll(t.b-Math.min(2,20/ppb));else{drawRuler();movePh()}if(tab==='edit')drawEd()}
 if(t.r&&t.p){if(recA==null||t.b<recA)recA=was2&&t.b<was2?(P&&P.loop?P.loopStart:t.b):t.b;if(!drag)drawLanes()}else if(recA!=null){recA=null;drawLanes()}
