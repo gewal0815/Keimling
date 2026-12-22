@@ -54,11 +54,11 @@ jobs:
       - name: Klang-Tests
         run: build\plugin\KeimlingTests_artefacts\Release\KeimlingTests.exe
 
-      - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
-        run: build\plugin\AudioPathTests_artefacts\Release\AudioPathTests.exe
-
       - name: Instrument-Tests
         run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe
+
+      - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
+        run: build\plugin\AudioPathTests_artefacts\Release\AudioPathTests.exe
 
       - name: Studio-Tests (mit VST3-Hosting)
         shell: pwsh
@@ -109,11 +109,11 @@ jobs:
       - name: Klang-Tests
         run: build/plugin/KeimlingTests_artefacts/Release/KeimlingTests
 
-      - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
-        run: build/plugin/AudioPathTests_artefacts/Release/AudioPathTests
-
       - name: Instrument-Tests
         run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests
+
+      - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
+        run: build/plugin/AudioPathTests_artefacts/Release/AudioPathTests
 
       - name: Studio-Tests (mit VST3-Hosting)
         run: build/plugin/StudioTests_artefacts/Release/StudioTests "$PWD/build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3"

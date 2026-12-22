@@ -196,7 +196,7 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
     }
     if (name == "noteOn" || name == "noteOff") {
         const int nn = juce::jlimit(0, 127, int(a["n"]));
-        const int ch = bool(a["raw"]) ? 16 : 2;  // 16: play exactly this note, no one-finger chord
+        const int ch = bool(a["raw"]) ? 16 : 15;  // 15: never a layer of the track; 16: play exactly this note, no one-finger chord
         auto m = name == "noteOn" ? juce::MidiMessage::noteOn(ch, nn, float(juce::jlimit(0.05, 1.0, double(a["v"]))))
                                   : juce::MidiMessage::noteOff(ch, nn);
         m.setTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001);
@@ -321,6 +321,8 @@ juce::var KeimlingProcessor::harmonyVar() const {
     o->setProperty("v", harmonyVersion_.load());
     o->setProperty("cv", chordsVersion_.load());
     o->setProperty("slot", slot);
+    o->setProperty("track", trackMode());                      // plays the notes of its track
+    o->setProperty("writes", bool(onChordsEdited));            // new chords go into the track
     juce::Array<juce::var> slots;
     for (int i = 0; i < kNumSeedSlots; ++i) slots.add(u8(bank_.seed(i).name));
     o->setProperty("slots", slots);
@@ -539,6 +541,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     // Changes the active seed as one undo step; same tag in quick succession = same step.
     auto edit = [this](const juce::String& tag, auto fn) {
         remember(tag);
+        edited();
         {
             std::lock_guard<std::mutex> lock(bankMutex_);
             HSeed& s = bank_.active();
@@ -553,6 +556,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     };
     // The whole slot was replaced, sound included.
     auto slotReplaced = [this] {
+        edited();
         soundReplaced();
         pushHarmony();
         ++harmonyVersion_;
@@ -598,6 +602,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     if (name == "h.geneText") return harmonyGeneText(juce::jlimit(0, kNumGenes - 1, int(a["i"])), juce::jlimit(0.0f, 1.0f, float(v)));
 
     if (name == "h.slot") {
+        edited();
         setActiveSlot(int(a["i"]));
         return harmonyVar();
     }
@@ -693,7 +698,17 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     if (name == "h.layer") {
         const auto i = size_t(juce::jlimit(0, kLayers - 1, int(a["i"])));
         const auto txt = a["name"].toString().toStdString();
-        return edit({}, [&](HSeed& s) { s.layerSounds[i] = txt; });
+        const bool drag = txt.rfind("ast:", 0) == 0;  // pulling a layer along the plant is one step
+        return edit(drag ? "layer" + juce::String(int(i)) : juce::String(), [&](HSeed& s) { s.layerSounds[i] = txt; });
+    }
+    if (name == "h.scatter") {  // each layer on its own branch
+        std::array<int, km::numBranches> order;
+        for (int i = 0; i < km::numBranches; ++i) order[size_t(i)] = i + 1;
+        for (int i = km::numBranches - 1; i > 0; --i) std::swap(order[size_t(i)], order[size_t(rng_.nextInt(i + 1))]);
+        return edit({}, [&](HSeed& s) {
+            for (size_t i = 0; i < size_t(kLayers); ++i)
+                s.layerSounds[i] = ("ast:" + juce::String(order[i]) + ":" + juce::String(0.3f + 0.6f * rng_.nextFloat(), 2)).toStdString();
+        });
     }
     if (name == "h.param") {
         const auto id = a["id"].toString();
@@ -707,6 +722,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         if (bool(a["end"])) gesture(p, false);
         ++harmonyVersion_;
         if (id == "density") {
+            edited();
             harmonyDirty_.store(false);
             rebuildSlot(soundSlot_);
         }
@@ -741,6 +757,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
 
     // ---- Undo, slots, library ----
     if (name == "h.undo" || name == "h.redo") {
+        edited();
         if (undoHarmony(name == "h.redo")) {
             ++harmonyVersion_;
             harmonyDirty_.store(false);
