@@ -293,7 +293,7 @@ juce::String AudioApp::advice()
         if (i.panel && i.buffer > 64)
             return U ("Dein Treiber gibt ") + juce::String (i.buffer) + U (" Samples vor, das lässt sich nur in seinem eigenen Fenster ändern. Klick auf „Treiber-Einstellungen“, stell den Puffer auf 64 oder 32 Samples und, falls vorhanden, den Modus auf „Low Latency“.");
         if (i.panel)
-            return U ("Der Puffer ist schon klein, der Treiber rechnet aber eigene Reserve dazu. Klick auf „Treiber-Einstellungen“ und stell den Modus auf „Low Latency“ oder die Reserve (Safe Mode, USB-Puffer) kleiner.");
+            return U ("Der Puffer ist schon klein, der Treiber rechnet aber eigene Reserve dazu. Klick auf „Treiber-Einstellungen“ und stell den Modus auf „Low Latency“ oder die Reserve (Safe Mode, USB-Puffer) kleiner. Reicht das nicht, nimm dort 32 Samples.");
     }
     const int all = dropouts(), loading = dropoutsWhileLoading();
     if (all - loading > 3) return U ("Es gab Aussetzer bei laufendem Ton. Hören sie nicht auf, stell den Puffer eine Stufe größer.");
