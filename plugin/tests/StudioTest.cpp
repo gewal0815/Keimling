@@ -451,6 +451,7 @@ static void sendTests()
 static void freezeTests()
 {
     auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.setNonRealtime (true);             // der Test rechnet schneller als Echtzeit: auf die Datei warten, statt Lücken zu hören
     p.command ("new", {});
     while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
     p.command ("transport", args ({ { "loop", false }, { "bpm", 120 } }));
@@ -461,7 +462,7 @@ static void freezeTests()
     auto listen = [&]
     {
         p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 1.0); p.command ("play", {});
-        std::vector<double> v; for (int i = 0; i < 24; ++i) { v.push_back (render (p, 0.25).rms); juce::Thread::sleep (3); }
+        std::vector<double> v; for (int i = 0; i < 24; ++i) { v.push_back (render (p, 0.25).rms); }
         p.command ("stop", {}); return v;
     };
     auto freeze = [&]
@@ -474,7 +475,6 @@ static void freezeTests()
     const auto before = listen();
     CHECK (freeze(), "Keimling-Spur eingefroren");
     CHECK (p.instrumentOf (id) == nullptr && p.engine().graph()->nodes[0].fx.empty(), "Instrument und Inserts sind entladen");
-    juce::Thread::sleep (300);
     const auto after = listen();
     double worst = 0, loud = 0; for (size_t i = 0; i < before.size(); ++i) { worst = std::max (worst, std::abs (before[i] - after[i])); loud = std::max (loud, before[i]); }
     std::printf ("   lautestes Stueck %.4f, groesster Unterschied %.4f\n", loud, worst);
@@ -881,9 +881,9 @@ int main (int argc, char** argv)
         const auto until = juce::Time::getMillisecondCounter() + 40000;
         while (hosted().frozen.empty() && juce::Time::getMillisecondCounter() < until) p.pumpMessages();
         CHECK (! hosted().frozen.empty() && p.instrumentOf (tid) == nullptr, "VST3 eingefroren und entladen");
-        juce::Thread::sleep (300);
+        p.setNonRealtime (true);
         p.command ("seek", args ({ { "beat", 0 } })); p.command ("play", {});
-        CHECK (render (p, 1.0).rms > 0.001, "eingefrorenes VST3 klingt"); p.command ("stop", {});
+        CHECK (render (p, 1.0).rms > 0.001, "eingefrorenes VST3 klingt"); p.command ("stop", {}); p.setNonRealtime (false);
         const auto file = audioFile (hosted().frozen);
         p.command ("freeze", args ({ { "id", tid }, { "on", false } }));
         CHECK (p.instrumentOf (tid) != nullptr, "VST3 nach dem Auftauen wieder geladen");
