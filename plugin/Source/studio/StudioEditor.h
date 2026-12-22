@@ -23,7 +23,7 @@ private:
     StudioProcessor& proc;
     std::map<int, juce::String> chunks;
     int nextChunk = 1;
-    juce::TextButton bKeim { "Keimling" }, bArr { "Arrangement" }, bAdd { "+ Keimling-Spur" };
+    juce::TextButton bKeim { "Keimling" }, bArr { "Arrangement" }, bAdd { "+ Keimling-Spur" }, bAudio;
     juce::ComboBox trackBox;
     juce::Label info;
     juce::WebBrowserComponent web;
@@ -32,5 +32,6 @@ private:
     juce::String keimTrack;
     juce::StringArray lastIds;
     bool keimMode = true;
+    int audioTick = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StudioEditor)
 };

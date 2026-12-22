@@ -49,13 +49,16 @@ jobs:
         run: cmake -S . -B build -A x64 -DKEIMLING_BUILD_PLUGIN=ON -DKEIMLING_BUILD_TESTS=OFF -DJUCE_WEBVIEW2_PACKAGE_LOCATION="${{ runner.temp }}\nuget"
 
       - name: Bauen
-        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingInstrument_VST3 KeimlingTests InstrumentTests StudioTests
+        run: cmake --build build --config Release --parallel --target Keimling_VST3 Keimling_Standalone KeimlingInstrument_VST3 KeimlingTests InstrumentTests StudioTests AudioPathTests
 
       - name: Klang-Tests
         run: build\plugin\KeimlingTests_artefacts\Release\KeimlingTests.exe
 
       - name: Instrument-Tests
         run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe
+
+      - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
+        run: build\plugin\AudioPathTests_artefacts\Release\AudioPathTests.exe
 
       - name: Studio-Tests (mit VST3-Hosting)
         shell: pwsh
@@ -99,7 +102,7 @@ jobs:
 
       - name: Bauen
         run: |
-          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingInstrument_VST3 KeimlingInstrument_AU KeimlingTests InstrumentTests StudioTests; do
+          for t in Keimling_VST3 Keimling_AU Keimling_Standalone KeimlingInstrument_VST3 KeimlingInstrument_AU KeimlingTests InstrumentTests StudioTests AudioPathTests; do
             cmake --build build --config Release --parallel --target "$t" -- -quiet
           done
 
@@ -108,6 +111,9 @@ jobs:
 
       - name: Instrument-Tests
         run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests
+
+      - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
+        run: build/plugin/AudioPathTests_artefacts/Release/AudioPathTests
 
       - name: Studio-Tests (mit VST3-Hosting)
         run: build/plugin/StudioTests_artefacts/Release/StudioTests "$PWD/build/plugin/Keimling_artefacts/Release/VST3/Keimling.vst3"

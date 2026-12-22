@@ -149,6 +149,7 @@ int main()
         // Blockgröße ändert nichts am Gespielten
         p.command ("h.stageSet", args ({ { "s", 0 }, { "k", "mutationRate" }, { "v", 0 } }));
         p.command ("h.stageSet", args ({ { "s", 1 }, { "k", "mutationRate" }, { "v", 0 } }));
+        p.command ("h.stageSet", args ({ { "s", 2 }, { "k", "mutationRate" }, { "v", 0 } }));
         p.command ("h.gene", args ({ { "i", 9 }, { "v", 1 } }));       // genug Noten, egal welche Variation
         for (int k = 0; k < 2; ++k) p.command ("h.stageSet", args ({ { "s", k }, { "k", "density" }, { "v", 1 } }));
         std::vector<int> played[2];
@@ -281,6 +282,7 @@ int main()
         KeimlingProcessor q, other; Head h;
         q.setPlayHead (&h); q.prepareToPlay (48000, 256);
         for (auto* x : { &q, &other }) { x->command ("h.factory", args ({ { "i", 6 } })); x->syncNow(); }
+        for (int i = 0; i < 3; ++i) q.command ("h.stageSet", args ({ { "s", i }, { "k", "mutationRate" }, { "v", 0 } }));   // sonst ändert der Zufall mitten im Vergleich ein Gen
         const auto otherBefore = other.trackNotes (other.naturalBeats());
 
         // trackNotes = das, was die eigene Schleife spielt
