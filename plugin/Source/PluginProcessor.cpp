@@ -1,6 +1,6 @@
 #include "PluginProcessor.h"
 
-#include "PluginEditor.h"
+// (Editor wird in PluginEditor.cpp erzeugt)
 
 #include <cmath>
 
@@ -835,6 +835,4 @@ void KeimlingProcessor::setStateInformation(const void* data, int size) {
     markHarmonyDirty();
 }
 
-juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return new KeimlingEditor(*this); }
-
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new KeimlingProcessor(); }
+// createEditor steht in PluginEditor.cpp; das Plugin selbst ist StudioProcessor (studio/StudioPlugin.cpp).

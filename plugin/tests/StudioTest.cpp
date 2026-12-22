@@ -3,10 +3,12 @@
 #include "studio/StudioProcessor.h"
 #include "Presets.h"
 #include "Synth.h"
+#include "PluginProcessor.h"
 #include <cstdio>
 
 using namespace st;
 juce::AudioProcessorEditor* StudioProcessor::createEditor() { return nullptr; }   // Test ohne Oberfläche
+juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
 static int fails = 0;
 #define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER: %s\n", msg); ++fails; } else std::printf ("ok: %s\n", msg); } while (0)
 
@@ -103,13 +105,24 @@ int main (int argc, char** argv)
     p.prepareToPlay (48000, 512);
 
     // ---------- Wiedergabe des Startprojekts ----------
-    CHECK (p.project().tracks.size() == 4, "Startprojekt hat 4 Spuren (Drums, Bass, Akkorde, Arpeggio)");
+    CHECK (p.project().tracks.size() == 2 && p.project().tracks[0].inst == Inst::Keimling, "Startprojekt: Keimling-Spur und Drums");
     p.command ("play", {});
     auto s1 = render (p, 4.0);
     std::printf ("   Startprojekt: RMS %.4f, Spitze %.3f\n", s1.rms, s1.peak);
     CHECK (s1.finite && s1.rms > 0.01 && s1.peak <= 1.0f, "Startprojekt klingt, endlich, nicht übersteuert");
     auto tick = p.tickVar();
-    CHECK (tick["m"].size() == 4, "Pegelanzeigen für alle Spuren");
+    CHECK (tick["m"].size() == 2, "Pegelanzeigen für alle Spuren");
+    {
+        // Keimling allein: klingt im Takt des Arrangements
+        p.command ("track", args ({ { "id", juce::String (p.project().tracks[1].id) }, { "mute", true } }));
+        auto sk = render (p, 3.0);
+        std::printf ("   Keimling-Spur allein: RMS %.4f\n", sk.rms);
+        CHECK (sk.finite && sk.rms > 0.005, "Keimling-Spur klingt im Arrangement");
+        p.command ("track", args ({ { "id", juce::String (p.project().tracks[1].id) }, { "mute", false } }));
+    }
+    // Akkord-Generator legt Bass/Akkorde/Arpeggio an (für die folgenden Tests)
+    p.command ("chords", args ({ { "bars", 8 }, { "key", 9 }, { "scale", 1 }, { "start", 0 } }));
+    CHECK (p.project().tracks.size() == 5, "Akkord-Generator legt 3 Spuren an");
     CHECK ((double) tick["b"] > 1.0, "Abspielposition läuft");
 
     // ---------- Cycle ----------
@@ -128,13 +141,14 @@ int main (int argc, char** argv)
     p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks.back().id) } }));
 
     // ---------- Effekte in Spuren ----------
-    const auto bassId = juce::String (p.project().tracks[1].id);
+    const auto bassId = juce::String (p.project().tracks[2].id);
+    const auto keimId = juce::String (p.project().tracks[0].id);
     for (auto& t : fxTypes()) p.command ("addFx", args ({ { "target", "t:" + bassId }, { "kind", t.id } }));
-    CHECK (p.project().tracks[1].fx.size() == (size_t) maxInserts, "höchstens 8 Inserts pro Spur");
+    CHECK (p.project().tracks[2].fx.size() == (size_t) maxInserts, "höchstens 8 Inserts pro Spur");
     auto s2 = render (p, 2.0);
     CHECK (s2.finite && s2.peak <= 1.0f, "volle Insert-Kette stabil");
     p.command ("fxParam", args ({ { "target", "t:" + bassId }, { "slot", 0 }, { "i", 0 }, { "v", 6.0 } }));
-    CHECK (std::abs (p.project().tracks[1].fx[0].params[0] - 6.0f) < 1e-4f, "Effekt-Parameter gesetzt");
+    CHECK (std::abs (p.project().tracks[2].fx[0].params[0] - 6.0f) < 1e-4f, "Effekt-Parameter gesetzt");
 
     // ---------- MIDI-Lernen ----------
     p.command ("learn", args ({ { "target", "t:" + bassId + ".vol" } }));
@@ -147,7 +161,7 @@ int main (int argc, char** argv)
         juce::MidiBuffer m; m.addEvent (juce::MidiMessage::controllerEvent (1, 21, 0), 0);
         render (p, 0.05, &m);
     }
-    CHECK (p.project().tracks[1].vol < 0.01f, "CC 21 steuert die Lautstärke");
+    CHECK (p.project().tracks[2].vol < 0.01f, "CC 21 steuert die Lautstärke");
     p.command ("track", args ({ { "id", bassId }, { "vol", 0.79 } }));
 
     // ---------- Programmwechsel ----------
@@ -156,14 +170,14 @@ int main (int argc, char** argv)
         juce::MidiBuffer m; m.addEvent (juce::MidiMessage::programChange (1, 3), 0);
         render (p, 0.05, &m);
     }
-    CHECK (p.project().tracks[1].preset == km::factoryPresets()[3].name, "Programmwechsel lädt Preset 3");
+    CHECK (p.project().tracks[2].preset == km::factoryPresets()[3].name, "Programmwechsel lädt Preset 3");
 
     // ---------- Aufnahme ----------
     {
         p.command ("stop", {}); p.command ("stop", {});
         p.command ("transport", args ({ { "loop", false } }));
         p.command ("track", args ({ { "id", bassId }, { "arm", true } }));
-        const auto clipsBefore = p.project().tracks[1].clips.size();
+        const auto clipsBefore = p.project().tracks[2].clips.size();
         p.command ("rec", {});
         juce::MidiBuffer m;
         m.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 100), 100);
@@ -172,16 +186,116 @@ int main (int argc, char** argv)
         render (p, 0.2, &m2);
         p.command ("rec", {}); p.command ("stop", {});
         render (p, 0.05);
-        const auto& cl = p.project().tracks[1].clips;
+        const auto& cl = p.project().tracks[2].clips;
         CHECK (cl.size() == clipsBefore + 1 && ! cl.back().notes.empty() && cl.back().notes[0].pitch == 48, "Aufnahme erzeugt Clip mit Note");
         p.command ("track", args ({ { "id", bassId }, { "arm", false } }));
+    }
+
+    // ---------- Controller in Clips ----------
+    {
+        p.command ("track", args ({ { "id", bassId }, { "arm", true } }));
+        const auto before = p.project().tracks[2].clips.size();
+        p.command ("rec", {});
+        juce::MidiBuffer m;
+        m.addEvent (juce::MidiMessage::controllerEvent (1, 1, 90), 50);
+        m.addEvent (juce::MidiMessage::pitchWheel (1, 12000), 60);
+        m.addEvent (juce::MidiMessage::noteOn (1, 50, (juce::uint8) 90), 70);
+        render (p, 0.3, &m);
+        p.command ("rec", {}); p.command ("stop", {});
+        render (p, 0.05);
+        const auto& cl = p.project().tracks[2].clips;
+        bool cc1 = false, pb = false;
+        if (cl.size() == before + 1) for (auto& e : cl.back().ctl) { cc1 |= e.num == 1; pb |= e.num == 128; }
+        CHECK (cc1 && pb, "Aufnahme speichert Controller und Pitchbend im Clip");
+        auto ev = buildEvents (p.project().tracks[2]);
+        int ctlEv = 0; for (auto& e : ev->ev) ctlEv += e.on >= 2;
+        CHECK (ctlEv >= 2, "Controller werden wieder abgespielt");
+        p.command ("track", args ({ { "id", bassId }, { "arm", false } }));
+    }
+
+    // ---------- Keimling spielt eine andere Spur (MIDI-Quelle) und wird aufgenommen ----------
+    {
+        auto r = p.command ("addTrack", args ({ { "inst", "synth" }, { "name", "Keimling-Noten" } }));
+        const auto dst = r["id"].toString();
+        p.command ("track", args ({ { "id", dst }, { "midiSrc", keimId }, { "arm", true } }));
+        p.command ("stop", {}); p.command ("stop", {});
+        p.command ("rec", {});
+        render (p, 4.0);
+        p.command ("rec", {}); p.command ("stop", {});
+        render (p, 0.05);
+        Track* t = nullptr; for (auto& x : p.project().tracks) if (x.id == dst.toStdString()) t = &x;
+        const size_t notes = t && ! t->clips.empty() ? t->clips.back().notes.size() : 0;
+        std::printf ("   aufgenommene Keimling-Noten: %zu\n", notes);
+        CHECK (notes > 4, "Keimling-Noten spielen die Zielspur und werden aufgenommen");
+        p.command ("delTrack", args ({ { "id", dst } }));
+    }
+
+    // ---------- Automation aufnehmen und abspielen ----------
+    {
+        p.command ("stop", {}); p.command ("stop", {});
+        p.command ("rec", {});
+        render (p, 0.3);
+        p.command ("track", args ({ { "id", bassId }, { "vol", 0.2 }, { "live", true } }));
+        render (p, 0.5);
+        p.command ("track", args ({ { "id", bassId }, { "vol", 0.9 }, { "live", true } }));
+        render (p, 0.3);
+        p.command ("rec", {}); p.command ("stop", {});
+        render (p, 0.05);
+        bool lane = false; for (auto& l : p.project().autom) if (l.target == ("t:" + bassId + ".vol").toStdString() && l.pts.size() >= 2) lane = true;
+        CHECK (lane, "Reglerbewegung als Automation aufgenommen");
+        p.command ("track", args ({ { "id", bassId }, { "vol", 0.5 } }));
+        p.command ("stop", {}); p.command ("stop", {});
+        p.command ("play", {});
+        render (p, 0.2);
+        const float v1 = p.project().tracks[2].vol;
+        render (p, 0.7);
+        const float v2 = p.project().tracks[2].vol;
+        p.command ("stop", {});
+        std::printf ("   Automation: %.2f -> %.2f\n", v1, v2);
+        CHECK (std::abs (v1 - 0.5f) > 0.05f && v2 > v1, "Automation wird abgespielt");
+        p.command ("autoDel", args ({ { "i", 0 } }));
+    }
+
+    // ---------- Parameter des Keimling-Instruments ----------
+    {
+        auto ps = p.command ("pluginParams", args ({ { "id", keimId } }));
+        CHECK (ps.isArray() && ps.size() > 3, "Keimling-Parameter als Regler verfügbar");
+        auto r = p.command ("pluginParam", args ({ { "id", keimId }, { "i", 0 }, { "v", 0.4 } }));
+        CHECK (r.isObject(), "Keimling-Parameter setzen");
+    }
+
+    // ---------- WAV-Export ----------
+    {
+        p.command ("transport", args ({ { "loop", true }, { "loopStart", 0 }, { "loopEnd", 4 } }));
+        auto r = p.command ("exportAudio", {});
+        CHECK (r.isObject(), "Export gestartet");
+        for (int k = 0; k < 40 && p.tickVar()["export"]["on"]; ++k) render (p, 0.25);
+        const juce::File f (r["file"].toString());
+        std::printf ("   Export: %s (%lld Bytes)\n", f.getFileName().toRawUTF8(), (long long) f.getSize());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::InputStream> in (f.createInputStream());
+        std::unique_ptr<juce::AudioFormatReader> rd (in ? wav.createReaderFor (in.release(), true) : nullptr);
+        const double secs = rd ? (double) rd->lengthInSamples / rd->sampleRate : 0;
+        float hi = 0; if (rd) { juce::AudioBuffer<float> b (2, (int) rd->lengthInSamples); rd->read (&b, 0, (int) rd->lengthInSamples, 0, true, true); hi = b.getMagnitude (0, b.getNumSamples()); }
+        CHECK (rd && secs > 2.0 && hi > 0.01f, "WAV enthält den Cycle-Bereich (ca. 2,2 s bei 110 BPM + Ausklang)");
+        CHECK (p.project().loop, "Cycle nach dem Export wiederhergestellt");
+        f.deleteFile();
+    }
+
+    // ---------- altes Keimling-Projekt (vor dem Arrangement) ----------
+    {
+        KeimlingProcessor k; k.prepareToPlay (48000, 512);
+        juce::MemoryBlock mb; k.getStateInformation (mb);
+        StudioProcessor q; q.prepareToPlay (48000, 512);
+        q.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (q.project().tracks.size() == 1 && q.project().tracks[0].inst == Inst::Keimling, "altes Keimling-Projekt wird als Keimling-Spur geöffnet");
     }
 
     // ---------- Akkord-Generator ----------
     p.command ("chords", args ({ { "bars", 16 }, { "key", 0 }, { "scale", 0 }, { "start", 64 } }));
     {
         bool found = false;
-        for (auto& c : p.project().tracks[2].clips) if (std::abs (c.start - 64) < 1e-6 && std::abs (c.len - 64) < 1e-6 && ! c.notes.empty()) found = true;
+        for (auto& c : p.project().tracks[3].clips) if (std::abs (c.start - 64) < 1e-6 && std::abs (c.len - 64) < 1e-6 && ! c.notes.empty()) found = true;
         CHECK (found, "Akkord-Generator schreibt 16 Takte ab Takt 17");
     }
 
@@ -190,12 +304,12 @@ int main (int argc, char** argv)
         auto json = juce::JSON::toString (p.projectVar());
         Project q;
         CHECK (fromVar (juce::JSON::parse (json), q), "Projekt-JSON lesbar");
-        CHECK (q.tracks.size() == p.project().tracks.size() && q.tracks[1].fx.size() == p.project().tracks[1].fx.size()
+        CHECK (q.tracks.size() == p.project().tracks.size() && q.tracks[2].fx.size() == p.project().tracks[2].fx.size()
                && q.tracks[2].clips.size() == p.project().tracks[2].clips.size() && q.maps.size() == 1, "Spuren, Inserts, Clips und MIDI-Zuordnung bleiben erhalten");
         juce::MemoryBlock mb; p.getStateInformation (mb);
         StudioProcessor p2; p2.prepareToPlay (48000, 512);
         p2.setStateInformation (mb.getData(), (int) mb.getSize());
-        CHECK (p2.project().tracks.size() == p.project().tracks.size(), "DAW-Zustand wiederhergestellt");
+        CHECK (p2.project().tracks.size() == p.project().tracks.size() && ! p2.project().tracks[0].keimState.empty(), "DAW-Zustand wiederhergestellt (mit Keimling-Zustand)");
         auto sv = p.command ("save", args ({ { "asNew", true }, { "name", "Testprojekt" } }));
         CHECK ((bool) sv["saved"], "Projekt gespeichert");
         auto list = p.command ("list", {});

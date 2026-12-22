@@ -31,40 +31,57 @@ Ein **Keimling** (Slot) besteht aus beiden plus 3 Phasen (Keimen, Wachsen, Blüh
 - **Undo/Redo** (3 Stufen, bis 100 einstellbar), **Klang-Bibliothek** für reine Klänge.
 - Klaviatur und MIDI-Eingang spielen live mit dem Pad-Klang.
 
-## Keimling Studio (Arrangement, Mixer, Effekte, VST3-Host)
+## Arrangement (in Keimling)
 
-Zweites Plugin im selben Repo, als **VST3**, **AU** (macOS) und **Standalone**. Plan und Stand: `docs/studio-plan.md`.
+Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Oben schaltest du zwischen **Keimling** (Akkorde, Phasen, Klang-DNA) und **Arrangement** um. Plan und Stand: `docs/studio-plan.md`.
+
+**Keimling im Arrangement**
+- Eine **Keimling-Spur** spielt im Takt des Arrangements (Play, Cycle, Tempo). Mehrere Keimling-Spuren sind möglich, oben über die Auswahl umschaltbar.
+- **MIDI-Quelle** (Spur-Menü ⋯): Die Noten einer Keimling-Spur spielen eine andere Spur, zum Beispiel ein **VST3-Instrument** oder einen Synth. Mit Aufnahme landen sie als bearbeitbarer Clip im Arrangement.
+- Die Parameter von Keimling (Ast, Wachstum, Tempo, Slot, Mischung) sind Drehregler im Tab „Instrument“: lernbar und automatisierbar.
 
 **Arrangement wie in Cubase**
-- Bis zu **64 Spuren**: Keimling-Synth, eingebaute Drums oder ein beliebiges **VST3-Instrument**.
+- Bis zu **64 Spuren**: Keimling, Synth mit Presets, Drums oder **VST3-Instrument**.
 - Zeitleiste mit Lineal und Cycle (im Lineal ziehen), Raster, Zoom (Strg+Mausrad).
 - Werkzeuge: Auswahl, Stift, Radierer, Schere (Tasten 1–4).
 - Clips verschieben, mit Alt kopieren, Länge am rechten Rand, teilen, duplizieren (Strg+D), stummschalten.
-- Ein Doppelklick auf einen Clip öffnet den **Key-Editor**: Noten zeichnen, verschieben, Länge ändern, löschen, Anschlag, Quantisieren.
+- Ein Doppelklick auf einen Clip öffnet den **Key-Editor**: Noten, Anschlag, Quantisieren.
 - **Undo/Redo** für alles (Strg+Z / Strg+Y, 100 Schritte).
 
+**Aufnahme (●, Taste R): nimmt alles auf**
+- **Noten** von MIDI-Eingang, Bildschirmklaviatur und MIDI-Quelle (z. B. Keimling) auf aufnahmebereiten Spuren.
+- **Controller, Pitchbend und Aftertouch** in den Clip. Sie werden beim Abspielen wieder gesendet, an VST3s komplett.
+- **Reglerbewegungen als Automation**, egal ob per Maus, MIDI-Controller (MIDI-Lernen) oder DAW-Makro. Das gilt für Lautstärke, Pan, Sends, Klang-Gene, Effekte sowie Plugin- und Keimling-Parameter. Die Kurven erscheinen gelb in der Spur. Die Liste im Tab „MIDI“ kann eine Kurve aus- oder einschalten und löschen.
+
+**VST3-Plugins**
+- **Plugins** öffnet die Liste. Beim ersten Öffnen startet die Suche automatisch in den üblichen VST3-Ordnern. Ein Plugin, das beim Suchen abstürzt, wird beim nächsten Mal übersprungen.
+- Instrumente als Spur, Effekte als Insert. Ein Doppelklick auf den Spurkopf öffnet das **Plugin-Fenster**.
+- Alle **Plugin-Parameter als Drehregler** (Tab „Instrument“, bei Inserts „Parameter“): lernbar und automatisierbar.
+- Der Plugin-Zustand wird im Projekt gespeichert.
+
 **Klang und Effekte**
-- Jede Synth-Spur hat **66 Gene als Drehregler** und **36 Werks-Presets** in 8 Kategorien (Bass, Lead, Pad, Keys, Pluck, Glocke, Blech, FX).
+- Synth-Spuren: **66 Gene als Drehregler**, **36 Werks-Presets** in 8 Kategorien.
 - Neu im Klang: Filter mit 24 dB, Analog-Drift, Anschlag → Filter.
-- **8 Inserts pro Spur** mit 12 eingebauten Effekten (EQ, Kompressor, Gate, Sättigung, Chorus, Phaser, Delay mit Tempo-Sync, Hall, Filter, Bitcrusher, Stereo, Limiter) oder **VST3-Effekten**.
-- **Mixer** (F3) mit Fader, Pan, Mute/Solo, Pegelanzeige, Sends auf FX A (Hall) und FX B (Delay) und Master mit Limiter.
+- **8 Inserts pro Spur** mit 12 eingebauten Effekten oder VST3-Effekten.
+- **Mixer** (F3) mit Fader, Pan, Mute/Solo, Pegel und Sends auf FX A (Hall) und FX B (Delay), dazu Master mit Limiter.
 
 **MIDI**
-- Noten spielen die gewählte Spur oder Spuren mit festem MIDI-Kanal. Aufnahme in Clips (R).
+- Noten spielen die gewählte Spur oder Spuren mit festem MIDI-Kanal.
 - Programmwechsel wählt Presets, Start/Stop/Continue steuert den Transport, CC 64 ist Haltepedal.
-- **Jeder Drehregler und Fader**: Rechtsklick → *MIDI lernen*, dann am Controller bewegen. Transport und Spurwahl lassen sich ebenfalls lernen.
-- **16 Makros** erscheinen in der DAW als automatisierbare Parameter und können jedem Regler zugewiesen werden.
+- Jeder Regler und Fader: Rechtsklick → *MIDI lernen*. Transport und Spurwahl lassen sich ebenfalls lernen.
+- **16 Makros** stehen der DAW zur Automation zur Verfügung.
+- In der Standalone-App werden MIDI-Geräte und Audioausgang links oben unter **Options** eingeschaltet.
 
-**Akkorde**: Der Akkord-Generator (Tab „Akkorde“) schreibt spielbare Akkorde in Tonart und Skala als Bass-, Akkord- und Arpeggio-Clips (1–128 Takte).
+**Akkorde**: Der Tab „Akkorde“ schreibt spielbare Akkorde in Tonart und Skala als Bass-, Akkord- und Arpeggio-Clips (1–128 Takte).
 
-**Projekte**: Speichern als `<uuid>.json`, Laden aus der Liste, Export und Import als JSON. Plugin-Zustände sind enthalten. In der DAW wird das ganze Projekt im DAW-Projekt gespeichert.
+**Export WAV**: Der Cycle-Bereich wird abgespielt und als 24-Bit-WAV gespeichert, inklusive Ausklang von Hall und Delay. Danach zeigt „WAV im Ordner zeigen“ die Datei.
 
-| | Projekte | Plugin-Liste |
-|---|---|---|
-| Windows | `%APPDATA%\Keimling\Projekte` | `%APPDATA%\Keimling\Studio\plugins.xml` |
-| macOS | `~/Library/Keimling/Projekte` | `~/Library/Keimling/Studio/plugins.xml` |
+**Projekte**: Speichern als `<uuid>.json`, Laden aus der Liste, Export und Import als JSON (mit Keimling- und Plugin-Zuständen). In der DAW steckt alles im DAW-Projekt. Ein Projekt aus einer älteren Keimling-Version öffnet sich als Keimling-Spur.
 
-Plugins sucht **Plugins → Plugins suchen** in den üblichen VST3-Ordnern. Ein Plugin, das beim Suchen abstürzt, wird beim nächsten Mal übersprungen.
+| | Projekte | Exporte | Plugin-Liste |
+|---|---|---|---|
+| Windows | `%APPDATA%\Keimling\Projekte` | `Dokumente\Keimling\Exporte` | `%APPDATA%\Keimling\Studio\plugins.xml` |
+| macOS | `~/Library/Keimling/Projekte` | `~/Documents/Keimling/Exporte` | `~/Library/Keimling/Studio/plugins.xml` |
 
 ## Ordner
 
@@ -79,7 +96,7 @@ Fertige Builds liegen nach jedem Push unter **Actions → Build → Artifacts**.
 
 | System | Datei | Zielordner |
 |---|---|---|
-| Windows | `Keimling.vst3`, `Keimling Studio.vst3` | `C:\Program Files\Common Files\VST3\` |
+| Windows | `Keimling.vst3` | `C:\Program Files\Common Files\VST3\` |
 | macOS | `Keimling.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
 | macOS | `Keimling.component` | `~/Library/Audio/Plug-Ins/Components/` |
 
@@ -111,8 +128,8 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 | `plugin/Source/PluginProcessor.*` | Plugin: Takt, drei Klang-Ebenen, MIDI-Ausgang, Befehle der Oberfläche |
 | `plugin/ui/index.html` | Oberfläche (Akkorde + Klang) |
 | `plugin/Source/Presets.*` | 36 Werks-Presets |
-| `plugin/Source/studio/` | Keimling Studio: Projekt, Engine, Effekte, Drums, VST3-Host, Prozessor, Editor |
-| `plugin/ui/studio.html` | Oberfläche von Keimling Studio |
+| `plugin/Source/studio/` | App und Arrangement: Projekt, Engine, Effekte, Drums, VST3-Host, Prozessor, Editor (Umschalter Keimling/Arrangement) |
+| `plugin/ui/studio.html` | Oberfläche des Arrangements |
 | `tests/`, `plugin/tests/` | Tests |
 | `docs/` | Details und offene Annahmen |
 | `prototype/` | ursprünglicher Browser-Prototyp |

@@ -1,10 +1,10 @@
-# Keimling Studio: Erweiterungsplan
+# Keimling: Arrangement-Plan
 
 Ziel: ein Arrangement wie in Cubase, als **VST3, AU und Standalone**, vollständig per **MIDI** steuer- und spielbar,
 mit eigenen Effekten, Drehreglern, VST3-Plugins, Sound-Presets und Projekten zum Speichern und Laden.
 
-Das bisherige Instrument **Keimling** bleibt unverändert als eigenes Plugin bestehen.
-**Keimling Studio** ist ein zweites Produkt im selben Repo und nutzt dieselbe Klangerzeugung und Akkord-Engine.
+**Eine App**: Keimling (Akkord-Engine, Phasen, Klang-DNA) und das Arrangement sind ein Plugin/Programm.
+Oben umschalten zwischen *Keimling* und *Arrangement*. Keimling läuft als Spur im Arrangement.
 
 ## Bausteine
 
@@ -22,7 +22,10 @@ Das bisherige Instrument **Keimling** bleibt unverändert als eigenes Plugin bes
 | MIDI | Noten auf gewählte Spur oder per Kanal, Aufnahme in Clips, MIDI-Lernen für jeden Regler, Programmwechsel, Start/Stop/Continue, 16 Makros für die DAW-Automation | ✅ umgesetzt |
 | Projekte | Speichern/Laden als `<uuid>.json`, Export/Import, Zustand im DAW-Projekt | ✅ umgesetzt |
 | Akkord-Generator | Harmonie-Samen (24 Gene, 3 Phasen) schreibt Bass-, Pad- und Arpeggio-Clips ins Arrangement | ✅ umgesetzt |
-| Später | Audio-Spuren, Automationsspuren in der Zeitleiste, Tempo-Spur, Taktarten außer 4/4, MIDI-Export, Undo für das Arrangement über 50 Schritte, Audio-Export | geplant |
+| Keimling-Spuren | Keimling im Takt des Arrangements, MIDI-Quelle für andere Spuren/VST3s, Parameter als Regler | ✅ umgesetzt |
+| Aufnahme | Noten, Controller, Pitchbend, Aftertouch und alle Reglerbewegungen (Automation) | ✅ umgesetzt |
+| Export | Cycle-Bereich als WAV (24 Bit) | ✅ umgesetzt |
+| Später | Audio-Spuren, Automation direkt in der Zeitleiste zeichnen, Tempo-Spur, Taktarten außer 4/4, MIDI-Export, Undo für das Arrangement über 50 Schritte, Audio-Export | geplant |
 
 ## Technik
 
@@ -41,7 +44,7 @@ Das bisherige Instrument **Keimling** bleibt unverändert als eigenes Plugin bes
 - `plugin/tests/StudioTest.cpp`: Presets (hörbar, ohne Clipping), alle Effekte stabil, Wiedergabe, Cycle, Undo/Redo,
   8 Inserts, MIDI-Lernen, Programmwechsel, Aufnahme, Akkord-Generator, Projekt speichern/laden/DAW-Zustand und
   **Hosting eines echten VST3** (das Keimling-Instrument) mit gespeichertem Plugin-Zustand.
-- pluginval Stufe 8 für Keimling Studio (Linux lokal, Windows und macOS in der CI).
+- pluginval Stufe 8 für die App (Linux lokal, Windows in der CI; macOS auf Wunsch).
 - Oberfläche in der Standalone-App: Arrangement, Key-Editor, Instrument-Regler, Inserts, Mixer, Akkorde, MIDI, Projekte.
 
 ## Offen

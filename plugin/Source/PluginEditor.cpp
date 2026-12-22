@@ -100,3 +100,5 @@ std::optional<juce::WebBrowserComponent::Resource> KeimlingEditor::getResource (
     }
     return std::nullopt;
 }
+
+juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return new KeimlingEditor (*this); }
