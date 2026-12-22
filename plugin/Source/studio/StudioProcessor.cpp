@@ -231,6 +231,7 @@ void StudioProcessor::sync()
                 auto k = std::make_unique<KeimlingProcessor>();
                 k->setPlayHead (&eng.playHead);
                 k->setPlayConfigDetails (0, 2, sr, block);
+                k->setNonRealtime (host.offline);
                 if (! t.keimState.empty())
                 {
                     juce::MemoryBlock mb;
@@ -572,7 +573,7 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     if (! fromVar (v, p)) return false;
     std::set<std::string> had;
     for (auto& r : rts) had.insert (r->id);
-    for (auto& t : p.tracks) if (! t.frozen.empty() && ! audioFile (t.frozen).existsAsFile()) t.frozen.clear();      // Datei fehlt: die Spur spielt wieder selbst
+    for (auto& t : p.tracks) if (! t.frozen.empty() && (! canFreezeHere() || ! audioFile (t.frozen).existsAsFile())) t.frozen.clear();      // Datei fehlt oder das Tempo kommt von der DAW: die Spur spielt wieder selbst
     freezeQueue.clear(); cancelFreeze();
     proj = std::move (p);
     autoApplied.clear(); autoTouch.clear();
@@ -1514,7 +1515,7 @@ juce::var StudioProcessor::meta()
         genes.add (x);
     }
     set (o, "genes", genes);
-    set (o, "standalone", juce::JUCEApplicationBase::isStandaloneApp());
+    set (o, "standalone", juce::JUCEApplicationBase::isStandaloneApp()); set (o, "freeze", canFreezeHere());
     return o;
 }
 

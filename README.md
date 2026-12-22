@@ -92,7 +92,7 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 - **Gruppen**: Spurköpfe mit Strg wählen, Rechtsklick, „Neue Gruppe“. Oder bei jeder Spur den **Ausgang** wählen (Inspektor, Mixer, Spurmenü).
 - **FX-Kanäle**: „+ Send“ bei einer Spur legt einen Kanal mit einem Effekt an, den viele Spuren gemeinsam nutzen.
 - **Sidechain**: Im Kompressor unter „Sidechain, hört auf“ eine andere Spur wählen, zum Beispiel die Drums, die den Bass drücken.
-- **Einfrieren** (Spurmenü ⋯): Die Spur wird zur Audiodatei, ihr Plugin wird entladen. Das spart Rechenzeit und Speicher.
+- **Einfrieren** (Spurmenü ⋯): Die Spur wird zur Audiodatei, ihr Plugin wird entladen. Das spart Rechenzeit und Speicher. Nur während des Einfrierens ist das Plugin zweimal geladen. Gibt es in der App, nicht im Plugin (dort friert die DAW ein).
 
 **MIDI**
 - Noten spielen die gewählte Spur oder Spuren mit festem MIDI-Kanal.

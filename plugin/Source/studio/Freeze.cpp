@@ -30,7 +30,7 @@ struct StudioProcessor::FreezeJob
 
 bool StudioProcessor::freezable (const Track& t) const
 {
-    if (isBus (t.inst) || ! t.frozen.empty() || t.clips.empty()) return false;
+    if (! canFreezeHere() || isBus (t.inst) || ! t.frozen.empty() || t.clips.empty()) return false;
     // Wer anderen Spuren Noten liefert, muss weiterlaufen
     return std::none_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return o.midiSrc == t.id; });
 }
@@ -88,7 +88,7 @@ void StudioProcessor::startFreeze (const juce::String& id)
     job->p = std::make_unique<StudioProcessor>();
     auto& q = *job->p;
     q.stopTimer();                        // läuft nur, wenn freezeStep() ihn anstößt
-    q.setNonRealtime (true);
+    q.setNonRealtime (true); q.host.offline = true;       // Sampler laden dann fehlende Stücke, statt Noten auszulassen
     Project copy = proj;
     copy.busA.fx.clear(); copy.busB.fx.clear(); copy.master.fx.clear();
     copy.loop = false; copy.metronome = false; copy.maps.clear();
@@ -112,11 +112,6 @@ void StudioProcessor::startFreeze (const juce::String& id)
     q.proj = std::move (copy);
     q.sync();
     if (q.lastError.isNotEmpty()) { lastError = kFailed + q.lastError; return; }       // ein Plugin fehlt: lieber nichts als eine stille Datei
-    for (auto& r : q.rts)
-    {
-        if (r->plug) r->plug->setNonRealtime (true);
-        for (auto& f : r->fx) if (f->plug) f->plug->setNonRealtime (true);
-    }
     job->file = newAudioName();
     job->writer = wavWriter (audioFile (job->file), job->sr, 2, true);
     if (! job->writer) { lastError = juce::String (kFailed) + "Datei kann nicht geschrieben werden"; return; }

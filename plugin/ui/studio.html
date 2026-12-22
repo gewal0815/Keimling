@@ -308,7 +308,7 @@ l.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();menu(e.clientX,e.clie
 knobs.push({k:Object.assign(l,{setValue:x=>{i.value=x;v.textContent=dbText(x)}}),o:{target:addr,fromReal:x=>x}});l.append(n,i,v);box.append(l)});
 if((t.sends||[]).length<8){const b=el('button','add','+ Send');b.title='Signal in einen FX-Kanal schicken';b.onclick=e=>{const it=sendMenuItems(t);it.length>1?menu(e.clientX,e.clientY,it):it[0][1]()};box.append(b)}return box}
 // Einfrieren: Spur als Datei rechnen, Plugin entladen
-const canFreeze=t=>!isBus(t)&&!t.frozen&&t.clips.length>0&&!P.tracks.some(o=>o.midiSrc===t.id);
+const canFreeze=t=>META.freeze&&!isBus(t)&&!t.frozen&&t.clips.length>0&&!P.tracks.some(o=>o.midiSrc===t.id);
 async function freeze(ids,on){let n=0;for(const id of ids){const t=trackById(id);if(!t||(on?!canFreeze(t):!t.frozen))continue;closeWin(id);closeFxWins('t:'+id);if(await cmd('freeze',{id,on}))n++}if(!n)toast('Hier gibt es nichts einzufrieren');else if(!on)toast(n>1?n+' Spuren aufgetaut':'Aufgetaut')}
 const freezeText=t=>t.frozen?'❄ ':tickD.fz&&tickD.fz.id===t.id?'❄ '+Math.round(tickD.fz.prog*100)+' % · ':'';
 const instLabel=t=>freezeText(t)+instName(t)+(t.midiSrc&&trackById(t.midiSrc)?' ← '+trackById(t.midiSrc).name:'');

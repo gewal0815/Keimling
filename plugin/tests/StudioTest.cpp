@@ -870,6 +870,24 @@ int main (int argc, char** argv)
         auto p3Mem = std::make_unique<StudioProcessor>(); auto& p3 = *p3Mem; p3.prepareToPlay (48000, 512);
         p3.setStateInformation (mb.getData(), (int) mb.getSize());
         CHECK (p3.project().tracks.back().inst == Inst::Plugin && ! p3.project().tracks.back().pluginState.empty(), "Plugin-Zustand im Projekt gespeichert");
+
+        // Einfrieren eines fremden Plugins
+        const auto tid = r["id"].toString();
+        auto hosted = [&]() -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == tid) return t; return p.project().tracks[0]; };
+        const auto cid = p.command ("addClip", args ({ { "track", tid }, { "start", 0 }, { "len", 4 } }))["id"];
+        juce::Array<juce::var> note { 0.0, 4.0, 60, 0.9 }, notes; notes.add (note);
+        p.command ("notes", args ({ { "track", tid }, { "clip", cid }, { "notes", notes } }));
+        CHECK (p.command ("freeze", args ({ { "id", tid }, { "on", true } })).isObject(), "Einfrieren des VST3 gestartet");
+        const auto until = juce::Time::getMillisecondCounter() + 40000;
+        while (hosted().frozen.empty() && juce::Time::getMillisecondCounter() < until) p.pumpMessages();
+        CHECK (! hosted().frozen.empty() && p.instrumentOf (tid) == nullptr, "VST3 eingefroren und entladen");
+        juce::Thread::sleep (300);
+        p.command ("seek", args ({ { "beat", 0 } })); p.command ("play", {});
+        CHECK (render (p, 1.0).rms > 0.001, "eingefrorenes VST3 klingt"); p.command ("stop", {});
+        const auto file = audioFile (hosted().frozen);
+        p.command ("freeze", args ({ { "id", tid }, { "on", false } }));
+        CHECK (p.instrumentOf (tid) != nullptr, "VST3 nach dem Auftauen wieder geladen");
+        file.deleteFile(); file.withFileExtension ("peaks").deleteFile();
     }
     else std::printf ("(VST3-Host-Test übersprungen: Pfad zu einem .vst3 als Argument angeben)\n");
 

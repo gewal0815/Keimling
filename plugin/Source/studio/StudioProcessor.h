@@ -91,6 +91,7 @@ private:
     void finishExport();
     // Einfrieren (Freeze.cpp)
     struct FreezeJob;
+    bool canFreezeHere() const { return wrapperType == wrapperType_Undefined || wrapperType == wrapperType_Standalone; }      // in einer DAW gilt deren Tempo, die Datei passte nicht dazu
     bool freezable (const st::Track&) const;
     bool frozenOrBusy (const juce::String& id) const;
     bool freeze (const juce::String& id, bool on);
