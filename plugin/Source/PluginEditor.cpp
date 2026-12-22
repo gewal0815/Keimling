@@ -58,8 +58,8 @@ KeimlingEditor::KeimlingEditor (KeimlingProcessor& p)
     addAndMakeVisible (web);
     web.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
     setResizable (true, true);
-    setResizeLimits (820, 600, 2400, 1600);
-    setSize (1180, 800);
+    setResizeLimits (900, 620, 2400, 1600);
+    setSize (1180, 820);
     startTimerHz (30);
 }
 

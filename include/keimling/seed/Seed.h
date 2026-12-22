@@ -19,13 +19,14 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace keimling {
 
 // [ANNAHME] The three stages of a seed: germinate -> grow -> bloom.
 enum class Stage : int { Keimen = 0, Wachsen = 1, Bluehen = 2 };
 constexpr int kNumStages = 3;
-constexpr int kSeedFormatVersion = 1;
+constexpr int kSeedFormatVersion = 2;
 
 inline const char* stageName(Stage s) {
     switch (s) {
@@ -64,6 +65,13 @@ struct Seed {
     bool loopStages = true;           // after Bluehen start again at Keimen
     int loopBars = 8;                 // bar selector 1..128 (matches ArrangerSettings::bars)
     uint64_t randomSeed = 0;          // for the arranger's "Randomise"
+    int progression = 0;              // index into progressions(), saved by its id
+    std::vector<FixedChord> fixedChords;  // chosen or locked chords, survive a new variation
+    // See ArrangerSettings::stable. Seeds saved by version 1 keep the old way so
+    // they sound as before; the next "new variation" switches them over.
+    bool stableChords = true;
+    // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
+    std::array<std::string, 3> layerSounds;
     int64_t createdAt = 0;            // unix seconds
     int64_t modifiedAt = 0;
     // Sound of this seed (the plugin's 63-gene sound seed) as JSON text. Opaque
@@ -148,6 +156,17 @@ inline void sanitise(Seed& s) {
     int cs = std::clamp(int(s.currentStage), 0, kNumStages - 1);
     s.currentStage = Stage(cs);
     s.loopBars = std::clamp(s.loopBars, kMinBars, kMaxBars);
+    s.progression = std::clamp(s.progression, 0, int(progressions().size()) - 1);
+    // One entry per place, sorted; places outside the loop are kept for when it grows again.
+    std::vector<FixedChord> f;
+    for (const auto& c : s.fixedChords) {
+        if (c.bar < 0 || c.bar >= kMaxBars || c.half < 0 || c.half > 1 || c.degree < 0 || c.degree > 6) continue;
+        if (c.typeIndex < 0 || c.typeIndex >= int(chordTypes().size())) continue;
+        f.erase(std::remove_if(f.begin(), f.end(), [&](const FixedChord& x) { return x.bar == c.bar && x.half == c.half; }), f.end());
+        f.push_back(c);
+    }
+    std::sort(f.begin(), f.end(), [](const FixedChord& a, const FixedChord& b) { return a.bar * 2 + a.half < b.bar * 2 + b.half; });
+    s.fixedChords = std::move(f);
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +212,21 @@ inline json::Value toJson(const Seed& s) {
     char buf[24];
     std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(s.randomSeed));
     o["randomSeed"] = std::string(buf);
+    o["progression"] = progressions()[size_t(std::clamp(s.progression, 0, int(progressions().size()) - 1))].id;
+    o["stableChords"] = s.stableChords;
+    auto fixed = json::Value::array();
+    for (const auto& c : s.fixedChords) {
+        auto j = json::Value::object();
+        j["bar"] = c.bar;
+        j["half"] = c.half;
+        j["degree"] = c.degree;
+        j["type"] = chordTypes()[size_t(c.typeIndex)].suffix;  // by name: the table may grow
+        fixed.push(std::move(j));
+    }
+    o["fixedChords"] = std::move(fixed);
+    auto ls = json::Value::array();
+    for (const auto& n : s.layerSounds) ls.push(n);
+    o["layerSounds"] = std::move(ls);
     o["createdAt"] = double(s.createdAt);
     o["modifiedAt"] = double(s.modifiedAt);
     auto stages = json::Value::array();
@@ -243,6 +277,33 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
     readI(o, "loopBars", s.loopBars);
     if (auto* r = o.find("randomSeed"); r && r->isString())
         s.randomSeed = std::strtoull(r->asString().c_str(), nullptr, 16);
+    if (auto* v = o.find("version"); !v || v->asNumber() < 2) {
+        for (size_t i = gene::PadRhythm; i < size_t(kNumGenes); ++i) s.genome[i] = 0.5f;  // had no effect in version 1
+        s.stableChords = false;
+    }
+    readB(o, "stableChords", s.stableChords);
+    if (auto* p = o.find("progression"); p && p->isString()) s.progression = progressionIndex(p->asString());
+    if (auto* arr = o.find("fixedChords"); arr && arr->isArray())
+        for (const auto& j : arr->items()) {
+            if (!j.isObject()) continue;
+            FixedChord c;
+            readI(j, "bar", c.bar);
+            readI(j, "half", c.half);
+            readI(j, "degree", c.degree);
+            std::string type;
+            readS(j, "type", type);
+            c.typeIndex = -1;  // unknown type: dropped by sanitise()
+            for (size_t t = 0; t < chordTypes().size(); ++t) if (type == chordTypes()[t].suffix) c.typeIndex = int(t);
+            s.fixedChords.push_back(c);
+        }
+    if (auto* arr = o.find("layerSounds"); arr && arr->isArray()) {
+        size_t i = 0;
+        for (const auto& n : arr->items()) {
+            if (i >= s.layerSounds.size()) break;
+            if (n.isString()) s.layerSounds[i] = n.asString();
+            ++i;
+        }
+    }
     readI64(o, "createdAt", s.createdAt);
     readI64(o, "modifiedAt", s.modifiedAt);
     if (auto* arr = o.find("stages"); arr && arr->isArray()) {

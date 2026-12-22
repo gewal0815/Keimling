@@ -161,7 +161,26 @@ static void testGermanLocale() {
     std::setlocale(LC_NUMERIC, "C");
 }
 
+static void testVersion2Fields() {
+    Seed s = makeBaseSeed("Zwei");
+    s.progression = progressionIndex("jazz");
+    s.fixedChords = {{3, 1, 4, 10}, {0, 0, 0, 8}, {3, 1, 5, 9}, {200, 0, 0, 0}, {1, 0, 9, 0}};
+    s.layerSounds = {"Sub-Bass", "", "Harfe"};
+    sanitise(s);
+    CHECK(s.fixedChords.size() == 2);                       // out of range dropped, same place: last one wins
+    CHECK(s.fixedChords[1].degree == 5 && s.fixedChords[1].typeIndex == 9);
+    auto t = seedFromJsonText(toJson(s).dump(2));
+    CHECK(t.has_value());
+    CHECK(t->progression == s.progression && t->stableChords && t->layerSounds == s.layerSounds);
+    CHECK(t->fixedChords.size() == 2 && t->fixedChords[1].bar == 3 && t->fixedChords[1].half == 1 && t->fixedChords[1].typeIndex == 9);
+
+    // Version 1: the last 8 genes had no effect, so they are neutral now, and the chords stay as they were.
+    auto old = seedFromJsonText(R"({"format":"keimling-seed","version":1,"genome":[0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,0,0.1,0.2,0.3,0.4,0.5,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9]})");
+    CHECK(old.has_value() && !old->stableChords && old->genome[16] == 0.5f && old->genome[23] == 0.5f && old->genome[9] == 1.0f);
+}
+
 int main() {
+    testVersion2Fields();
     testUuid();
     testBaseSeed();
     testRoundTrip();
