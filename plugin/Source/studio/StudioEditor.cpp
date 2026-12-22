@@ -79,7 +79,9 @@ StudioEditor::StudioEditor (StudioProcessor& p)
         b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe3ede6));
         b.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff0d1511));
     };
-    for (auto* b : { &bKeim, &bArr, &bAdd }) { styleBtn (*b); addAndMakeVisible (*b); }
+    bAudio.setTooltip (juce::String::fromUTF8 ("Audiogerät, Latenz, Ein- und Ausgänge, MIDI"));
+    bAudio.onClick = [this] { if (proc.showAudioSettings) proc.showAudioSettings(); };
+    for (auto* b : { &bKeim, &bArr, &bAdd, &bAudio }) { styleBtn (*b); addAndMakeVisible (*b); }
     bKeim.onClick = [this] { showKeimling (keimTrack); };
     bArr.onClick = [this] { showArrangement(); };
     bAdd.onClick = [this]
@@ -189,6 +191,8 @@ void StudioEditor::resized()
     if (trackBox.isVisible()) { trackBox.setBounds (bar.removeFromLeft (200)); bar.removeFromLeft (8); }
     bAdd.setVisible (keimMode);
     if (keimMode) { bAdd.setBounds (bar.removeFromLeft (140)); bar.removeFromLeft (8); }
+    bAudio.setVisible (proc.audioStatus != nullptr);
+    if (bAudio.isVisible()) { bAudio.setBounds (bar.removeFromRight (250)); bar.removeFromRight (8); }
     info.setBounds (bar);
     info.setText (juce::String::fromUTF8 (keimMode ? "Keimling spielt im Takt des Arrangements. Seine Noten können andere Spuren und VST3-Instrumente spielen (Arrangement → Spur-Menü → MIDI-Quelle)."
                                                    : "Arrangement · F3 Mixer · Leertaste Play · R Aufnahme: Noten, Controller und Reglerbewegungen"), juce::dontSendNotification);
@@ -199,6 +203,15 @@ void StudioEditor::resized()
 void StudioEditor::timerCallback()
 {
     refreshTrackBox();
+    if (proc.audioStatus && --audioTick < 0)
+    {
+        audioTick = 10;
+        const auto a = proc.audioStatus();
+        const int drops = (int) a["drop"];
+        bAudio.setButtonText (a["dev"].toString().isEmpty() ? juce::String::fromUTF8 ("Audiogerät wählen")
+            : a["type"].toString().replace ("Windows Audio", "Windows").upToFirstOccurrenceOf (" (", false, false) + juce::String::fromUTF8 (" · ") + a["ms"].toString()
+              + juce::String::fromUTF8 (" ms · CPU ") + a["cpu"].toString() + " %" + (drops > 0 ? juce::String::fromUTF8 (" · Aussetzer ") + juce::String (drops) : juce::String()));
+    }
     if (keimMode && keimProc && proc.keimlingFor (keimTrack) != keimProc) { keimEditor.reset(); keimProc = nullptr; showKeimling ({}); }
     if (! keimMode) web.emitEventIfBrowserIsVisible ("tick", pack (proc.tickVar()));
 }

@@ -3,6 +3,7 @@
 #include "Drums.h"
 #include "Fx.h"
 #include "Project.h"
+#include "RtPool.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
 #include <bitset>
@@ -27,14 +28,22 @@ struct FxRT
     void process (float* L, float* R, int n, double bpm);
 };
 
+// Pegel ohne Knacksen: läuft in wenigen Millisekunden zum Zielwert
+struct Smooth
+{
+    float v = 0;
+    float next (float target) { v += (target - v) * 0.005f; return v; }
+};
+
 struct ChannelRT
 {
-    std::vector<std::unique_ptr<FxRT>> fx;           // nur unter Engine-Sperre ändern
+    std::vector<std::unique_ptr<FxRT>> fx;           // gehört dem Message-Thread; der Audio-Thread liest nur den Graph
     std::atomic<float> vol { 1 }, pan { 0 }, sendA { 0 }, sendB { 0 };
     std::atomic<bool> mute { false }, solo { false };
     std::atomic<float> peakL { 0 }, peakR { 0 };
-    float gl = 0, gr = 0;
-    void runFx (float* L, float* R, int n, double bpm);
+    // nur Audio-Thread
+    Smooth gl, gr, sa, sb;
+    long quiet = 0;                                  // Samples Stille am Ausgang (Schlafmodus)
     void meter (const float* L, const float* R, int n);
 };
 
@@ -48,22 +57,54 @@ struct TrackRT : ChannelRT
     std::unique_ptr<juce::AudioProcessor> sub;           // eingebettetes Keimling-Instrument
     juce::AudioProcessor* proc() const { return plug ? (juce::AudioProcessor*) plug.get() : sub.get(); }
     juce::AudioBuffer<float> pbuf;
-    std::shared_ptr<const EventList> events;
-    std::atomic<int> midiCh { 0 }, srcIdx { -1 };
-    std::atomic<bool> arm { false };
+    std::shared_ptr<const EventList> events;            // Message-Thread; der Audio-Thread liest den Graph
+    std::atomic<int> midiCh { 0 }, input { 0 };
+    std::atomic<bool> arm { false }, monitor { false }, inStereo { true };
+    void setPatch (const km::Genome&);                  // Message-Thread; gilt ab dem nächsten Block
+    void takePatch();                                   // Audio-Thread
     // nur Audio-Thread
     std::bitset<128> sounding, sustained;
     bool sustain = false;
     struct BEv { int off; uint8_t st, d1, d2; };
     std::vector<BEv> bev;
     juce::MidiBuffer midi;
+    std::vector<float> oL, oR;
+    Smooth mon;
+    float costUs = 0;                                   // gemittelte Rechenzeit
+    bool asleep = false;
     void prepare (double sr, int block);
+private:
+    juce::SpinLock patchLock;
+    km::Genome patch {}, sent {};
+    bool everSent = false;
+    std::atomic<bool> patchDirty { false };
+};
+
+// Alles, was der Audio-Thread für einen Block braucht. Wird fertig gebaut, dann in einem Schritt
+// ausgetauscht (Engine::publish) und danach nie mehr verändert.
+struct Graph
+{
+    struct Node
+    {
+        TrackRT* t = nullptr;
+        std::vector<FxRT*> fx;
+        std::shared_ptr<const EventList> events;
+        int src = -1;                // MIDI-Quelle (Index) oder -1
+        bool isSource = false;
+        bool canSleep = false;       // nur eingebaute Klänge und Effekte
+        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && src == o.src; }
+    };
+    std::vector<Node> nodes;
+    std::vector<FxRT*> fxA, fxB, fxM;
+    bool chainedSources = false;     // eine Quelle hat selbst eine Quelle: nacheinander rechnen
+    void finish();                   // Quellen und Schlafmodus bestimmen
+    bool same (const Graph& o) const { return nodes == o.nodes && fxA == o.fxA && fxB == o.fxB && fxM == o.fxM; }
 };
 
 // Transport für eingebettete Instrumente (Keimling folgt damit dem Arrangement)
 struct EnginePlayHead : juce::AudioPlayHead
 {
-    double ppq = 0, bpm = 120; bool playing = false;
+    double ppq = 0, bpm = 120, sr = 44100; bool playing = false, looping = false; double loopA = 0, loopB = 0;
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo p;
@@ -71,6 +112,10 @@ struct EnginePlayHead : juce::AudioPlayHead
         p.setTimeSignature (TimeSignature { 4, 4 });
         p.setBarCount ((juce::int64) std::floor (ppq / 4.0));
         p.setPpqPositionOfLastBarStart (std::floor (ppq / 4.0) * 4.0);
+        const double secs = ppq * 60.0 / std::max (1.0, bpm);
+        p.setTimeInSeconds (secs); p.setTimeInSamples ((juce::int64) std::llround (secs * sr));
+        p.setIsLooping (looping);
+        if (looping) p.setLoopPoints (LoopPoints { loopA, loopB });
         return p;
     }
 };
@@ -82,9 +127,22 @@ public:
     void prepare (double sampleRate, int maxBlock);
     void process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juce::AudioPlayHead* head);
 
+    // Eingänge des Audiogeräts für den nächsten process()-Aufruf (Audio-Thread, nur Standalone)
+    void setLiveInput (const float* const* channels, int num) { liveIn = channels; numLiveIn = num; }
+
+    // Mehrere Kerne: Zahl der Helfer neben dem Audio-Thread (nicht während process() ändern)
+    static int defaultThreads();
+    void setThreads (int helpers);
+    int threads() const { return helpers; }
+    void setWorkgroup (const juce::AudioWorkgroup& g) { workgroup = g; }   // gilt ab dem nächsten prepare()
+
     // ---- Message-Thread ----
-    juce::CriticalSection lock;                  // Struktur (Spuren, Inserts); Audio nimmt sie nur per try-lock
-    std::vector<TrackRT*> tracks;                // gehört dem Aufrufer (StudioProcessor)
+    // Neuen Graph einsetzen, ohne den Audio-Thread anzuhalten. Der alte Graph und alles, was nur er
+    // benutzt, darf erst weg, wenn released (Rückgabewert.stamp) wahr ist.
+    struct Retired { std::unique_ptr<const Graph> graph; uint64_t stamp = 0; };
+    Retired publish (std::unique_ptr<const Graph>);
+    bool released (uint64_t stamp) const { return (stamp & 1) == 0 || cycles.load() != stamp; }
+    const Graph* graph() const { return owned.get(); }      // Message-Thread
     ChannelRT busA, busB, master;
     double sampleRate() const { return sr; }
     int blockSize() const { return maxBlock; }
@@ -116,7 +174,11 @@ public:
 private:
     struct Seg { double b0, b1; int s0, s1; };
     void processChunk (float* outL, float* outR, int n, const juce::MidiBuffer& midi, int midiOffset);
-    void renderTrack (TrackRT&, float* L, float* R, int n);
+    void renderTrack (const Graph::Node&, float* L, float* R, int n);
+    void renderNode (int idx);                              // Instrument, Inserts und Fader einer Spur (beliebiger Thread)
+    void renderList (int* list, int num);
+    void restartPool();
+    void renderClick (int n);
     void notesOff (TrackRT&, int off);
     void routeMidi (const juce::MidiMessage&, int off, const Seg* segs, int nseg);
     void deliver (int idx, const uint8_t* raw, int size, int off, const Seg* segs, int nseg);
@@ -124,11 +186,18 @@ private:
     double sr = 44100, beat = 0;
     int maxBlock = 512;
     bool wasPlaying = false, killNotes = false;
-    std::vector<float> tL, tR, aL, aR, bL, bR, mL, mR, oR;
-    float clickPh = 0, clickEnv = 0, clickFreq = 1000;
+    std::vector<float> aL, aR, bL, bR, mL, mR, oR;
+    int clickPos = 1 << 30; bool clickBar = false, clickDone = false;
     long tailLeft = 0;
-    std::vector<int> order;
-    std::vector<char> isSource;
+    std::unique_ptr<const Graph> owned;                      // Message-Thread
+    std::atomic<const Graph*> live { nullptr };
+    std::atomic<uint64_t> cycles { 0 };                      // ungerade, solange process() läuft
+    const Graph* cur = nullptr;                              // Audio-Thread: Graph dieses Blocks
+    struct { int n = 0; double bpm = 120; bool anySolo = false; int offset = 0; } job;
+    std::array<int, maxTracks> order {};
+    const float* const* liveIn = nullptr; int numLiveIn = 0;
+    RtPool pool; int helpers = 0;
+    juce::AudioWorkgroup workgroup;
     juce::AbstractFifo fifo { 4096 };
     std::array<Msg, 4096> msgs;
 };
