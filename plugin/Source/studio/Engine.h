@@ -75,6 +75,7 @@ struct TrackRT : ChannelRT
     void takePatch();                                   // Audio-Thread
     // nur Audio-Thread
     std::bitset<128 * 16> sounding;                     // Kanal * 128 + Note
+    std::bitset<128 * 16> stale;                        // klingt noch, steht aber nicht mehr im Clip
     std::bitset<128> sustained;
     bool sustain = false;
     struct BEv { int off; uint8_t st, d1, d2; };
@@ -212,12 +213,16 @@ private:
     void restartPool();
     void renderClick (int n);
     void notesOff (TrackRT&, int off);
+    void chase (const Graph::Node&, double at, int off);     // Wiedergabe beginnt mitten in Noten: sie erklingen
+    void dropStale (const Graph::Node&);                    // Clip geändert: Noten beenden, die es nicht mehr gibt
     void routeMidi (const juce::MidiMessage&, int off, const Seg* segs, int nseg);
     void deliver (int idx, bool live, const uint8_t* raw, int size, int off, const Seg* segs, int nseg);
 
     double sr = 44100, beat = 0;
     int maxBlock = 512;
-    bool wasPlaying = false, killNotes = false;
+    bool wasPlaying = false, killNotes = false, chaseNotes = false;
+    double expected = 0;                                     // hier geht es weiter, wenn die DAW nicht springt
+    const Graph* before = nullptr;                           // Graph des vorigen Blocks (nur zum Vergleichen)
     std::vector<float> aL, aR, bL, bR, mL, mR, oR;
     int clickPos = 1 << 30; bool clickBar = false, clickDone = false;
     long tailLeft = 0;

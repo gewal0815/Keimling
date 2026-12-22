@@ -259,6 +259,47 @@ void Engine::notesOff (TrackRT& t, int off)
     if (t.sustain) { t.bev.push_back ({ off, 0xB0, 64, 0 }); }
 }
 
+// Welche Noten klingen kurz vor beat? 0 = keine, sonst der Anschlag. ctl: letzter Wert je Controller (-1: keiner)
+static void stateAt (const EventList& list, double beat, std::array<uint8_t, 16 * 128>& vel, std::array<int, 130>* ctl, int& ctlCh)
+{
+    vel.fill (0);
+    if (ctl) ctl->fill (-1);
+    for (auto& e : list.ev)
+    {
+        if (e.beat >= beat) break;
+        if (e.on <= 1) vel[(size_t) (e.ch * 128 + e.note)] = e.on ? e.vel : (uint8_t) 0;
+        else if (ctl) { (*ctl)[e.on == 2 ? e.note : e.on == 3 ? 128 : 129] = e.on == 3 ? e.note | (e.vel << 7) : e.on == 2 ? e.vel : e.note; ctlCh = e.ch; }
+    }
+}
+
+void Engine::chase (const Graph::Node& nd, double at, int off)
+{
+    auto& t = *nd.t;
+    if (! nd.events || nd.events->ev.empty()) return;
+    std::array<uint8_t, 16 * 128> vel; std::array<int, 130> ctl; int ch = 0;
+    stateAt (*nd.events, at, vel, &ctl, ch);
+    for (int k = 0; k < 130; ++k)
+        if (const int v = ctl[(size_t) k]; v >= 0)
+            t.bev.push_back (k == 128 ? TrackRT::BEv { off, (uint8_t) (0xE0 | ch), (uint8_t) (v & 127), (uint8_t) (v >> 7) }
+                           : k == 129 ? TrackRT::BEv { off, (uint8_t) (0xD0 | ch), (uint8_t) v, 0 } : TrackRT::BEv { off, (uint8_t) (0xB0 | ch), (uint8_t) k, (uint8_t) v });
+    if (t.inst == Inst::Drums) return;                       // Schläge klingen nicht nach
+    for (int k = 0; k < 16 * 128; ++k)
+        if (vel[(size_t) k])
+        {
+            t.bev.push_back ({ off, (uint8_t) (0x90 | (k >> 7)), (uint8_t) (k & 127), vel[(size_t) k] });
+            t.sounding[(size_t) k] = true;
+        }
+}
+
+void Engine::dropStale (const Graph::Node& nd)
+{
+    auto& t = *nd.t;
+    if (! t.sounding.any()) return;
+    std::array<uint8_t, 16 * 128> vel {}; int ch = 0;
+    if (nd.events) stateAt (*nd.events, beat, vel, nullptr, ch);
+    for (int k = 0; k < 16 * 128; ++k) if (t.sounding[(size_t) k] && ! vel[(size_t) k]) t.stale[(size_t) k] = true;
+}
+
 void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juce::AudioPlayHead* head)
 {
     juce::ScopedNoDenormals nd;
@@ -281,14 +322,17 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
         {
             host = true;
             if (auto p = pos->getPpqPosition()) beat = *p;
+            if (wasPlaying && std::abs (beat - expected) > 0.01) killNotes = chaseNotes = true;      // Sprung oder Cycle der DAW
             if (auto b = pos->getBpm()) bpm.store (*b);
         }
     hostDriving.store (host);
     const double s = seekTo.exchange (-1);
-    if (s >= 0 && ! host) { beat = s; killNotes = true; }
+    if (s >= 0 && ! host) { beat = s; killNotes = chaseNotes = true; }
     position.store (beat);                 // schon jetzt: der Lader der Audio-Dateien richtet sich danach
     const bool play = host || playing.load();
     if (wasPlaying && ! play) killNotes = true;
+    if (play && ! wasPlaying) chaseNotes = true;
+    if (before != cur) { if (play) for (auto& nd : cur->nodes) dropStale (nd); before = cur; }
     wasPlaying = play;
 
     float* L = out.getWritePointer (0);
@@ -302,7 +346,7 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     }
     for (int c = 2; c < out.getNumChannels(); ++c) out.clear (c, 0, n);
     liveIn = nullptr; numLiveIn = 0;
-    position.store (beat);
+    position.store (beat); expected = beat;
     if (capture.load() && ! playing.load() && tailLeft > 0)
     {
         tailLeft -= n;
@@ -390,6 +434,13 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
 
     const auto& nodes = cur->nodes;
     for (auto& nd : nodes) nd.t->bev.clear();
+    for (auto& nd : nodes)
+        if (auto& t = *nd.t; t.stale.any())
+        {
+            for (int k = 0; k < 16 * 128; ++k)
+                if (t.stale[(size_t) k]) { t.bev.push_back ({ 0, (uint8_t) (0x80 | (k >> 7)), (uint8_t) (k & 127), 0 }); t.sounding[(size_t) k] = false; }
+            t.stale.reset();
+        }
     if (killNotes) { for (auto& nd : nodes) notesOff (*nd.t, 0); killNotes = false; }
 
     // Clip-Noten
@@ -401,6 +452,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
             for (int k = 0; k < nseg; ++k)
             {
                 if (k == 1) notesOff (*t, segs[1].s0);
+                if (k == 1 || chaseNotes) chase (nd, segs[k].b0, segs[k].s0);
                 if (! ev) continue;
                 const auto& v = ev->ev;
                 auto it = std::lower_bound (v.begin(), v.end(), segs[k].b0, [] (const Ev& e, double b) { return e.beat < b; });
@@ -413,6 +465,8 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
                 }
             }
         }
+
+    if (play) chaseNotes = false;
 
     // Live-MIDI dieses Abschnitts
     for (const auto meta : midi)

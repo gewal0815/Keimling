@@ -529,6 +529,36 @@ static void midiFileTests()
     f.deleteFile();
 }
 
+// Wiedergabe mitten in einer langen Note, Cycle über einer Note, Clip löschen, während er klingt
+static void chaseTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    p.command ("transport", args ({ { "bpm", 120 }, { "loop", false } }));
+    const auto id = p.command ("addTrack", args ({ { "inst", "synth" } }))["id"].toString();
+    juce::Array<juce::var> n { 0, 16, 60, 0.9 }, notes; notes.add (n);
+    auto clip = [&] { return p.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 16 }, { "notes", notes } }))["id"].toString(); };
+    auto c = clip();
+    p.command ("seek", args ({ { "beat", 6 } })); p.command ("play", {});
+    CHECK (render (p, 1.0).rms > 0.001, "Start mitten in einer langen Note: sie klingt");
+    p.command ("seek", args ({ { "beat", 30 } })); render (p, 6.0);
+    CHECK (render (p, 0.5).rms < 1e-4, "hinter dem Clip ist es still");
+    p.command ("seek", args ({ { "beat", 9 } }));
+    CHECK (render (p, 1.0).rms > 0.001, "Sprung in die Note während der Wiedergabe");
+    p.command ("delClip", args ({ { "track", id }, { "clip", c } })); render (p, 6.0);
+    CHECK (render (p, 0.5).rms < 1e-4, "gelöschter Clip lässt keine Note hängen");
+    clip(); p.command ("transport", args ({ { "loop", true }, { "loopStart", 4 }, { "loopEnd", 6 } })); p.command ("seek", args ({ { "beat", 4 } }));
+    render (p, 5.0);
+    CHECK (render (p, 1.0).rms > 0.001, "Cycle innerhalb einer Note: sie klingt in jedem Durchgang");
+    p.command ("stop", {}); render (p, 6.0);
+    CHECK (render (p, 0.5).rms < 1e-4, "Stopp beendet sie");
+    // Schläge klingen nicht nach
+    p.command ("setInstrument", args ({ { "id", id }, { "inst", "drums" } })); p.project().tracks[0].clips[0].notes = { { 0, 16, 36, 1.0f } };
+    p.command ("transport", args ({ { "loop", false } })); p.command ("seek", args ({ { "beat", 6 } })); p.command ("play", {});
+    CHECK (render (p, 0.5).rms < 1e-4, "Drums werden nicht nachgeholt");
+}
+
 static void freezeTests()
 {
     auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
@@ -599,6 +629,7 @@ int main (int argc, char** argv)
     groupTests();
     sendTests();
     midiFileTests();
+    chaseTests();
     freezeTests();
     keimlingTests();
     audioClipTests();
