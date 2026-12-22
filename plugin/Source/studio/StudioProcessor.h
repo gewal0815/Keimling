@@ -45,6 +45,7 @@ public:
     st::Engine& engine() { return eng; }
     st::PluginHost& pluginHost() { return host; }
     void pumpMessages() { timerCallback(); }
+    juce::AudioProcessor* instrumentOf (const juce::String& trackId) { auto* r = rtFor (trackId); return r ? r->proc() : nullptr; }
     bool applyProjectVar (const juce::var&);
     juce::var projectVar();
     std::function<void (juce::AudioProcessor*)> onSubRemoved;   // vor dem Löschen eines eingebetteten Instruments
@@ -80,6 +81,7 @@ private:
     bool applyTarget (const juce::String& addr, float v, bool fromAuto = false);
     void recordAuto (const juce::String& addr, float v);
     void playAutomation();
+    void readTaps();
     juce::AudioProcessor* paramOwner (const juce::var& a);
     void finishExport();
     void rebuildCcMap();
@@ -120,6 +122,7 @@ private:
     juce::File exportFile;
     bool exporting = false, exportLoopWas = true;
     double exportFrom = 0, exportTo = 0;
+    std::set<juce::String> heldParams;            // gerade in einer Plugin-Ansicht angefasst
     bool recWasActive = false, autoWrite = false, autoWasWriting = false;
     juce::String pendingState;
     juce::String lastError;

@@ -352,14 +352,14 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     {
         if (! had.count (proj.tracks[i].id)) continue;
         auto& t = proj.tracks[i]; auto& r = *rts[i];
-        if (r.plug) PluginHost::restoreState (*r.plug, t.pluginState);
+        if (r.plug) PluginHost::restoreState (*r.plug, t.pluginState.str());
         if (r.sub && ! t.keimState.empty())
         {
             juce::MemoryBlock mb;
-            if (mb.fromBase64Encoding (t.keimState)) r.sub->setStateInformation (mb.getData(), (int) mb.getSize());
+            if (mb.fromBase64Encoding (t.keimState.str())) r.sub->setStateInformation (mb.getData(), (int) mb.getSize());
         }
         for (size_t k = 0; k < r.fx.size() && k < t.fx.size(); ++k)
-            if (r.fx[k]->plug) PluginHost::restoreState (*r.fx[k]->plug, t.fx[k].pluginState);
+            if (r.fx[k]->plug) PluginHost::restoreState (*r.fx[k]->plug, t.fx[k].pluginState.str());
     }
     return true;
 }
@@ -473,6 +473,27 @@ void StudioProcessor::recordAuto (const juce::String& addr, float v)
     autoApplied[addr] = v;
 }
 
+// Reglerbewegungen in den Fenstern von Keimling und fremden Plugins als Automation übernehmen
+void StudioProcessor::readTaps()
+{
+    auto drain = [this] (std::unique_ptr<ParamTap>& tap, juce::AudioProcessor* p, const juce::String& base)
+    {
+        if (! p) return;
+        if (! tap) { tap = std::make_unique<ParamTap> (*p); return; }
+        for (auto& e : tap->take())
+        {
+            const auto addr = base + "pp." + juce::String (e.param);
+            if (e.kind == ParamTap::Begin) { heldParams.insert (addr); if (writingAuto()) edit(); }
+            else if (e.kind == ParamTap::End) heldParams.erase (addr);
+            else recordAuto (addr, e.value);
+        }
+    };
+    auto fx = [&] (ChannelRT& c, const juce::String& target)
+    { for (size_t k = 0; k < c.fx.size(); ++k) drain (c.fx[k]->tap, c.fx[k]->plug.get(), target + ".fx" + juce::String ((int) k) + "."); };
+    for (auto& r : rts) { const auto t = "t:" + juce::String (r->id); drain (r->tap, r->proc(), t + "."); fx (*r, t); }
+    fx (eng.busA, "a"); fx (eng.busB, "b"); fx (eng.master, "m");
+}
+
 void StudioProcessor::playAutomation()
 {
     if (! (eng.playing.load() || eng.hostDriving.load())) return;
@@ -482,7 +503,7 @@ void StudioProcessor::playAutomation()
     {
         if (! l.on || l.pts.empty()) continue;
         const juce::String addr (l.target);
-        if (rec && autoTouch.count (addr)) continue;      // wird gerade aufgenommen
+        if (heldParams.count (addr) || (rec && autoTouch.count (addr))) continue;      // wird gerade bewegt oder aufgenommen
         float v = l.pts.front().second;
         if (b >= l.pts.back().first) v = l.pts.back().second;
         else if (b > l.pts.front().first)
@@ -738,6 +759,7 @@ void StudioProcessor::timerCallback()
     const bool writing = writingAuto();
     if (autoWasWriting && ! writing) autoTouch.clear();
     autoWasWriting = writing;
+    readTaps();
     playAutomation();
     if (exporting) finishExport();
 }
@@ -1186,7 +1208,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         static const char* defaults[] = { "Synth", "Drums", "Plugin", "Keimling", "Audio-Eingang" };      // Reihenfolge wie Inst
         const bool autoName = t.name == t.pluginName || std::any_of (std::begin (defaults), std::end (defaults), [&] (const char* d) { return t.name == d; });
         t.inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : kind == "audio" ? Inst::Audio : Inst::Synth;
-        t.pluginXml = xml; t.pluginName = plugName; t.pluginState.clear(); t.keimState.clear();
+        t.pluginXml = xml; t.pluginName = plugName; t.pluginState = Blob(); t.keimState = Blob();
         if (autoName) t.name = kind == "plugin" ? plugName : defaults[(int) t.inst];
         const auto base = "t:" + S (a["id"]) + ".";
         for (auto* p : { "gene.", "drum.", "pp." }) dropTargets (base + p);

@@ -330,6 +330,18 @@ int main (int argc, char** argv)
         CHECK (q.command ("setInstrument", args ({ { "id", id }, { "inst", "keimling" } })).isObject() && trk().inst == Inst::Keimling && trk().clips.size() == 1 && trk().fx.size() == 1, "Instrument gewechselt, Clips und Inserts bleiben");
         CHECK (! q.command ("setInstrument", args ({ { "id", id }, { "inst", "plugin" }, { "pluginId", "gibtsnicht" } })).isObject() && trk().inst == Inst::Keimling, "unbekanntes Plugin ändert nichts");
 
+        // Regler in der Ansicht von Keimling: Bewegung wird als Automation geschrieben, eigene Werte laufen nicht im Kreis
+        {
+            const auto k0 = juce::String (q.project().tracks[0].id);
+            auto* par = q.instrumentOf (k0)->getParameters()[0];
+            q.pumpMessages(); q.command ("autoWrite", args ({ { "on", true } })); q.command ("play", {}); render (q, 0.3);
+            par->setValueNotifyingHost (0.3f); render (q, 0.1);
+            CHECK (q.project().autom.empty(), "von außen gesetzte Werte werden nicht aufgezeichnet");
+            par->beginChangeGesture(); par->setValueNotifyingHost (0.7f); render (q, 0.2); par->setValueNotifyingHost (0.5f); render (q, 0.1); par->endChangeGesture(); render (q, 0.1);
+            CHECK (q.project().autom.size() == 1 && q.project().autom[0].target == ("t:" + k0 + ".pp.0").toStdString() && q.project().autom[0].pts.size() == 2, "Reglerbewegung im Keimling-Fenster wird Automation");
+            q.command ("stop", {}); q.command ("autoWrite", args ({ { "on", false } })); q.command ("autoRemove", args ({ { "target", "t:" + k0 + ".pp.0" } }));
+        }
+
         // Laden stellt den gespeicherten Klang wieder her, auch wenn die Spur schon offen ist
         const auto keim = juce::String (q.project().tracks[0].id);
         auto val = [&] { return (double) q.command ("pluginParams", args ({ { "id", keim } }))[0]["v"]; };
