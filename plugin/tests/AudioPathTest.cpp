@@ -112,10 +112,93 @@ struct FakeType : juce::AudioIODeviceType
     juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return new FakeDevice (o.isNotEmpty() ? o : i); }
 };
 
+// Die Engine allein, ohne Projekt: Spuren mit fertigen Ereignissen
+struct Bare
+{
+    st::Engine e; std::vector<std::unique_ptr<st::TrackRT>> t;
+    Bare (int block, int n, const st::Track& src)
+    {
+        e.prepare (48000, block);
+        auto g = std::make_unique<st::Graph>();
+        const auto ev = st::buildEvents (src);
+        for (int i = 0; i < n; ++i)
+        {
+            t.push_back (std::make_unique<st::TrackRT>()); t.back()->prepare (48000, block);
+            st::Graph::Node nd; nd.t = t.back().get(); nd.events = ev; g->nodes.push_back (nd);
+        }
+        g->finish(); e.publish (std::move (g));
+    }
+    ~Bare() { e.publish (std::make_unique<st::Graph>()); }
+    int count (int status) const { int c = 0; for (auto& b : t[0]->bev) c += (b.st & 0xF0) == status && (status != 0x90 || b.d2 > 0); return c; }
+};
+
+// Tempofahrt der DAW: keine Note setzt neu an, keine geht verloren, keine hängt
+static void tempoRampTest()
+{
+    struct Head : juce::AudioPlayHead { double beat = 0, bpm = 120; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setIsPlaying (true); i.setPpqPosition (beat); i.setBpm (bpm); return i; } } head;
+    st::Track tr; st::Clip c; c.start = 0; c.len = 64;
+    c.notes.push_back ({ 0, 60, 60, 0.8f });
+    int shorts = 0;
+    for (double b = 1; b < 30; b += 0.37) { c.notes.push_back ({ b, 0.2, 72, 0.8f }); ++shorts; }
+    tr.clips.push_back (c);
+    Bare b (2048, 1, tr);
+    juce::AudioBuffer<float> buf (2, 2048); juce::MidiBuffer m;
+    int ons = 0, longOns = 0, longOffs = 0;
+    for (int i = 0; head.beat < 31; ++i)
+    {
+        head.bpm = i % 7 < 3 ? 120 : 180;                    // Sprünge im Tempo, die mitten im Block liegen
+        const double next = i % 7 == 2 || i % 7 == 6 ? 150 : head.bpm;
+        b.e.process (buf, m, &head);
+        for (auto& x : b.t[0]->bev)
+        {
+            if ((x.st & 0xF0) == 0x90 && x.d2 > 0) { ++ons; longOns += x.d1 == 60; }
+            if ((x.st & 0xF0) == 0x80) longOffs += x.d1 == 60;
+        }
+        head.beat += 2048 / 48000.0 * next / 60;
+    }
+    std::printf ("   Tempofahrt: %d Einsaetze fuer %d Noten\n", ons - longOns, shorts);
+    CHECK (longOns == 1 && longOffs == 0, "Tempofahrt: gehaltene Note setzt genau einmal ein");
+    CHECK (ons - longOns >= shorts, "Tempofahrt: keine Note geht verloren");
+    CHECK (b.t[0]->sounding.count() == 1, "Tempofahrt: keine Note haengt");
+    head.beat = 5; b.e.process (buf, m, &head);
+    CHECK (b.count (0x80) >= 1 && b.count (0x90) >= 1, "echter Sprung setzt neu an");
+}
+
+// Sprung ans Ende: 20 Spuren mit je 20000 Ereignissen, Puffer 64
+static void jumpCostTest()
+{
+    st::Track tr; st::Clip c; c.start = 0; c.len = 4000;
+    for (int i = 0; i < 20000; ++i) c.ctl.push_back ({ i * 0.1, 1 + i % 4, (float) (i % 128) / 127 });
+    c.notes.push_back ({ 1, 3900, 60, 0.8f });
+    tr.clips.push_back (c);
+    Bare b (64, 20, tr); b.e.setThreads (1);
+    juce::AudioBuffer<float> buf (2, 64); juce::MidiBuffer m;
+    b.e.loopOn.store (false); b.e.playing.store (true);
+    std::vector<double> plain, jump;
+    auto run = [&] { const auto t0 = juce::Time::getHighResolutionTicks(); inAudio = true; b.e.process (buf, m, nullptr); inAudio = false; return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1e6; };
+    audioAllocs = 0;
+    bool right = true;
+    for (int i = 0; i < 300; ++i)
+    {
+        b.e.seekTo.store (1999.93); jump.push_back (run());
+        int mod = -1; for (auto& x : b.t[0]->bev) if ((x.st & 0xF0) == 0xB0 && x.d1 == 4) mod = x.d2;
+        right = right && b.count (0x90) == 1 && mod == 19999 % 128;
+        for (int k = 0; k < 4; ++k) plain.push_back (run());
+    }
+    auto median = [] (std::vector<double>& v) { std::sort (v.begin(), v.end()); return v[v.size() / 2]; };
+    const double cost = median (jump) - median (plain);
+    std::printf ("   Sprung ans Ende, 20 x 20000 Ereignisse: +%.0f us (Block sonst %.0f us, schlechtester Sprung %.0f us)\n", cost, median (plain), jump.back());
+    CHECK (right, "Sprung stellt Note und Controller richtig her");
+    CHECK (audioAllocs == 0, "Sprung fordert keinen Speicher an");
+    CHECK (cost < 1000, "Sprung in langen Aufnahmen bleibt billig");
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     const bool quick = argc > 1 && juce::String (argv[1]) == "--quick";
+    tempoRampTest();
+    jumpCostTest();
 
     // ---------- Bedienen während der Wiedergabe: kein stummer Block, kein Speicher im Audio-Thread ----------
     {

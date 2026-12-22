@@ -273,7 +273,7 @@ var toVar (const Project& p, bool withStates)
     set (o, "uuid", juce::String (p.uuid)); set (o, "name", juce::String (p.name));
     set (o, "bpm", r4 (p.bpm)); set (o, "loopStart", r4 (p.loopStart)); set (o, "loopEnd", r4 (p.loopEnd));
     set (o, "loop", p.loop); set (o, "metronome", p.metronome); set (o, "bars", p.bars); set (o, "snap", r4 (p.snap));
-    set (o, "sel", p.sel);
+    set (o, "sel", p.sel); if (p.view.isObject()) set (o, "view", p.view);
     juce::Array<var> tr; for (auto& t : p.tracks) tr.add (trackToVar (t, withStates)); set (o, "tracks", tr);
     set (o, "busA", busToVar (p.busA, withStates)); set (o, "busB", busToVar (p.busB, withStates)); set (o, "master", busToVar (p.master, withStates));
     juce::Array<var> maps;
@@ -287,6 +287,14 @@ var toVar (const Project& p, bool withStates)
         set (lo, "pts", pts); au.add (lo);
     }
     set (o, "autom", au);
+    juce::Array<var> mk;
+    for (auto& m : p.markers)
+    {
+        auto mo = obj(); set (mo, "id", juce::String (m.id)); set (mo, "name", juce::String (m.name)); set (mo, "start", r4 (m.start));
+        if (m.end > m.start) set (mo, "end", r4 (m.end));
+        mk.add (mo);
+    }
+    set (o, "markers", mk);
     juce::Array<var> mac; for (auto& m : p.macros) mac.add (juce::String (m)); set (o, "macros", mac);
     return o;
 }
@@ -300,7 +308,7 @@ bool fromVar (const var& v, Project& out)
     p.loopStart = std::max (0.0, num (v, "loopStart", 0)); p.loopEnd = std::max (p.loopStart + 1, num (v, "loopEnd", 16));
     p.loop = flag (v, "loop", true); p.metronome = flag (v, "metronome");
     p.bars = juce::jlimit (4, 512, (int) num (v, "bars", 64)); p.snap = juce::jlimit (0.0625, 16.0, num (v, "snap", 1));
-    p.sel = (int) num (v, "sel", 0);
+    p.sel = (int) num (v, "sel", 0); p.view = v["view"];
     if (auto* a = v["tracks"].getArray())
         for (auto& tv : *a) { Track t; if (trackFromVar (tv, t) && p.tracks.size() < (size_t) maxTracks) p.tracks.push_back (std::move (t)); }
     busFromVar (v["busA"], p.busA); busFromVar (v["busB"], p.busB); busFromVar (v["master"], p.master);
@@ -315,6 +323,9 @@ bool fromVar (const var& v, Project& out)
             std::sort (l.pts.begin(), l.pts.end());
             if (! l.target.empty()) p.autom.push_back (std::move (l));
         }
+    if (auto* a = v["markers"].getArray())
+        for (auto& mv : *a) p.markers.push_back ({ str (mv, "id", newId().toStdString()), str (mv, "name"), std::max (0.0, num (mv, "start", 0)), num (mv, "end", -1) });
+    std::stable_sort (p.markers.begin(), p.markers.end(), [] (auto& x, auto& y) { return x.start < y.start; });
     if (auto* a = v["macros"].getArray())
         for (int i = 0; i < a->size() && i < numMacros; ++i) p.macros[(size_t) i] = (*a)[i].toString().toStdString();
     // Bis Version 1 spielte eine Keimling-Spur ohne Clips von selbst mit. Jetzt stehen ihre Noten in einem Clip
