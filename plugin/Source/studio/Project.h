@@ -97,6 +97,9 @@ struct Track
     bool inStereo = true, monitor = false;
     std::vector<FxSlot> fx;
     std::vector<Clip> clips;
+    std::string frozen;              // eingefroren: diese Datei (ab Takt 1) spielt statt Instrument, Clips und Inserts
+    double frozenLen = 0;            // Sekunden
+    Track played (double bpm) const; // was die Engine spielt: die Spur selbst oder ihre eingefrorene Datei
 };
 
 struct Bus { std::string name; float vol = 0.7937f; std::vector<FxSlot> fx; };

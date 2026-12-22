@@ -28,6 +28,16 @@ Track makeTrack (Inst inst, const std::string& name, int colour)
     return t;
 }
 
+Track Track::played (double bpm) const
+{
+    if (frozen.empty()) return *this;
+    Track t;
+    t.id = id; t.name = name; t.inst = Inst::Audio;
+    Clip c; c.id = "frozen"; c.file = frozen; c.fileLen = frozenLen; c.len = frozenLen * bpm / 60;
+    t.clips.push_back (std::move (c));
+    return t;
+}
+
 bool feeds (const Project& p, const std::string& from, const std::string& to)
 {
     std::vector<std::string> todo { from }, seen;
@@ -213,6 +223,7 @@ var trackToVar (const Track& t, bool withStates)
         for (auto& s : t.sends) { auto x = obj(); set (x, "to", juce::String (s.to)); set (x, "level", r4 (s.level)); ss.add (x); }
         set (o, "sends", ss);
     }
+    if (! t.frozen.empty()) { set (o, "frozen", juce::String (t.frozen)); set (o, "frozenLen", r6 (t.frozenLen)); }
     if (! t.midiSrc.empty()) set (o, "midiSrc", juce::String (t.midiSrc));
     set (o, "vol", r4 (t.vol)); set (o, "pan", r4 (t.pan)); set (o, "sendA", r4 (t.sendA)); set (o, "sendB", r4 (t.sendB));
     set (o, "mute", t.mute); set (o, "solo", t.solo); set (o, "arm", t.arm); set (o, "midiCh", t.midiCh);
@@ -234,6 +245,7 @@ bool trackFromVar (const var& v, Track& t)
     t.inst = (Inst) juce::jlimit (0, 6, (int) num (v, "inst", 0));
     t.input = juce::jlimit (0, 255, (int) num (v, "input", 0)); t.inStereo = flag (v, "inStereo", true); t.monitor = flag (v, "monitor");
     t.keimState = str (v, "keimState"); t.midiSrc = str (v, "midiSrc"); t.out = str (v, "out");
+    t.frozen = str (v, "frozen"); t.frozenLen = num (v, "frozenLen", 0);
     t.genes = genesFromVar (v["genes"]); t.preset = str (v, "preset", "Init");
     for (int i = 0; i < Drums::NumParams; ++i) t.drum[(size_t) i] = Drums::paramDefault (i);
     if (auto* a = v["drum"].getArray()) for (int i = 0; i < a->size() && i < Drums::NumParams; ++i) t.drum[(size_t) i] = (float) (double) (*a)[i];

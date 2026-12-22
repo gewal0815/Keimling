@@ -447,6 +447,69 @@ static void sendTests()
     p.command ("delTrack", args ({ { "id", kick } })); CHECK (trk (a).fx[0].key.empty(), "Quelle gelöscht, Sidechain gelöst");
 }
 
+// Einfrieren: klingt gleich, das Instrument ist entladen, die Spur gesperrt
+static void freezeTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    p.command ("transport", args ({ { "loop", false }, { "bpm", 120 } }));
+    const auto id = p.command ("addTrack", args ({ { "inst", "keimling" } }))["id"].toString();
+    auto trk = [&]() -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    p.command ("addFx", args ({ { "target", "t:" + id }, { "kind", "eq" } }));
+    p.command ("track", args ({ { "id", id }, { "vol", 0.7 }, { "pan", 0.3 } }));
+    auto listen = [&]
+    {
+        p.command ("stop", {}); p.command ("seek", args ({ { "beat", 0 } })); render (p, 1.0); p.command ("play", {});
+        std::vector<double> v; for (int i = 0; i < 24; ++i) { v.push_back (render (p, 0.25).rms); juce::Thread::sleep (3); }
+        p.command ("stop", {}); return v;
+    };
+    auto freeze = [&]
+    {
+        if (! p.command ("freeze", args ({ { "id", id }, { "on", true } })).isObject()) return false;
+        const auto end = juce::Time::getMillisecondCounter() + 40000;
+        while (trk().frozen.empty() && juce::Time::getMillisecondCounter() < end) p.pumpMessages();
+        return ! trk().frozen.empty();
+    };
+    const auto before = listen();
+    CHECK (freeze(), "Keimling-Spur eingefroren");
+    CHECK (p.instrumentOf (id) == nullptr && p.engine().graph()->nodes[0].fx.empty(), "Instrument und Inserts sind entladen");
+    juce::Thread::sleep (300);
+    const auto after = listen();
+    double worst = 0, loud = 0; for (size_t i = 0; i < before.size(); ++i) { worst = std::max (worst, std::abs (before[i] - after[i])); loud = std::max (loud, before[i]); }
+    std::printf ("   lautestes Stueck %.4f, groesster Unterschied %.4f\n", loud, worst);
+    CHECK (loud > 0.01 && worst < 0.12 * loud, "eingefroren klingt wie vorher, mit Fader und Pan");
+    const auto cid = juce::String (trk().clips[0].id); const auto n = trk().clips[0].notes.size();
+    CHECK (! p.command ("notes", args ({ { "track", id }, { "clip", cid }, { "notes", juce::Array<juce::var>() } })).isObject() && trk().clips[0].notes.size() == n && ! p.command ("addFx", args ({ { "target", "t:" + id }, { "kind", "eq" } })).isObject(), "gesperrt, solange sie eingefroren ist");
+    CHECK (p.command ("track", args ({ { "id", id }, { "vol", 0.5 } })).isObject() && trk().vol == 0.5f, "Fader bleibt frei");
+    {
+        const auto v = p.projectVar();
+        auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256); q.applyProjectVar (v);
+        CHECK (q.project().tracks[0].frozen == trk().frozen && q.instrumentOf (id) == nullptr, "eingefroren gespeichert und geladen");
+        const auto f = audioFile (trk().frozen), away = f.withFileExtension ("weg"); f.moveFileTo (away);
+        q.applyProjectVar (v); CHECK (q.project().tracks[0].frozen.empty() && q.instrumentOf (id) != nullptr, "fehlt die Datei, spielt die Spur wieder selbst");
+        away.moveFileTo (f);
+    }
+    std::vector<std::string> files { trk().frozen };
+    p.command ("freeze", args ({ { "id", id }, { "on", false } }));
+    CHECK (trk().frozen.empty() && p.instrumentOf (id) != nullptr && trk().fx.size() == 1, "aufgetaut: Instrument und Inserts sind zurück");
+    p.command ("track", args ({ { "id", id }, { "vol", 0.7 } }));
+    const auto thawed = listen(); worst = 0; for (size_t i = 0; i < before.size(); ++i) worst = std::max (worst, std::abs (before[i] - thawed[i]));
+    CHECK (worst < 0.12 * loud, "aufgetaut klingt wie vorher");
+    CHECK (freeze(), "noch einmal eingefroren"); files.push_back (trk().frozen);
+    p.command ("transport", args ({ { "bpm", 100 } })); CHECK (trk().frozen.empty(), "neues Tempo taut auf");
+    p.command ("undo", {}); CHECK (trk().frozen == files.back(), "Undo friert wieder ein");
+    p.command ("undo", {}); CHECK (trk().frozen.empty(), "Undo taut auf");
+    p.command ("freeze", args ({ { "id", id }, { "on", true } })); p.pumpMessages(); p.pumpMessages();
+    const int count = audioDir().getNumberOfChildFiles (juce::File::findFiles);
+    p.command ("freeze", args ({ { "id", id }, { "on", false } })); for (int i = 0; i < 5; ++i) p.pumpMessages();
+    CHECK (trk().frozen.empty() && audioDir().getNumberOfChildFiles (juce::File::findFiles) == count - 1, "Abbrechen lässt keine Datei liegen");
+    const auto g = p.command ("addTrack", args ({ { "inst", "group" } }))["id"].toString();
+    CHECK (! p.command ("freeze", args ({ { "id", g }, { "on", true } })).isObject(), "Gruppen lassen sich nicht einfrieren");
+    pMem.reset();
+    for (auto& f : files) { audioFile (f).deleteFile(); audioFile (f).withFileExtension ("peaks").deleteFile(); }
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);       // auch bei einem Absturz ist zu sehen, wie weit der Test kam
@@ -454,6 +517,7 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     groupTests();
     sendTests();
+    freezeTests();
     keimlingTests();
     audioClipTests();
 

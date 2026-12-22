@@ -5,6 +5,7 @@
 #include <keimling/Arranger.h>
 #include <keimling/seed/Seed.h>
 #include <algorithm>
+#include <deque>
 #include <cmath>
 
 using namespace st;
@@ -200,8 +201,15 @@ void StudioProcessor::sync()
     rts.clear();
     std::vector<std::unique_ptr<TrackRT>> next;
     std::vector<FxPlan> plans;
+    // Eingefrorene Spuren spielen ihre Datei; Fader, Sends und Ausgang kommen weiter aus dem Projekt
+    std::deque<Track> frozen;
+    std::vector<const Track*> played;
     for (auto& t : proj.tracks)
+        if (t.frozen.empty()) played.push_back (&t);
+        else { frozen.push_back (t.played (proj.bpm)); played.push_back (&frozen.back()); }
+    for (auto* pt : played)
     {
+        const Track& t = *pt;
         std::unique_ptr<TrackRT> r;
         auto it = old.find (t.id);
         const std::string px = t.inst == Inst::Plugin ? t.pluginXml : std::string();
@@ -231,7 +239,7 @@ void StudioProcessor::sync()
                 else
                 {
                     auto nm = obj(); set (nm, "k", "name"); set (nm, "v", juce::String (t.name)); k->command ("h.set", nm);     // im Fenster steht, zu welcher Spur er gehört
-                    if (std::any_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return &o != &t && o.inst == Inst::Keimling; }))
+                    if (std::any_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return o.id != t.id && o.inst == Inst::Keimling; }))
                         k->command ("h.variation", {});              // jeder weitere Keimling bekommt eigene Akkorde
                 }
                 k->setTrackMode (true);                              // es klingt nur, was in den Clips der Spur steht
@@ -258,8 +266,9 @@ void StudioProcessor::sync()
 
     std::vector<std::shared_ptr<const EventList>> events;
     std::vector<bool> evChanged;
-    for (auto& t : proj.tracks)
+    for (auto* pt : played)
     {
+        const Track& t = *pt;
         const size_t sg = clipSig (t) ^ (t.inst == Inst::Audio ? std::hash<double>{} (proj.bpm) : 0);
         const bool ch = clipSigs[t.id] != sg;
         clipSigs[t.id] = sg;
@@ -278,7 +287,7 @@ void StudioProcessor::sync()
     };
     for (size_t i = 0; i < next.size(); ++i)
     {
-        auto& r = *next[i]; auto& t = proj.tracks[i];
+        auto& r = *next[i]; const Track& t = *played[i];
         applyFx (r, plans[i], trash.fx);
         if (evChanged[i] || ! r.events) r.events = events[i] ? events[i] : buildEvents (t);
         if (evChanged[i] || (r.inst == Inst::Audio && ! r.audio)) r.audio = pool.plan (t, proj.bpm);
@@ -287,9 +296,9 @@ void StudioProcessor::sync()
         Graph::Node nd;
         nd.t = &r; nd.fx = inserts (r, t.fx); nd.events = r.events; nd.audio = r.audio;
         nd.src = t.midiSrc.empty() || t.midiSrc == t.id ? -1 : trackIndex (juce::String (t.midiSrc));
-        nd.out = t.out.empty() ? -1 : trackIndex (juce::String (t.out));
+        nd.out = proj.tracks[i].out.empty() ? -1 : trackIndex (juce::String (proj.tracks[i].out));
         std::vector<std::shared_ptr<SendRT>> sends;
-        for (auto& x : t.sends)
+        for (auto& x : proj.tracks[i].sends)
         {
             std::shared_ptr<SendRT> q;
             for (auto& o : r.sends) if (o->to == x.to) q = o;
@@ -332,7 +341,7 @@ void StudioProcessor::sync()
         auto& t = proj.tracks[i]; auto& r = *rts[i];
         r.vol.store (t.vol); r.pan.store (t.pan); r.sendA.store (t.sendA); r.sendB.store (t.sendB);
         r.mute.store (t.mute); r.solo.store (t.solo); r.midiCh.store (t.midiCh); r.arm.store (t.arm);
-        r.input.store (t.input); r.inStereo.store (t.inStereo); r.monitor.store (t.monitor);
+        r.input.store (t.input); r.inStereo.store (t.inStereo); r.monitor.store (t.monitor && t.frozen.empty());
         for (int k = 0; k < Drums::NumParams; ++k) r.drums.p[(size_t) k].store (t.drum[(size_t) k]);
     }
     eng.busA.vol.store (proj.busA.vol); eng.busB.vol.store (proj.busB.vol); eng.master.vol.store (proj.master.vol);
@@ -563,6 +572,8 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     if (! fromVar (v, p)) return false;
     std::set<std::string> had;
     for (auto& r : rts) had.insert (r->id);
+    for (auto& t : p.tracks) if (! t.frozen.empty() && ! audioFile (t.frozen).existsAsFile()) t.frozen.clear();      // Datei fehlt: die Spur spielt wieder selbst
+    freezeQueue.clear(); cancelFreeze();
     proj = std::move (p);
     autoApplied.clear(); autoTouch.clear();
     changed();
@@ -822,6 +833,7 @@ bool StudioProcessor::applyTarget (const juce::String& addr, float v, bool fromA
         (rest == "mute" ? ch->mute : rest == "solo" ? ch->solo : static_cast<TrackRT*> (ch)->arm).store (f);
         ++ver; return true;
     }
+    if (t && ! t->frozen.empty() && (rest.startsWith ("gene.") || rest.startsWith ("drum.") || rest.startsWith ("fx"))) return false;      // steckt schon in der Datei
     if (t && rest.startsWith ("gene."))
     {
         const auto key = rest.substring (5);
@@ -999,6 +1011,7 @@ void StudioProcessor::timerCallback()
     watchKeimlinge();
     showInKeimlinge();
     emptyTrash();
+    freezeStep();
 
     Engine::Msg m;
     int guard = 0;
@@ -1030,7 +1043,7 @@ void StudioProcessor::timerCallback()
                 {
                     auto& t = proj.tracks[(size_t) m.a];
                     const auto& ps = km::factoryPresets();
-                    if (t.inst == Inst::Synth && m.b < (int) ps.size())
+                    if (t.inst == Inst::Synth && t.frozen.empty() && m.b < (int) ps.size())
                     {
                         t.genes = ps[(size_t) m.b].genes; t.preset = ps[(size_t) m.b].name;
                         rts[(size_t) m.a]->setPatch (t.genes);
@@ -1117,6 +1130,11 @@ juce::var StudioProcessor::tickVar()
         set (o, "vals", cv);
         changedVals.clear();
     }
+    if (freezing || ! freezeQueue.empty())
+    {
+        auto z = obj(); set (z, "id", freezeId()); set (z, "prog", std::round (freezeProgress() * 1000) / 1000);
+        set (o, "fz", z);
+    }
     if (lastError.isNotEmpty()) { set (o, "err", lastError); lastError = {}; }
     if (exporting || exportFile != juce::File())
     {
@@ -1155,7 +1173,7 @@ void StudioProcessor::generateChords (const juce::var& a)
     for (int part = 0; part < 3; ++part)
     {
         Track* t = nullptr;
-        for (auto& x : proj.tracks) if (x.name == names[part] && x.inst == Inst::Synth) t = &x;
+        for (auto& x : proj.tracks) if (x.name == names[part] && x.inst == Inst::Synth && ! frozenOrBusy (juce::String (x.id))) t = &x;
         if (! t && (int) proj.tracks.size() < maxTracks)
         {
             auto nt = makeTrack (Inst::Synth, names[part], colours[part]);
@@ -1511,8 +1529,12 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (name == "tick") return tickVar();
     if (name == "plugins") return host.listVar();
 
+    if (blockedByFreeze (name, a)) return false;
+    if (name == "freeze") return freeze (S (a["id"]), (bool) a["on"]) ? okv() : var (false);
+    if (freezing && (name == "undo" || name == "redo" || name == "new" || (name == "transport" && ! a["bpm"].isVoid()))) cancelFreeze();
+
     // ---- Datei ----
-    if (name == "new") { edit(); host.closeAll(); proj = makeDefaultProject(); if ((bool) a["demo"]) addDemoContent(); return done(); }
+    if (name == "new") { freezeQueue.clear(); edit(); host.closeAll(); proj = makeDefaultProject(); if ((bool) a["demo"]) addDemoContent(); return done(); }
     if (name == "rename") { edit(); proj.name = S (a["name"]).substring (0, 80).toStdString(); return done(); }
     if (name == "save")
     {
@@ -1618,6 +1640,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         {
             const double was = proj.bpm;
             proj.bpm = juce::jlimit (20.0, 300.0, D (a["bpm"]));
+            if (proj.bpm != was) for (auto& t : proj.tracks) t.frozen.clear();        // die Datei hat das alte Tempo
             // Audio behält sein Tempo: der Clip dauert gleich lang, also mehr oder weniger Takte
             for (auto& t : proj.tracks) for (auto& c : t.clips) if (c.isAudio()) c.len *= proj.bpm / was;
         }
@@ -1793,7 +1816,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         }
         if (! a["mute"].isVoid()) t->mute = (bool) a["mute"];
         if (! a["solo"].isVoid()) t->solo = (bool) a["solo"];
-        if (! a["arm"].isVoid()) t->arm = (bool) a["arm"] && ! isBus (t->inst);
+        if (! a["arm"].isVoid()) t->arm = (bool) a["arm"] && ! isBus (t->inst) && t->frozen.empty();
         if (! a["input"].isVoid()) t->input = juce::jlimit (0, 255, (int) a["input"]);
         if (! a["inStereo"].isVoid()) t->inStereo = (bool) a["inStereo"];
         if (! a["monitor"].isVoid()) t->monitor = (bool) a["monitor"];
