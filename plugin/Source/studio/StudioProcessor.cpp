@@ -230,6 +230,8 @@ void StudioProcessor::sync()
                 }
                 k->setTrackMode (true);                              // es klingt nur, was in den Clips der Spur steht
                 k->onChordsEdited = [this, id = juce::String (t.id)] { chordsEdited (id); };
+                k->onSendToTrack = [this, id = juce::String (t.id)] { editTag = {}; chordsEdited (id, true); };
+                k->onTransport = [this] { eng.playing.store (! eng.playing.load()); };
                 r->sub = std::move (k);
             }
             r->prepare (sr, block);
@@ -415,6 +417,46 @@ void StudioProcessor::markHand (Track& t, Clip& c)
     const int first = c.barOf (0), last = c.barOf (std::max (0.0, c.len - 1e-3));
     c.hand.erase (std::remove_if (c.hand.begin(), c.hand.end(), [&] (int b) { return b >= first && b <= last; }), c.hand.end());
     for (int b = first; b <= last; ++b) if (! same (want[b], have[b])) c.hand.push_back (b);
+}
+
+// Noten der Spur im Keimling-Fenster zeigen, auch von Hand bearbeitete. Jede Stelle seines Ablaufs kommt aus dem ersten Clip, der sie enthält.
+void StudioProcessor::showInKeimlinge()
+{
+    if (keimShownVer == ver.load()) return;
+    keimShownVer = ver.load();
+    for (auto& t : proj.tracks)
+    {
+        if (t.inst != Inst::Keimling) continue;
+        const juce::String id (t.id);
+        auto* k = keimling (id); if (! k) continue;
+        std::vector<const Clip*> cs;
+        for (auto& c : t.clips) if (c.gen && ! c.mute) cs.push_back (&c);
+        std::stable_sort (cs.begin(), cs.end(), [] (auto* a, auto* b) { return a->start < b->start; });
+        std::vector<KeimlingProcessor::TrackNote> notes; std::vector<int> hand; std::vector<const Clip*> done;
+        double beats = 0; size_t h = 17;
+        auto mix = [&h] (double v) { h = h * 1000003u ^ std::hash<double>{} (v); };
+        for (auto* c : cs)
+        {
+            auto covered = [&] (double at) { return std::any_of (done.begin(), done.end(), [at] (auto* d) { return at >= d->genPos - 1e-6 && at < d->genPos + d->len - 1e-6; }); };
+            for (auto& n : c->notes)
+            {
+                const double at = c->genPos + n.t;
+                if (n.t < -1e-6 || n.t >= c->len - 1e-6 || covered (at)) continue;
+                notes.push_back ({ n.ch >= 1 && n.ch <= 3 ? n.ch - 1 : -1, n.pitch, at, n.len, juce::roundToInt (n.vel * 127) });
+                mix (n.pitch * 16 + n.ch); mix (at); mix (n.len); mix (n.vel);
+            }
+            for (int b : c->hand) if (! covered (b * 4.0) && std::find (hand.begin(), hand.end(), b) == hand.end()) { hand.push_back (b); mix (b); }
+            beats = std::max (beats, c->genPos + c->len);
+            done.push_back (c);
+        }
+        const double start = cs.empty() ? 0 : cs[0]->start - cs[0]->genPos;
+        mix (beats); mix (start);
+        auto& s = keimShown[id];
+        if (s.first == k && s.second == h) continue;
+        s = { k, h };
+        std::sort (notes.begin(), notes.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+        k->showTrackNotes (std::move (notes), beats, std::move (hand), start);
+    }
 }
 
 void StudioProcessor::chordsEdited (const juce::String& id, bool everything)
@@ -910,6 +952,7 @@ void StudioProcessor::timerCallback()
     }
     host.scanStep();
     watchKeimlinge();
+    showInKeimlinge();
     emptyTrash();
 
     Engine::Msg m;

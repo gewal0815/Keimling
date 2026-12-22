@@ -96,6 +96,7 @@ private:
     void markHand (st::Track&, st::Clip&);
     void captureKeimling (st::Track&, KeimlingProcessor&);
     void watchKeimlinge();
+    void showInKeimlinge();
     juce::var trackChords (const juce::var& a);
     void startRecorders();
     void stopRecorders();
@@ -144,7 +145,8 @@ private:
     std::map<juce::String, size_t> keimNotes;     // Prüfsumme der zuletzt geschriebenen Noten
     struct KeimSeen { int sound = -1, harmony = -1; juce::uint32 since = 0; };
     std::map<juce::String, KeimSeen> keimSeen;    // zuletzt gemerkter Stand je Keimling (watchKeimlinge)
-    int keimRevs = 0;
+    std::map<juce::String, std::pair<KeimlingProcessor*, size_t>> keimShown;     // welche Noten das Fenster schon kennt
+    int keimShownVer = -1, keimRevs = 0;
     juce::String editTag; juce::uint32 editTime = 0;
     bool exporting = false, exportLoopWas = true;
     double exportFrom = 0, exportTo = 0;

@@ -1,5 +1,6 @@
 // Test von Keimling Studio ohne Oberfläche: Wiedergabe, Effekte, Presets, Projekte,
 // Undo, MIDI-Lernen, Programmwechsel, Aufnahme, Akkord-Generator, Cycle und VST3-Hosting.
+#include <set>
 #include "studio/StudioProcessor.h"
 #include "Presets.h"
 #include "Synth.h"
@@ -254,6 +255,23 @@ static void keimlingTests()
         const auto mine = bar (1), all = key (a);
         inst (a)->command ("h.variation", {}); settle();
         CHECK (bar (1) == mine && key (a) != all, "neue Akkorde lassen den bearbeiteten Takt stehen");
+        {
+            auto* k = inst (a); auto& cl = trk (a).clips[0];
+            auto shown = [] (KeimlingProcessor* x) { return x->command ("h.clipChords", {}); };
+            auto shownBars = [&] (KeimlingProcessor* x) { std::set<int> r; const auto v = shown (x); if (auto* l = v["chords"].getArray()) for (auto& e : *l) if ((bool) e[6]) r.insert ((int) std::floor ((double) e[0] / 4)); return r; };
+            CHECK (shownBars (k) == std::set<int> { 1 } && (int) shown (k)["notes"] == (int) cl.notes.size() && (double) shown (k)["loopLen"] == cl.len && (double) shown (k)["start"] == cl.start, "das Keimling-Fenster zeigt die Noten der Spur samt bearbeitetem Takt");
+            CHECK (shownBars (inst (b)).empty(), "der andere Keimling zeigt seine eigenen");
+            const auto undos = (int) p.command ("project", {})["undo"];
+            k->onSendToTrack(); settle();
+            CHECK (trk (a).clips[0].hand.empty() && matches (a) && shownBars (k).empty() && (int) p.command ("project", {})["undo"] == undos + 1, "In die Spur schreibt alles, als ein Undo-Schritt");
+            p.command ("undo", {}); settle();
+            CHECK (bar (1) == mine && shownBars (k) == std::set<int> { 1 }, "Undo bringt den bearbeiteten Takt zurück, auch im Fenster");
+            const auto parts = p.command ("keimParts", args ({ { "id", a }, { "part", 1 }, { "solo", true }, { "on", true } }));
+            CHECK (parts.size() == 6 && (bool) parts[4] && ! (bool) parts[1] && ! (bool) p.command ("keimParts", args ({ { "id", b } }))[4], "Pad solo gilt nur für diesen Keimling");
+            settle(); CHECK (bar (1) == mine, "stumm und solo ändern keine Noten");
+            p.command ("keimParts", args ({ { "id", a }, { "part", 1 }, { "solo", true }, { "on", false } }));
+            const bool was = p.engine().playing.load(); k->onTransport(); CHECK (p.engine().playing.load() != was, "Leertaste im Keimling-Fenster startet das Arrangement"); k->onTransport();
+        }
         p.command ("undo", {}); settle();
         send ([] (Note& n) { if (n.t >= 4 && n.t < 8) n.pitch -= 1; });
         CHECK (trk (a).clips[0].hand.empty() && bar (1) == old1, "zurückgestellte Noten folgen wieder dem Keimling");
