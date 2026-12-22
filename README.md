@@ -70,7 +70,14 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Oben schaltest du 
 - Programmwechsel wählt Presets, Start/Stop/Continue steuert den Transport, CC 64 ist Haltepedal.
 - Jeder Regler und Fader: Rechtsklick → *MIDI lernen*. Transport und Spurwahl lassen sich ebenfalls lernen.
 - **16 Makros** stehen der DAW zur Automation zur Verfügung.
-- In der Standalone-App werden MIDI-Geräte und Audioausgang links oben unter **Options** eingeschaltet.
+- In der App sind MIDI-Eingänge automatisch an; abschalten unter **Audio und MIDI** (oben rechts).
+
+**Audiogerät (nur in der App)**
+- Oben rechts stehen Treiber, Latenz, CPU und Aussetzer. Ein Klick öffnet **Audio und MIDI**.
+- Unter Windows nutzt Keimling **ASIO** mit Ein- und Ausgängen. Beim ersten Start sucht es den ASIO-Treiber deines Audiogeräts und stellt 64 Samples ein. **Niedrigste Latenz einstellen** macht das jederzeit neu. macOS nutzt CoreAudio.
+- Knackst es, den Puffer eine Stufe größer stellen (128 statt 64).
+- **+ Audio** legt eine Spur mit einem Eingang des Audiogeräts an. **Mithören** schickt ihn live durch Inserts, Sends und Mixer. Aufnehmen von Audio gibt es noch nicht.
+- Spuren und VST3s rechnen auf mehreren Kernen. Eingebaute Klänge, die ausgeklungen sind, kosten keine Rechenzeit.
 
 **Akkorde**: Der Tab „Akkorde“ schreibt spielbare Akkorde in Tonart und Skala als Bass-, Akkord- und Arpeggio-Clips (1–128 Takte).
 
@@ -138,3 +145,7 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 
 JUCE steht unter AGPLv3 oder einer kommerziellen Lizenz. Als Open Source unter AGPLv3 ist das in Ordnung.
 Für einen geschlossenen oder kostenpflichtigen Vertrieb braucht es eine kommerzielle JUCE-Lizenz.
+
+**ASIO** (Windows-App): Die ASIO-Header von Steinberg liegen JUCE bei und stehen wahlweise unter GPLv3 oder dem Steinberg-ASIO-Vertrag.
+Als Open Source unter (A)GPLv3 ist das in Ordnung. Für einen geschlossenen Vertrieb muss vorher der ASIO-Lizenzvertrag mit Steinberg
+unterschrieben sein. ASIO ist eine Marke der Steinberg Media Technologies GmbH.

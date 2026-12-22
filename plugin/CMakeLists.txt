@@ -43,6 +43,8 @@ juce_add_plugin(Keimling
   COPY_PLUGIN_AFTER_BUILD FALSE
   VST3_CATEGORIES Instrument Synth Generator
   AU_MAIN_TYPE kAudioUnitType_MusicDevice
+  MICROPHONE_PERMISSION_ENABLED TRUE
+  MICROPHONE_PERMISSION_TEXT "Keimling leitet den Eingang deines Audiogeräts live in Audio-Spuren."
   NEEDS_WEB_BROWSER TRUE
   NEEDS_WEBVIEW2 TRUE)
 
@@ -52,16 +54,20 @@ juce_add_binary_data(KeimlingUI SOURCES ui/index.html ui/studio.html)
 set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Presets.cpp)
 set(KEIMLING_CORE ${KEIMLING_SOUND} Source/PluginProcessor.cpp
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
-  Source/studio/Engine.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp)
+  Source/studio/Engine.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp)
 set(KEIMLING_DEFS
   JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0
   JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
 
 target_sources(Keimling PRIVATE ${KEIMLING_CORE}
-  Source/PluginEditor.cpp Source/studio/StudioEditor.cpp Source/studio/StudioPlugin.cpp)
+  Source/PluginEditor.cpp Source/studio/StudioEditor.cpp Source/studio/StudioPlugin.cpp
+  Source/studio/AudioApp.cpp Source/studio/StandaloneApp.cpp)
 target_include_directories(Keimling PRIVATE Source)
-target_compile_definitions(Keimling PUBLIC ${KEIMLING_DEFS} JUCE_WEB_BROWSER=1)
+# Eigene Standalone-App (AudioApp/StandaloneApp). ASIO: JUCE liefert die Steinberg-Header mit
+# (Lizenz: GPLv3 oder Steinberg-ASIO-Vertrag, siehe README).
+target_compile_definitions(Keimling PUBLIC ${KEIMLING_DEFS} JUCE_WEB_BROWSER=1
+  JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1 $<$<PLATFORM_ID:Windows>:JUCE_ASIO=1>)
 if(MSVC)
   target_compile_options(Keimling PRIVATE /utf-8)
 endif()
@@ -113,4 +119,30 @@ if(KEIMLING_STUDIO_TESTS)
     target_compile_options(StudioTests PRIVATE /utf-8)
   endif()
   target_link_libraries(StudioTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()
+
+# Messwerkzeug: Rechenzeit pro Block, Aussetzer beim Bedienen, Speicher (ohne Audiogerät)
+option(KEIMLING_BUILD_BENCH "Build AudioBench" OFF)
+if(KEIMLING_BUILD_BENCH)
+  juce_add_console_app(AudioBench PRODUCT_NAME "AudioBench")
+  target_sources(AudioBench PRIVATE ${KEIMLING_CORE} tests/AudioBench.cpp)
+  target_include_directories(AudioBench PRIVATE Source)
+  target_compile_definitions(AudioBench PRIVATE ${KEIMLING_DEFS} JUCE_WEB_BROWSER=0)
+  if(MSVC)
+    target_compile_options(AudioBench PRIVATE /utf-8)
+  endif()
+  target_link_libraries(AudioBench PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()
+
+# Test des Audio-Wegs: keine Aussetzer, mehrere Kerne, Geräteauswahl, Audio-Eingang
+option(KEIMLING_AUDIO_TESTS "Build the audio path test" ON)
+if(KEIMLING_AUDIO_TESTS)
+  juce_add_console_app(AudioPathTests PRODUCT_NAME "AudioPathTests")
+  target_sources(AudioPathTests PRIVATE ${KEIMLING_CORE} Source/studio/AudioApp.cpp tests/AudioPathTest.cpp)
+  target_include_directories(AudioPathTests PRIVATE Source)
+  target_compile_definitions(AudioPathTests PRIVATE ${KEIMLING_DEFS} JUCE_WEB_BROWSER=0)
+  if(MSVC)
+    target_compile_options(AudioPathTests PRIVATE /utf-8)
+  endif()
+  target_link_libraries(AudioPathTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()

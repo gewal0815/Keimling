@@ -59,6 +59,8 @@ void FxRT::process (float* L, float* R, int n, double bpm)
     if (fx) { fx->bpm = bpm; fx->process (L, R, n); return; }
     if (plug && n <= buf.getNumSamples())
     {
+        const juce::ScopedTryLock tl (plug->getCallbackLock());
+        if (! tl.isLocked() || plug->isSuspended()) return;
         buf.clear();
         std::copy (L, L + n, buf.getWritePointer (0));
         std::copy (R, R + n, buf.getWritePointer (1));
@@ -70,7 +72,7 @@ void FxRT::process (float* L, float* R, int n, double bpm)
     }
 }
 
-void ChannelRT::runFx (float* L, float* R, int n, double bpm) { for (auto& f : fx) f->process (L, R, n, bpm); }
+static void runFx (const std::vector<FxRT*>& fx, float* L, float* R, int n, double bpm) { for (auto* f : fx) f->process (L, R, n, bpm); }
 
 void ChannelRT::meter (const float* L, const float* R, int n)
 {
@@ -82,8 +84,9 @@ void ChannelRT::meter (const float* L, const float* R, int n)
 
 void TrackRT::prepare (double sr, int block)
 {
-    synth.prepare (sr);
-    drums.prepare (sr);
+    if (inst == Inst::Synth) synth.prepare (sr);          // Echo- und Chorus-Speicher nur, wo sie gebraucht werden
+    if (inst == Inst::Drums) drums.prepare (sr);
+    oL.assign ((size_t) block, 0.0f); oR.assign ((size_t) block, 0.0f);
     bev.reserve (4096);
     midi.ensureSize (8192);
     if (auto* p = proc())
@@ -93,7 +96,37 @@ void TrackRT::prepare (double sr, int block)
         pbuf.setSize (std::max (2, std::max (p->getTotalNumInputChannels(), p->getTotalNumOutputChannels())), block);
     }
     for (auto& f : fx) f->prepare (sr, block);
-    sounding.reset(); sustained.reset(); sustain = false;
+    sounding.reset(); sustained.reset(); sustain = false; asleep = false; quiet = 0;
+}
+
+void TrackRT::setPatch (const km::Genome& g)
+{
+    if (everSent && g == sent) return;
+    sent = g; everSent = true;
+    const juce::SpinLock::ScopedLockType l (patchLock);
+    patch = g; patchDirty.store (true, std::memory_order_release);
+}
+
+void TrackRT::takePatch()
+{
+    if (! patchDirty.load (std::memory_order_acquire)) return;
+    const juce::SpinLock::ScopedTryLockType l (patchLock);
+    if (! l.isLocked()) return;                            // im nächsten Block
+    synth.setPatch (patch); patchDirty.store (false, std::memory_order_relaxed);
+}
+
+void Graph::finish()
+{
+    for (auto& nd : nodes) nd.isSource = false;
+    for (auto& nd : nodes)
+    {
+        if (nd.src < 0 || nd.src >= (int) nodes.size()) nd.src = -1;
+        else nodes[(size_t) nd.src].isSource = true;
+        nd.canSleep = nd.t->inst == Inst::Synth || nd.t->inst == Inst::Drums || nd.t->inst == Inst::Audio;
+        for (auto* f : nd.fx) if (f->plug) nd.canSleep = false;
+    }
+    chainedSources = false;
+    for (auto& nd : nodes) chainedSources |= nd.isSource && nd.src >= 0;
 }
 
 // ---------- Engine ----------
@@ -116,11 +149,34 @@ int Engine::readExport (float* l, float* r, int max)
 
 void Engine::prepare (double rate, int block)
 {
-    const juce::ScopedLock l (lock);
     sr = rate; maxBlock = std::max (32, std::min (block, 4096));
-    for (auto* v : { &tL, &tR, &aL, &aR, &bL, &bR, &mL, &mR, &oR }) v->assign ((size_t) maxBlock, 0.0f);
-    for (auto* t : tracks) t->prepare (sr, maxBlock);
-    for (auto* c : { &busA, &busB, &master }) for (auto& f : c->fx) f->prepare (sr, maxBlock);
+    for (auto* v : { &aL, &aR, &bL, &bR, &mL, &mR, &oR }) v->assign ((size_t) maxBlock, 0.0f);
+    clickPos = 1 << 30;
+    restartPool();
+}
+
+int Engine::defaultThreads()
+{
+    // Zwei Kerne bleiben frei für Treiber, Oberfläche und Plugin-Fenster
+    return juce::jlimit (0, 7, juce::SystemStats::getNumPhysicalCpus() - 2);
+}
+
+void Engine::setThreads (int h) { if (h != helpers) { helpers = h; restartPool(); } }
+
+void Engine::restartPool()
+{
+    pool.stop();
+    if (helpers > 0) pool.start (helpers, 1000.0 * maxBlock / sr, workgroup);
+}
+
+Engine::Retired Engine::publish (std::unique_ptr<const Graph> g)
+{
+    Retired r;
+    live.store (g.get());
+    r.stamp = cycles.load();         // läuft gerade ein Block, benutzt er vielleicht noch den alten Graph
+    r.graph = std::move (owned);
+    owned = std::move (g);
+    return r;
 }
 
 void Engine::push (const Msg& m)
@@ -155,8 +211,15 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     juce::ScopedNoDenormals nd;
     const int n = out.getNumSamples();
     out.clear();
-    const juce::ScopedTryLock tl (lock);
-    if (! tl.isLocked()) return;          // gerade Strukturänderung: ein Block Stille
+    // Kein Lock: der Zähler ist ungerade, solange dieser Block den Graph benutzt
+    struct Cycle
+    {
+        explicit Cycle (std::atomic<uint64_t>& a) : c (a) { c.fetch_add (1); }
+        ~Cycle() { c.fetch_add (1); }
+        std::atomic<uint64_t>& c;
+    } cycle (cycles);
+    cur = live.load();
+    if (cur == nullptr || n == 0) return;
 
     // DAW-Transport hat Vorrang, wenn er läuft
     bool host = false;
@@ -179,10 +242,12 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     for (int pos = 0; pos < n; pos += maxBlock)
     {
         const int len = std::min (maxBlock, n - pos);
+        job.offset = pos;
         processChunk (L + pos, R ? R + pos : oR.data(), len, midi, pos);
         if (! R) for (int i = 0; i < len; ++i) L[pos + i] = 0.5f * (L[pos + i] + oR[(size_t) i]);
     }
     for (int c = 2; c < out.getNumChannels(); ++c) out.clear (c, 0, n);
+    liveIn = nullptr; numLiveIn = 0;
     position.store (beat);
     if (capture.load() && ! playing.load() && tailLeft > 0)
     {
@@ -211,16 +276,17 @@ void Engine::routeMidi (const juce::MidiMessage& m, int off, const Seg* segs, in
     const auto* raw = m.getRawData();
     const int size = m.getRawDataSize();
     int hits = 0;
-    for (int i = 0; i < (int) tracks.size(); ++i)
-        if (tracks[(size_t) i]->midiCh.load() == ch) { deliver (i, raw, size, off, segs, nseg); ++hits; }
+    const auto& nodes = cur->nodes;
+    for (int i = 0; i < (int) nodes.size(); ++i)
+        if (nodes[(size_t) i].t->midiCh.load() == ch) { deliver (i, raw, size, off, segs, nseg); ++hits; }
     const int selIdx = sel.load();
-    if (hits == 0 && selIdx >= 0 && selIdx < (int) tracks.size() && tracks[(size_t) selIdx]->midiCh.load() == 0)
+    if (hits == 0 && selIdx >= 0 && selIdx < (int) nodes.size() && nodes[(size_t) selIdx].t->midiCh.load() == 0)
         deliver (selIdx, raw, size, off, segs, nseg);
 }
 
 void Engine::deliver (int idx, const uint8_t* raw, int size, int off, const Seg* segs, int nseg)
 {
-    auto& t = *tracks[(size_t) idx];
+    auto& t = *cur->nodes[(size_t) idx].t;
     if (size < 1 || size > 3) return;
     const uint8_t st = raw[0];
     const int type = st & 0xF0;
@@ -266,14 +332,16 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
     }
     else segs[0] = { beat, beat, 0, n };
 
-    for (auto* t : tracks) t->bev.clear();
-    if (killNotes) { for (auto* t : tracks) notesOff (*t, 0); killNotes = false; }
+    const auto& nodes = cur->nodes;
+    for (auto& nd : nodes) nd.t->bev.clear();
+    if (killNotes) { for (auto& nd : nodes) notesOff (*nd.t, 0); killNotes = false; }
 
     // Clip-Noten
     if (play)
-        for (auto* t : tracks)
+        for (auto& nd : nodes)
         {
-            auto ev = t->events;
+            auto* t = nd.t;
+            const auto* ev = nd.events.get();
             for (int k = 0; k < nseg; ++k)
             {
                 if (k == 1) notesOff (*t, segs[1].s0);
@@ -304,84 +372,85 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
     std::fill (bL.begin(), bL.begin() + n, 0.0f); std::fill (bR.begin(), bR.begin() + n, 0.0f);
     if (play && metronome.load())
         for (int k = 0; k < nseg; ++k)
-        {
-            const double first = std::ceil (segs[k].b0 - 1e-9);
-            for (double bt = first; bt < segs[k].b1; bt += 1.0)
+            for (double bt = std::ceil (segs[k].b0 - 1e-9); bt < segs[k].b1; bt += 1.0)
             {
-                const int off = segs[k].s0 + (int) ((bt - segs[k].b0) / bps);
-                const bool bar = std::fmod (bt, 4.0) < 0.001;
-                for (int i = std::max (0, off); i < n && i < off + (int) (sr * 0.03); ++i)
-                {
-                    const float tt = (float) (i - off) / (float) sr;
-                    const float c = std::sin (2 * kPi * (bar ? 1600.0f : 1000.0f) * tt) * std::exp (-tt * 120.0f) * 0.25f;
-                    mL[(size_t) i] += c; mR[(size_t) i] += c;
-                }
+                clickBar = std::fmod (bt, 4.0) < 0.001;
+                clickPos = -juce::jlimit (0, n - 1, segs[k].s0 + (int) ((bt - segs[k].b0) / bps));
+                renderClick (n);
             }
-        }
+        // Der Klick ist länger als ein kleiner Block und läuft über die Blockgrenze weiter
+    if (! clickDone) renderClick (n);
+    clickDone = false;
 
-    // Transport für eingebettete Instrumente
-    playHead.ppq = segs[0].b0; playHead.bpm = bpmNow; playHead.playing = play;
+    // Transport für eingebettete Instrumente und VST3s
+    playHead.ppq = segs[0].b0; playHead.bpm = bpmNow; playHead.playing = play; playHead.sr = sr;
+    playHead.looping = loop; playHead.loopA = ls; playHead.loopB = le;
 
-    // Reihenfolge: MIDI-Quellen (z. B. Keimling) zuerst, damit ihre Noten im selben Block ankommen
-    const int nt = (int) tracks.size();
-    isSource.assign ((size_t) nt, 0);
-    for (auto* t : tracks) { const int s = t->srcIdx.load(); if (s >= 0 && s < nt) isSource[(size_t) s] = 1; }
-    order.clear();
-    for (int i = 0; i < nt; ++i) if (isSource[(size_t) i]) order.push_back (i);
-    for (int i = 0; i < nt; ++i) if (! isSource[(size_t) i]) order.push_back (i);
-
-    // Spuren
-    bool anySolo = false;
-    for (auto* t : tracks) anySolo |= t->solo.load();
-    for (int idx : order)
+    // Spuren rechnen: MIDI-Quellen (z. B. Keimling) zuerst, damit ihre Noten im selben Block ankommen
+    const int nt = std::min ((int) nodes.size(), maxTracks);
+    job.n = n; job.bpm = bpmNow; job.anySolo = false;
+    for (auto& nd : nodes) job.anySolo |= nd.t->solo.load();
+    int num = 0;
+    for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].isSource) order[(size_t) num++] = i;
+    if (num > 0)
     {
-        auto* t = tracks[(size_t) idx];
-        renderTrack (*t, tL.data(), tR.data(), n);
-        if (isSource[(size_t) idx] && t->proc())
+        if (! cur->chainedSources) renderList (order.data(), num);
+        for (int q = 0; q < num; ++q)
+        {
+            const int idx = order[(size_t) q];
+            if (cur->chainedSources) renderNode (idx);
+            auto* t = nodes[(size_t) idx].t;
+            if (! t->proc()) continue;
             for (const auto meta : t->midi)
             {
-                const auto& m = meta.getMessage();
-                if (m.getRawDataSize() > 3 || m.isSysEx()) continue;
+                if (meta.numBytes > 3 || meta.numBytes < 1) continue;
                 for (int j = 0; j < nt; ++j)
-                    if (tracks[(size_t) j]->srcIdx.load() == idx)
-                        deliver (j, m.getRawData(), m.getRawDataSize(), juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
+                    if (nodes[(size_t) j].src == idx)
+                        deliver (j, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
             }
-        t->runFx (tL.data(), tR.data(), n, bpmNow);
-        const bool audible = ! t->mute.load() && (! anySolo || t->solo.load());
-        const float g = audible ? faderGain (t->vol.load()) : 0.0f, p = t->pan.load();
-        const float tgl = g * std::cos ((p + 1) * kPi / 4) * 1.41421f, tgr = g * std::sin ((p + 1) * kPi / 4) * 1.41421f;
-        const float sa = audible ? faderGain (t->sendA.load()) : 0.0f, sb = audible ? faderGain (t->sendB.load()) : 0.0f;
-        for (int i = 0; i < n; ++i)
-        {
-            t->gl += (tgl - t->gl) * 0.005f; t->gr += (tgr - t->gr) * 0.005f;
-            tL[(size_t) i] *= t->gl; tR[(size_t) i] *= t->gr;
         }
-        t->meter (tL.data(), tR.data(), n);
+    }
+    num = 0;
+    for (int i = 0; i < nt; ++i) if (! nodes[(size_t) i].isSource) order[(size_t) num++] = i;
+    renderList (order.data(), num);
+
+    // Mischen
+    for (int k = 0; k < nt; ++k)
+    {
+        auto* t = nodes[(size_t) k].t;
+        if (t->asleep) continue;
+        const bool audible = ! t->mute.load() && (! job.anySolo || t->solo.load());
+        const float sa = audible ? faderGain (t->sendA.load()) : 0.0f, sb = audible ? faderGain (t->sendB.load()) : 0.0f;
+        const float* l = t->oL.data(); const float* r = t->oR.data();
         for (int i = 0; i < n; ++i)
         {
-            mL[(size_t) i] += tL[(size_t) i]; mR[(size_t) i] += tR[(size_t) i];
-            aL[(size_t) i] += tL[(size_t) i] * sa; aR[(size_t) i] += tR[(size_t) i] * sa;
-            bL[(size_t) i] += tL[(size_t) i] * sb; bR[(size_t) i] += tR[(size_t) i] * sb;
+            const auto x = (size_t) i;
+            const float ga = t->sa.next (sa), gb = t->sb.next (sb);
+            mL[x] += l[i]; mR[x] += r[i];
+            aL[x] += l[i] * ga; aR[x] += r[i] * ga;
+            bL[x] += l[i] * gb; bR[x] += r[i] * gb;
         }
     }
 
     // FX-Kanäle
     for (auto* b : { &busA, &busB })
     {
+        const auto& fx = b == &busA ? cur->fxA : cur->fxB;
         float* x = b == &busA ? aL.data() : bL.data();
         float* y = b == &busA ? aR.data() : bR.data();
-        b->runFx (x, y, n, bpmNow);
+        runFx (fx, x, y, n, bpmNow);
         const float g = b->mute.load() ? 0.0f : faderGain (b->vol.load());
-        for (int i = 0; i < n; ++i) { x[i] *= g; y[i] *= g; mL[(size_t) i] += x[i]; mR[(size_t) i] += y[i]; }
+        for (int i = 0; i < n; ++i) { const float q = b->gl.next (g); x[i] *= q; y[i] *= q; mL[(size_t) i] += x[i]; mR[(size_t) i] += y[i]; }
         b->meter (x, y, n);
     }
 
     // Master
-    master.runFx (mL.data(), mR.data(), n, bpmNow);
+    runFx (cur->fxM, mL.data(), mR.data(), n, bpmNow);
     const float mg = faderGain (master.vol.load());
     for (int i = 0; i < n; ++i)
     {
-        float l = mL[(size_t) i] * mg, r = mR[(size_t) i] * mg;
+        const float q = master.gl.next (mg);
+        float l = mL[(size_t) i] * q, r = mR[(size_t) i] * q;
         if (! std::isfinite (l)) l = 0;
         if (! std::isfinite (r)) r = 0;
         outL[i] = std::clamp (l, -1.0f, 1.0f); outR[i] = std::clamp (r, -1.0f, 1.0f);
@@ -406,10 +475,99 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
     }
 }
 
-void Engine::renderTrack (TrackRT& t, float* L, float* R, int n)
+// Klick des Metronoms ab clickPos (negativ: beginnt erst in diesem Block)
+void Engine::renderClick (int n)
 {
+    clickDone = true;
+    const int len = (int) (sr * 0.03);
+    if (clickPos >= len) return;
+    for (int i = std::max (0, -clickPos); i < n && clickPos + i < len; ++i)
+    {
+        const float tt = (float) (clickPos + i) / (float) sr;
+        const float c = std::sin (2 * kPi * (clickBar ? 1600.0f : 1000.0f) * tt) * std::exp (-tt * 120.0f) * 0.25f;
+        mL[(size_t) i] += c; mR[(size_t) i] += c;
+    }
+    clickPos += n;
+}
+
+// Aufgaben verteilen, wenn es sich lohnt; teure Spuren zuerst
+void Engine::renderList (int* list, int num)
+{
+    const auto cost = [this] (int i) { return cur->nodes[(size_t) i].t->costUs; };
+    float sum = 0, top = 0;
+    for (int i = 0; i < num; ++i) { sum += cost (list[i]); top = std::max (top, cost (list[i])); }
+    // Bei wenig Last rechnet der Audio-Thread allein: auf einen Helfer zu warten, den das System
+    // gerade unterbricht, wäre riskanter als die gesparte Zeit
+    const auto quarter = (float) (0.25e6 * job.n / sr);
+    if (pool.size() == 0 || num < 2 || sum < quarter || sum - top < 60.0f)
+    {
+        for (int i = 0; i < num; ++i) renderNode (list[i]);
+        return;
+    }
+    for (int i = 1; i < num; ++i)                 // Einfügesortierung: höchstens 64 Einträge, ohne Speicher
+        for (int k = i; k > 0 && cost (list[k]) > cost (list[k - 1]); --k) std::swap (list[k], list[k - 1]);
+    ++parallelRuns;
+    struct Ctx { Engine* e; const int* list; } c { this, list };
+    pool.run ([] (void* x, int i) { auto* k = static_cast<Ctx*> (x); k->e->renderNode (k->list[i]); }, &c, num);
+}
+
+void Engine::renderNode (int idx)
+{
+    const auto& nd = cur->nodes[(size_t) idx];
+    auto& t = *nd.t;
+    const int n = job.n;
+    const auto t0 = juce::Time::getHighResolutionTicks();
+    float* L = t.oL.data(); float* R = t.oR.data();
+
+    // Schlafmodus: eingebaute Klänge, die seit 3 s ausgeklungen sind, kosten nichts
+    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && t.monitor.load()))
+    {
+        if (! t.asleep) { std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f); }
+        t.asleep = true; t.costUs = 0;
+        return;
+    }
+    t.asleep = false;
+
+    renderTrack (nd, L, R, n);
+    runFx (nd.fx, L, R, n, job.bpm);
+
+    const bool audible = ! t.mute.load() && (! job.anySolo || t.solo.load());
+    const float g = audible ? faderGain (t.vol.load()) : 0.0f, p = t.pan.load();
+    const float tgl = g * std::cos ((p + 1) * kPi / 4) * 1.41421f, tgr = g * std::sin ((p + 1) * kPi / 4) * 1.41421f;
+    float pk = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        pk = std::max (pk, std::max (std::abs (L[i]), std::abs (R[i])));
+        L[i] *= t.gl.next (tgl); R[i] *= t.gr.next (tgr);
+    }
+    const bool voices = t.inst == Inst::Synth && t.synth.activeVoices() > 0;
+    t.quiet = pk < 1e-5f && ! voices && t.bev.empty() ? t.quiet + n : 0;
+    t.meter (L, R, n);
+    const auto us = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1e6);
+    t.costUs += (us - t.costUs) * 0.1f;
+}
+
+void Engine::renderTrack (const Graph::Node& nd, float* L, float* R, int n)
+{
+    auto& t = *nd.t;
+    t.takePatch();
     auto& ev = t.bev;
     std::stable_sort (ev.begin(), ev.end(), [] (const TrackRT::BEv& a, const TrackRT::BEv& b) { return a.off < b.off; });
+
+    if (t.inst == Inst::Audio)
+    {
+        const int a = t.input.load(), b = t.inStereo.load() ? a + 1 : a;
+        const bool there = liveIn != nullptr && a >= 0 && a < numLiveIn && liveIn[a] != nullptr;
+        const float* x = there ? liveIn[a] + job.offset : nullptr;
+        const float* y = there && b < numLiveIn && liveIn[b] != nullptr ? liveIn[b] + job.offset : x;
+        const float g = t.monitor.load() ? 1.0f : 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float q = t.mon.next (g);
+            L[i] = x ? x[i] * q : 0.0f; R[i] = y ? y[i] * q : 0.0f;
+        }
+        return;
+    }
 
     if (t.inst == Inst::Plugin || t.inst == Inst::Keimling)
     {
@@ -425,6 +583,8 @@ void Engine::renderTrack (TrackRT& t, float* L, float* R, int n)
         }
         t.pbuf.clear();
         juce::AudioBuffer<float> view (t.pbuf.getArrayOfWritePointers(), t.pbuf.getNumChannels(), n);
+        const juce::ScopedTryLock tl (p->getCallbackLock());
+        if (! tl.isLocked() || p->isSuspended()) { t.midi.clear(); return; }
         p->processBlock (view, t.midi);      // danach enthält t.midi die MIDI-Ausgabe (z. B. Keimling-Noten)
         std::copy (t.pbuf.getReadPointer (0), t.pbuf.getReadPointer (0) + n, L);
         if (t.pbuf.getNumChannels() > 1 && p->getTotalNumOutputChannels() > 1) std::copy (t.pbuf.getReadPointer (1), t.pbuf.getReadPointer (1) + n, R);
