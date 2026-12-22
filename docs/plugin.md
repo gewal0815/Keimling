@@ -41,6 +41,15 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
 ## Chord engine
 - `ArrangerSettings::stable` (new seeds): chords depend only on the variation seed and the harmony genes, so changing
   dynamics or bass never re-rolls them. Seeds from file version 1 keep the old coupling until the next new variation.
+- `ArrangerSettings::phrased` (seed field `phrased`, set by every new variation): `Arranger::plan` lays the loop out in
+  phrases of four bars (statement, answer, contrast, way back), swaps chords for relatives a third away, may add a
+  passing chord in the second half of a phrase's last bar, and `Groove` varies the patterns. Seeds saved before it keep
+  their chords until the next new variation.
+- `ArrangerSettings::density` (all stable seeds): 1 = every part in every bar. Below, the presence genes shift the balance.
+- `Check.h`: `judge()` tests hard rules (key, playable, root on the one, no empty bar, arpeggio from chord tones) and
+  scores flow, variety, function and room. `vary()` throws eight times and keeps the best that differs from the chords now.
+- `Progression::mood` + `scaleFor()`: choosing a progression also sets a scale that fits its numerals.
+- `throwGenes()` = "Gene würfeln": grooves from a list of combinations that work together.
 - Genes 16 to 23 (rhythm and style) are neutral at 0.5 and then play exactly as before they existed
   (`testNeutralStyle` holds a fingerprint). Version 1 files get 0.5 there.
 - Fixed chords are stored as bar, half, scale degree and chord type, so they follow the key.
@@ -60,6 +69,7 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 Each slot has its own sound, bass always plays, mutation changes the seed itself.
 
 ## [ANNAHME] guesses to confirm
+- What the phrases do, which chords count as relatives, how often a passing chord comes, and the weights of the score.
 - Branches of the plant are levelled towards the loudness of the seed (+18 / -12 dB at most), and a random sound is
   thrown again if it is almost silent (up to 12 times).
 - Stage brightness moves filter 1 of the sound (0.5 = as designed). Stage attack/release are not used.

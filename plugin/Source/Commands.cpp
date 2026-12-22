@@ -706,7 +706,12 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     if (name == "h.info") {
         auto* o = new juce::DynamicObject();
         juce::Array<juce::var> prog, genes, fac;
-        for (const auto& p : progressions()) prog.add(juce::String::fromUTF8(p.name));
+        for (const auto& p : progressions()) {
+            auto* x = new juce::DynamicObject();
+            x->setProperty("name", juce::String::fromUTF8(p.name));
+            x->setProperty("group", juce::String::fromUTF8(p.group));
+            prog.add(juce::var(x));
+        }
         for (int i = 0; i < kNumGenes; ++i) genes.add(harmonyGeneName(i));
         for (const auto& f : factorySeeds()) {
             auto* x = new juce::DynamicObject();
@@ -736,7 +741,12 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             if (k == "autoAdvance") s.autoAdvance = flag;
             else if (k == "loopStages") s.loopStages = flag;
             else if (k == "loopBars") s.loopBars = int(v);
-            else if (k == "progression") s.progression = int(v);
+            else if (k == "progression") {  // with the scale its numerals are meant in; the key note stays
+                s.progression = juce::jlimit(0, int(progressions().size()) - 1, int(v));
+                const auto now = ScaleType(detail::geneIndex(s.genome[gene::Scale], int(ScaleType::Count)));
+                const auto fit = scaleFor(progressions()[size_t(s.progression)], now);
+                if (fit != now) s.genome[gene::Scale] = (float(int(fit)) + 0.5f) / 7.0f;
+            }
             else if (k == "name") s.name = txt;
             else if (k == "strain") s.strain = txt;
             else if (k == "key") s.genome[gene::Key] = (float(juce::jlimit(0, 11, int(v))) + 0.5f) / 12.0f;
@@ -763,14 +773,13 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     }
     if (name == "h.variation") {
         const auto r = newVariation();
-        return edit({}, [r](HSeed& s) { s.randomSeed = r; s.stableChords = true; });
+        return edit({}, [r](HSeed& s) { s = vary(s, r); });
     }
     if (name == "h.randomGenes") {
         return edit({}, [&](HSeed& s) {
-            for (size_t i = 0; i < s.genome.size(); ++i)
-                if (i != gene::Key && i != gene::Scale) s.genome[i] = rng_.nextFloat();  // the song's key stays
-            s.randomSeed = newVariation();
-            s.stableChords = true;
+            Rng r(newVariation());
+            throwGenes(s.genome, r);  // the song's key stays
+            s = vary(s, r.next());
         });
     }
 
@@ -782,12 +791,22 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             if (c.bar == bar && (c.startBeat - bar * 4.0 > 0.01 ? 1 : 0) == half) { out = c.chord; return true; }
         return false;
     };
+    // A passing chord shares its bar with the main one. Holding one of the two holds
+    // both, otherwise the bar would close up again.
+    auto holdOther = [&](HSeed& s) {
+        const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
+        if (!ls) return;
+        for (const auto& c : ls->stage[size_t(stage)].arrangement.chords)
+            if (const int h = c.startBeat - c.bar * 4.0 > 0.01 ? 1 : 0; c.bar == bar && h != half &&
+                std::none_of(s.fixedChords.begin(), s.fixedChords.end(), [&](const auto& f) { return f.bar == bar && f.half == h; }))
+                s.fixedChords.push_back({bar, h, c.chord.degree, c.chord.typeIndex});
+    };
     if (name == "h.fix")
-        return edit({}, [&](HSeed& s) { s.fixedChords.push_back({bar, half, int(a["d"]), int(a["t"])}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, int(a["d"]), int(a["t"])}); });
     if (name == "h.lock") {
         Chord c;
         if (!chordAt(c)) return false;
-        return edit({}, [&](HSeed& s) { s.fixedChords.push_back({bar, half, c.degree, c.typeIndex}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, c.degree, c.typeIndex}); });
     }
     if (name == "h.unlock")
         return edit({}, [&](HSeed& s) {
@@ -812,7 +831,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         const int i = r.weighted(w);
         if (i < 0) return harmonyVar();
         const auto x = list[i];
-        return edit({}, [&](HSeed& s) { s.fixedChords.push_back({bar, half, int(x["d"]), int(x["t"])}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, int(x["d"]), int(x["t"])}); });
     }
 
     // ---- Sound of a layer, macros, performance controls ----

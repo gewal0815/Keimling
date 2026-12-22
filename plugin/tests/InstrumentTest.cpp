@@ -370,10 +370,13 @@ int main()
         q.showTrackNotes (notes, 64, { 1 }, 16);
         const auto c = q.command ("h.clipChords", {});
         auto at = [&c] (int i, int k) { return c["chords"][i][k]; };
-        CHECK (c["chords"].size() == 16 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
+        // Durchgangsakkorde teilen einen Takt: der Takt zählt, nicht die Stelle in der Liste
+        auto bar = [&c] (int b) { for (int i = 0; i < c["chords"].size(); ++i) if (std::abs ((double) c["chords"][i][0] - b * 4.0) < 0.01) return i; return -1; };
+        double beats = 0; for (int i = 0; i < c["chords"].size(); ++i) beats += (double) c["chords"][i][1];
+        CHECK (std::abs (beats - 64) < 0.01 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
         CHECK (at (0, 2) == own[0][2] && (int) at (0, 6) == 0, "Clip: unberührter Takt zeigt den erzeugten Akkord");
         CHECK (at (1, 2).toString() == "F" && (int) at (1, 6) == 1, "Clip: geänderter Takt wird erkannt (F)");
-        CHECK ((int) at (8, 7) == 1 && (int) at (8, 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
+        CHECK ((int) at (bar (8), 7) == 1 && (int) at (bar (8), 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
         CHECK (q.command ("h.clipNotes", args ({ { "from", 4 }, { "to", 8 } })).size() == 15, "Clip: Noten eines Takts");
         q.syncNow(); juce::Thread::sleep (180); q.syncNow();
         CHECK (calls <= 1, "Anzeigen löst keine eigene Meldung aus");

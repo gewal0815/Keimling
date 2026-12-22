@@ -70,6 +70,8 @@ struct Seed {
     // See ArrangerSettings::stable. Seeds saved by version 1 keep the old way so
     // they sound as before; the next "new variation" switches them over.
     bool stableChords = true;
+    // See ArrangerSettings::phrased. Files without it keep their chords until the next new variation.
+    bool phrased = true;
     // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
     std::array<std::string, 3> layerSounds;
     int64_t createdAt = 0;            // unix seconds
@@ -214,6 +216,7 @@ inline json::Value toJson(const Seed& s) {
     o["randomSeed"] = std::string(buf);
     o["progression"] = progressions()[size_t(std::clamp(s.progression, 0, int(progressions().size()) - 1))].id;
     o["stableChords"] = s.stableChords;
+    o["phrased"] = s.phrased;
     auto fixed = json::Value::array();
     for (const auto& c : s.fixedChords) {
         auto j = json::Value::object();
@@ -282,6 +285,8 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
         s.stableChords = false;
     }
     readB(o, "stableChords", s.stableChords);
+    s.phrased = false;
+    readB(o, "phrased", s.phrased);
     if (auto* p = o.find("progression"); p && p->isString()) s.progression = progressionIndex(p->asString());
     if (auto* arr = o.find("fixedChords"); arr && arr->isArray())
         for (const auto& j : arr->items()) {

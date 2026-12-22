@@ -603,8 +603,8 @@ let PPB=20;/* Pixel pro Schlag */
 function tiles(box,ppb){box.style.width=(C.loopLen*ppb)+'px';
 box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[6]?' ed':c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[6]?'Im Arrangement von Hand geändert. Bleibt so, bis du „In die Spur“ drückst':c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
 b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(C.clip?Math.floor(c[0]/C.bpb)+1:c[3]+1))+(c[6]?' geändert':c[5]?' fest':'')}));b.style.left=(c[0]*ppb+1)+'px';b.style.width=(c[1]*ppb-2)+'px';b.onclick=()=>chordPop(i);return b}))}
-function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,64/Math.min(...C.chords.map(c=>c[1]))));
-const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,72/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
+function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,50/Math.min(...C.chords.map(c=>c[1]))));
+const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,56/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
 tiles($('tiles'),PPB)}
 const ro=new ResizeObserver(()=>drawTiles());ro.observe($('lane'));ro.observe($('mini'));
 function follow(L,t){if(L.scrollWidth<=L.clientWidth+2||popFor)return;const x=t.offsetLeft;if(x<L.scrollLeft||x+t.offsetWidth>L.scrollLeft+L.clientWidth)L.scrollLeft=Math.max(0,x-8)}
@@ -669,7 +669,7 @@ b.addEventListener('state',x=>apply(unpack(x)));
 b.addEventListener('harmony',x=>applyH(unpack(x)));
 b.addEventListener('pos',x=>onPos(typeof x==='string'?unpack(x):x));
 Promise.all([call('defs'),call('presets'),call('h.info')]).then(([d,p,i])=>{if(Array.isArray(d))defs=d;if(Array.isArray(p))presets=p;info=i;
-if(i)$('prog').append(...i.progs.map((n,k)=>el('option',{value:k,textContent:n})));buildG();buildL();return Promise.all([call('state'),call('h.state')])}).then(([s,h])=>{apply(s);applyH(h)})}
+if(i){const g=new Map();i.progs.forEach((p,k)=>{const o=el('option',{value:k,textContent:p.name});if(!p.group)return $('prog').append(o);if(!g.has(p.group)){const x=el('optgroup',{label:p.group});g.set(p.group,x);$('prog').append(x)}g.get(p.group).append(o)})};buildG();buildL();return Promise.all([call('state'),call('h.state')])}).then(([s,h])=>{apply(s);applyH(h)})}
 buildKb();connect();
 setTimeout(()=>{if(!S){const d=$('err');d.style.display='block';d.textContent+='Keine Verbindung zum Plugin.\n'}},5000);
 let lastT=performance.now();
