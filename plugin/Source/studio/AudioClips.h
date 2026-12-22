@@ -18,6 +18,8 @@ class Engine;
 
 juce::File audioDir();                                    // <Benutzerdaten>/Keimling/Audio
 juce::File audioFile (const std::string& name);           // Datei im Audio-Ordner; ungültige Namen -> leere File
+std::string newAudioName();
+std::unique_ptr<juce::AudioFormatWriter> wavWriter (const juce::File&, double rate, int channels, bool floats);
 
 // Eine Datei in der Samplerate der Engine
 class AudioSource

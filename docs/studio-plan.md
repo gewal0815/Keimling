@@ -36,7 +36,7 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
 | 1. Clips | mehrere auswählen (Rahmen, Umschalt, Strg+A), gemeinsam verschieben, kopieren, einfügen, wiederholen; beide Ränder ziehen; Schere, Kleber, Stumm; jeweils ein Undo-Schritt · Tastenbefehle nach Cubase-Vorbild (Knopf **?** zeigt alle) | ✅ umgesetzt |
 | 1. Automation | Automationsspuren unter jeder Spur für Kanal, Synth, Drums, Inserts, VST- und Keimling-Parameter; Punkte setzen, ziehen, frei zeichnen; **R** liest, **W** schreibt Reglerbewegungen beim Abspielen, auch aus den Fenstern von Keimling und VSTs | ✅ umgesetzt |
 | 2. Audio-Spuren | WAV/AIFF/FLAC importieren, vom Interface aufnehmen, Clips mit Wellenform, Fades, Lautstärke je Clip · Takes beim Aufnehmen im Cycle | ✅ umgesetzt |
-| 3. Mischen und Routing | Mixer auch unten andockbar, Gruppenspuren, Sidechain, frei wählbare FX-Kanäle, Spur einfrieren | geplant |
+| 3. Mischen und Routing | **Ausgang** je Spur: Master oder eine **Gruppe**, Gruppen auch in Gruppen · beliebig viele **FX-Kanäle** neben Hall und Delay, jede Spur mit eigenem Send-Regler (bis 8) · **Sidechain** am Kompressor, auch von einer stummen Spur · Mixer im unteren Bereich andockbar · Spur **einfrieren** und auftauen | ✅ umgesetzt |
 | 4. Komposition | Tempo-Spur, Taktarten außer 4/4, Marker, Akkordspur, die Keimling und andere Spuren steuert, MIDI-Import und -Export | geplant |
 | 5. Ausgabe | Export einzelner Spuren (Stems), schneller als Echtzeit, FLAC | geplant |
 
@@ -47,7 +47,11 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
   Inserts, Sends und Master. Er nimmt keine Sperre und fordert keinen Speicher an. Strukturänderungen (Spur hinzufügen,
   Plugin laden) baut der Message-Thread als neuen `Graph` und setzt ihn mit `Engine::publish` in einem Schritt ein.
   Altes wird erst freigegeben, wenn der Audio-Thread es nicht mehr benutzt. Reglerwerte sind atomar.
-- **Mehrere Kerne**: `RtPool` verteilt die Spuren eines Blocks (nur in der App; im Plugin verteilt die DAW).
+- **Routing**: `Graph::finish` ordnet die Spuren in Stufen (MIDI-Quellen, Spuren, Gruppen, FX-Kanäle, Sidechains); alles kommt im selben Block an.
+  Verbindungen im Kreis lehnt die Oberfläche ab, in beschädigten Projekten werden sie gelöst.
+- **Einfrieren**: `Freeze.cpp` rechnet die Spur mit einer eigenen Kopie der Plugins in eine Datei (32 Bit), während das Arrangement weiterläuft.
+  Danach wird das Plugin entladen. Die Spur ist gesperrt, bis sie aufgetaut wird; ein neues Tempo taut sie auf.
+- **Mehrere Kerne**: `RtPool` verteilt jede Stufe eines Blocks (nur in der App; im Plugin verteilt die DAW).
 - **Audio-Clips**: `AudioPool` lädt im Hintergrund die nächsten Sekunden jeder Datei in Stücken und entlädt den Rest,
   importiert und schreibt Aufnahmen. Der Audio-Thread liest nur fertige Stücke (`AudioPlan` im Graph) und wartet nie.
 - **Audiogerät**: `AudioApp` (ASIO, CoreAudio, Eingänge, Latenz, Aussetzer), Fenster in `StandaloneApp`.
@@ -69,6 +73,7 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
 
 ## Offen
 
+- Sidechain gibt es am eingebauten Kompressor, noch nicht an fremden VST3-Kompressoren.
 - Klang nur technisch geprüft (Pegel, Helligkeit), nicht gehört.
 - Plugin-Fenster fremder VST3 in der DAW (Plugin im Plugin) ist nur unter Linux ohne Bildschirm getestet.
 - Automation läuft im Takt der Oberfläche (60-mal pro Sekunde), noch nicht samplegenau.

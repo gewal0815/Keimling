@@ -20,10 +20,10 @@ juce::File audioFile (const std::string& name)
     return audioDir().getChildFile (n);
 }
 
-static std::string newFileName() { return (juce::Uuid().toDashedString() + ".wav").toStdString(); }
+std::string newAudioName() { return (juce::Uuid().toDashedString() + ".wav").toStdString(); }
 static juce::File peakFile (const std::string& name) { return audioFile (name).withFileExtension ("peaks"); }
 
-static std::unique_ptr<juce::AudioFormatWriter> wavWriter (const juce::File& f, double rate, int channels, bool floats)
+std::unique_ptr<juce::AudioFormatWriter> wavWriter (const juce::File& f, double rate, int channels, bool floats)
 {
     if (f == juce::File()) return {};
     auto fs = std::make_unique<juce::FileOutputStream> (f);
@@ -355,7 +355,7 @@ bool AudioPool::ready (double beat, double bpm)
 // ---------- Aufnahme ----------
 std::shared_ptr<Recorder> AudioPool::startRecording (const std::string& track, int channels, double r)
 {
-    auto rec = std::make_shared<Recorder> (newFileName(), track, channels, r);
+    auto rec = std::make_shared<Recorder> (newAudioName(), track, channels, r);
     if (! rec->ok()) return nullptr;
     { const std::lock_guard<std::mutex> l (lock); recorders.push_back (rec); }
     if (! isThreadRunning()) startThread (Priority::high);
@@ -426,7 +426,7 @@ AudioPool::Imported AudioPool::doImport (const Job& j)
     std::unique_ptr<juce::AudioFormatReader> in (formats.createReaderFor (j.file));
     if (! in || in->lengthInSamples <= 0 || in->sampleRate <= 0) { r.error = "Format wird nicht unterstützt"; return r; }
     const int ch = std::min (2, (int) in->numChannels);
-    r.name = j.peaksOnly ? j.name : newFileName();
+    r.name = j.peaksOnly ? j.name : newAudioName();
     std::unique_ptr<juce::AudioFormatWriter> out;
     if (! j.peaksOnly)
     {

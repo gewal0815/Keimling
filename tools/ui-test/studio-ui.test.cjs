@@ -134,6 +134,34 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await call('seek', { beat: 4 }); await pause(100); await page.click('#bRec'); await pause(1500); await shot('7-aufnahme'); await page.click('#bStop'); await pause(900);
   c = (await proj()).tracks[1].clips; ok(c.length === 1 && Math.abs(c[0].start - 4) < .1 && c[0].len > 2 && !(await call('tick')).r, 'Aufnahme liegt als Clip auf der Spur');
   await page.mouse.click(...await at(6, 58 + 45)); await pause(300); await shot('8-audio');
+  // Gruppen: zwei Spurköpfe mit Strg wählen, Gruppe anlegen, Ausgang im Inspektor und im Mixer
+  await call('new', { demo: true }); await pause(400);
+  await page.locator('.th').nth(0).locator('.no').click(); await page.locator('.th').nth(1).locator('.no').click({ modifiers: ['Control'] });
+  await page.locator('.th').nth(1).locator('.no').click({ button: 'right' }); await page.locator('#menu div', { hasText: 'Neue Gruppe aus 2 Spuren' }).click(); await pause(400);
+  p = await proj(); const g = p.tracks[2]; ok(p.tracks.length === 3 && g.inst === 5 && p.tracks[0].out === g.id && p.tracks[1].out === g.id, 'Gruppe aus zwei gewählten Spuren');
+  ok(await page.locator('.th').nth(2).locator('button.e').count() === 0 && await page.locator('#insp .members .n').count() === 2, 'Inspektor zeigt die Spuren der Gruppe'); await shot('9-gruppe');
+  await page.locator('#insp .members .n').first().click(); await pause(200); await page.locator('#insp select[title^="Ausgang"]').selectOption(''); await pause(300);
+  ok(!(await proj()).tracks[0].out, 'Ausgang im Inspektor gewählt');
+  await key('F3'); await pause(200); await page.locator('.strip').nth(0).locator('select.out').selectOption(g.id); await pause(300);
+  ok((await proj()).tracks[0].out === g.id, 'Ausgang im Mixer gewählt'); await shot('10-mixer-gruppe'); await key('F3'); await pause(150);
+  // FX-Kanal über den Send-Knopf, Mixer unten, Sidechain
+  await page.locator('.th').nth(1).locator('.no').click(); await page.locator('#insp .sends .add').click(); await pause(150); await page.fill('#pickF', 'chorus'); await key('Enter'); await pause(500);
+  p = await proj(); const f = p.tracks[3]; ok(f && f.inst === 6 && f.fx[0].kind === 'chorus' && p.tracks[1].sends[0].to === f.id, 'FX-Kanal über den Send-Knopf');
+  ok(await page.locator('.fw').count() === 1, 'das Fenster des Effekts ist offen'); await page.locator('.fw .bar button').click();
+  await page.locator('#tabs [data-t=mix]').click(); await pause(300); ok(await page.locator('#dock .strip').count() === 7, 'Mixer unten angedockt');
+  await page.locator('#dock .strip').nth(1).locator('.sends input').scrollIntoViewIfNeeded(); const sl = await page.locator('#dock .strip').nth(1).locator('.sends input').boundingBox(); await drag([sl.x + sl.width / 2, sl.y + sl.height / 2], [sl.x + sl.width * .8, sl.y + sl.height / 2]); await pause(250);
+  ok((await proj()).tracks[1].sends[0].level > .7, 'Send im Mixer aufgedreht');
+  const fa = await page.locator('#dock .strip').nth(2).locator('.fader input').boundingBox(); await drag([fa.x + fa.width / 2, fa.y + fa.height * .22], [fa.x + fa.width / 2, fa.y + fa.height * .6]); await pause(250);
+  const gv = (await proj()).tracks[2].vol; ok(fa.height > 4 * fa.width && gv > .3 && gv < .5, 'Fader steht senkrecht und lässt sich ziehen (' + gv + ')'); await shot('11-mixer-unten');
+  await call('addFx', { target: 't:' + p.tracks[0].id, kind: 'comp' }); await pause(200); await page.locator('.th').nth(0).locator('.no').click(); await page.locator('#tabs [data-t=ins]').click(); await pause(250);
+  await page.locator('.side select').selectOption(p.tracks[1].id); await pause(250); ok((await proj()).tracks[0].fx[0].key === p.tracks[1].id, 'Sidechain gewählt'); await shot('12-sidechain');
+  // Einfrieren und Auftauen über das Spurmenü
+  await page.locator('.th').nth(1).locator('.no').click({ button: 'right' }); await page.locator('#menu div', { hasText: 'Einfrieren' }).click();
+  for (let i = 0; i < 200 && !(await proj()).tracks[1].frozen; i++) await pause(100);
+  await pause(300); ok((await proj()).tracks[1].frozen && (await page.locator('.th').nth(1).locator('.slot').textContent()).startsWith('❄'), 'Spur eingefroren'); await shot('13-eingefroren');
+  await page.locator('.th').nth(1).locator('.slot').click(); ok((await page.locator('#toast').textContent()).includes('eingefroren') && !await page.locator('#pick.open').count(), 'Hinweis statt Instrumentwechsel');
+  const fc = (await clips(1))[0]; await drag(await at(3, 58 + 12), await at(11, 58 + 12)); await pause(200); ok((await clips(1))[0].start === fc.start, 'Clips der eingefrorenen Spur bleiben liegen');
+  await page.locator('#insp button', { hasText: 'Auftauen' }).click(); await pause(400); ok(!(await proj()).tracks[1].frozen, 'aufgetaut');
   ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
   await br.close(); be.stdin.end();
   console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);
