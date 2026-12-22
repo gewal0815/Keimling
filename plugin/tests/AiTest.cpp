@@ -1,0 +1,217 @@
+// Proposals from a language model, with a made-up OpenRouter instead of the real one:
+// good answers, broken ones, late ones, a wrong key, and what the user does meanwhile.
+#include "PluginProcessor.h"
+
+#include <cstdio>
+#include <set>
+
+static int bad = 0;
+#define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER (AiTest, Zeile %d): %s\n", __LINE__, msg); ++bad; } else std::printf ("ok: %s\n", msg); } while (0)
+
+using juce::String;
+using juce::var;
+
+static var args (std::initializer_list<std::pair<const char*, var>> kv)
+{
+    auto* o = new juce::DynamicObject();
+    for (auto& x : kv) o->setProperty (x.first, x.second);
+    return var (o);
+}
+
+// Any answer the schema allows.
+static var sample (const var& schema, juce::Random& r, int items)
+{
+    if (const auto* e = schema["enum"].getArray()) return (*e)[r.nextInt (e->size())];
+    if (schema["type"].toString() == "array")
+    {
+        juce::Array<var> a;
+        for (int i = 0; i < items; ++i) a.add (sample (schema["items"], r, 4));
+        return a;
+    }
+    auto* o = new juce::DynamicObject();
+    const var out (o);
+    for (const auto& p : schema["properties"].getDynamicObject()->getProperties()) o->setProperty (p.name, sample (p.value, r, items));
+    return out;
+}
+
+static String wrapped (const String& content)
+{
+    juce::Array<var> choices { args ({ { "message", args ({ { "content", content } }) } }) };
+    return juce::JSON::toString (args ({ { "choices", choices } }));
+}
+static String jevSays (double good)
+{
+    const auto a = args ({ { "probabilities", args ({ { "good", good }, { "bad", 1.0 - good } }) } });
+    return juce::JSON::toString (args ({ { "answers", args ({ { "harmony", a }, { "parts", a }, { "stages", a } }) } }));
+}
+
+enum class World { Good, Broken, Prose, WrongKey, NoMoney, Offline, Slow, JevNo, JevDown };
+static std::atomic<int> world { 0 }, chats { 0 }, jevs { 0 };
+static std::atomic<bool> leaked { false };
+
+static ai::Reply fake (const String& url, const String& key, const String& body, int, const std::function<bool()>& cancelled)
+{
+    const auto w = World (world.load());
+    if (key != "sk-test-1" || body.contains (key) || body.contains ("Geheimer Name")) leaked = true;
+    if (w == World::Offline) return {};
+    if (w == World::WrongKey) return { 401, "{}" };
+    if (w == World::NoMoney) return { 402, "{}" };
+    if (url.contains ("/key")) return { 200, R"({"data":{"limit":null}})" };
+    if (url.contains ("decisions"))
+    {
+        ++jevs;
+        if (w == World::JevDown) return { 500, "" };
+        return { 200, jevSays (w == World::JevNo ? 0.1 : 0.7) };
+    }
+    const int n = ++chats;
+    if (w == World::Slow)
+        for (int i = 0; i < 400 && ! cancelled(); ++i) juce::Thread::sleep (10);
+    if (cancelled()) return {};
+    if (w == World::Prose) return { 200, wrapped ("Gerne! Hier ist eine neue Folge: Am F C G") };
+    juce::Random r (n * 7919);
+    const auto schema = juce::JSON::parse (body)["response_format"]["json_schema"]["schema"];
+    const auto ask = juce::JSON::parse (body)["messages"][1]["content"].toString();
+    auto v = sample (schema, r, ask.fromFirstOccurrenceOf ("Exactly ", false, false).getIntValue());
+    if (w == World::Broken)
+    {
+        auto* o = v.getDynamicObject();
+        if (n % 4 == 0) o->setProperty ("phrases", juce::Array<var> { var (juce::Array<var> { "Xq7", "Am" }) });
+        else if (n % 4 == 1) o->removeProperty ("bass_style");
+        else if (n % 4 == 2) o->setProperty ("wachsen", 12);
+        else o->setProperty ("tension", "viel");
+    }
+    return { 200, wrapped (juce::JSON::toString (v)) };
+}
+
+static String line (KeimlingProcessor& p)
+{
+    String s;
+    const auto chords = p.command ("h.chords", args ({ { "s", 0 } }));
+    if (const auto* a = chords["chords"].getArray())
+        for (const auto& c : *a) s << c[2].toString() << (int) c[3] << " ";
+    return s;
+}
+static bool settle (KeimlingProcessor& p, int ms = 6000)
+{
+    for (int i = 0; i < ms / 5; ++i)
+    {
+        p.syncNow();
+        if (! (bool) p.harmonyVar()["ai"]["busy"]) return true;
+        juce::Thread::sleep (5);
+    }
+    return false;
+}
+
+int aiTests()
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("keimling-ki", {});
+    ai::setFolder (dir);
+    ai::setTransport (fake);
+    const auto pPtr = std::make_unique<KeimlingProcessor>(); auto& p = *pPtr;
+    p.command ("h.set", args ({ { "k", "name" }, { "v", "Geheimer Name" } }));
+    p.command ("h.set", args ({ { "k", "loopBars" }, { "v", 16 } }));
+    const auto ask = args ({ { "ai", true } });
+    auto go = [&] (World w, const char* cmd = "h.variation") { world = int (w); p.command (cmd, ask); return settle (p); };
+    auto note = [&] { return p.harmonyVar()["ai"]["note"].toString(); };
+    auto written = [&] { return (bool) p.harmonyVar()["written"]; };
+
+    // No key: at once and without any request
+   #if ! JUCE_MAC   // the keychain of the build computer is left alone
+    auto before = line (p);
+    p.command ("h.variation", ask);
+    CHECK (! (bool) p.harmonyVar()["ai"]["busy"] && line (p) != before && chats == 0, "Ohne Schlüssel: sofort eine eigene Variation");
+
+    auto k = p.command ("h.ki", args ({ { "key", " sk-test-1 " } }));
+    CHECK ((bool) k["has"] && (bool) k["saved"] && ! juce::JSON::toString (k).contains ("sk-test"), "Schlüssel gespeichert, geht nie zurück an die Seite");
+    for (int i = 0; i < 400 && note().isEmpty(); ++i) { p.syncNow(); juce::Thread::sleep (5); }
+    CHECK (note().contains ("ohne Ausgabelimit"), "Schlüssel wird geprüft, fehlendes Limit gemeldet");
+    CHECK (ai::key::load() == "sk-test-1" && ! (bool) p.command ("h.ki", args ({ { "key", "a b" } }))["saved"], "Schlüssel lesbar, Unsinn wird abgelehnt");
+   #if JUCE_WINDOWS
+    CHECK (! dir.getChildFile ("ki.key").loadFileAsString().contains ("sk-test"), "Schlüssel liegt verschlüsselt auf der Platte");
+   #endif
+
+    // Good answers: 16 bars, one undo step, only what was asked for changes
+    before = line (p);
+    const auto h0 = p.harmonyVar();
+    CHECK (go (World::Good) && written() && line (p) != before, "Vorschlag der KI wird übernommen");
+    CHECK (chats == 3 && jevs >= 2 && jevs <= 4 && note().contains ("Jev"), "Drei Vorschläge, Jev prüft");
+    const auto h1 = p.harmonyVar();
+    CHECK ((int) h1["undo"] == juce::jmin (100, (int) h0["undo"] + 1), "Ein Schritt für Rückgängig");
+    CHECK (h1["name"] == h0["name"] && h1["key"] == h0["key"] && h1["scale"] == h0["scale"] && h1["loopBars"] == h0["loopBars"], "Name, Tonart und Länge bleiben");
+    CHECK (h1["stages"][0]["density"] == h0["stages"][0]["density"] && h1["layers"][0] == h0["layers"][0], "Neue Variation lässt Dichte und Klänge stehen");
+    const auto made = line (p);
+    p.command ("h.undo", {});
+    CHECK (line (p) == before && ! written(), "Rückgängig bringt die alten Akkorde");
+    p.command ("h.redo", {});
+    CHECK (line (p) == made && written(), "Wiederholen bringt den Vorschlag zurück");
+    juce::MemoryBlock mb; p.getStateInformation (mb);
+    CHECK (! mb.toString().contains ("sk-test"), "Kein Schlüssel im Projekt");
+    const auto cPtr = std::make_unique<KeimlingProcessor>(); cPtr->setStateInformation (mb.getData(), (int) mb.getSize()); cPtr->syncNow();
+    CHECK (line (*cPtr) == made, "Der Vorschlag steht im Projekt");
+
+    CHECK (go (World::Good, "h.randomGenes") && p.harmonyVar()["layers"][0].toString().isNotEmpty() && p.harmonyVar()["layers"][2].toString().isNotEmpty(),
+           "Gene würfeln: die KI wählt auch die Klänge");
+    CHECK (p.harmonyVar()["key"] == h0["key"], "Gene würfeln lässt die Tonart stehen");
+
+    // Many different answers: always playable
+    int fine = 0;
+    for (int i = 0; i < 25; ++i)
+    {
+        p.command ("h.set", args ({ { "k", "scale" }, { "v", i % 7 } }));
+        p.command ("h.set", args ({ { "k", "loopBars" }, { "v", std::array { 1, 4, 8, 16, 32, 64, 3 }[(size_t) i % 7] } }));
+        go (World::Good, i % 2 ? "h.randomGenes" : "h.variation");
+        fine += line (p).isNotEmpty() && note().isNotEmpty();
+    }
+    CHECK (fine == 25, "25 Anfragen in allen Skalen und Längen");
+    p.command ("h.set", args ({ { "k", "loopBars" }, { "v", 16 } }));
+
+    // Everything that can go wrong ends in a variation of our own
+    struct Case { World w; const char* says; const char* name; };
+    for (const Case c : { Case { World::Broken, "brauchbar", "Fehlerhafte Antworten" }, Case { World::Prose, "brauchbar", "Text statt Daten" },
+                          Case { World::WrongKey, "ungültig", "Falscher Schlüssel" }, Case { World::NoMoney, "Guthaben", "Limit erreicht" },
+                          Case { World::Offline, "Keine Antwort", "Kein Internet" }, Case { World::JevNo, "Prüfung", "Jev lehnt alles ab" } })
+    {
+        before = line (p);
+        const bool done = go (c.w);
+        CHECK (done && ! written() && line (p) != before && note().contains (String::fromUTF8 (c.says)) && note().contains ("Keimling selbst"), c.name);
+    }
+    CHECK (go (World::JevDown) && written() && note().contains ("festen Regeln"), "Jev nicht erreichbar: feste Regeln entscheiden");
+
+    // The user goes on working
+    world = int (World::Slow);
+    p.command ("h.variation", ask);
+    CHECK ((bool) p.harmonyVar()["ai"]["busy"], "Während die KI denkt, geht alles weiter");
+    p.command ("h.set", args ({ { "k", "progression" }, { "v", 3 } }));
+    world = int (World::Good);
+    before = line (p);
+    CHECK (settle (p, 12000) && line (p) == before && note().contains ("verworfen"), "Eigene Änderung gewinnt gegen die späte Antwort");
+    CHECK (! written(), "Eine gewählte Folge ersetzt den Vorschlag");
+    world = int (World::Slow);
+    p.command ("h.variation", ask);
+    auto t = juce::Time::getMillisecondCounter();
+    p.command ("h.kiStop", {});
+    CHECK (juce::Time::getMillisecondCounter() - t < 50 && ! (bool) p.harmonyVar()["ai"]["busy"] && line (p) == before, "Abbrechen wirkt sofort");
+    {
+        const auto qPtr = std::make_unique<KeimlingProcessor>();
+        qPtr->command ("h.variation", ask);
+        t = juce::Time::getMillisecondCounter();
+    }
+    CHECK (juce::Time::getMillisecondCounter() - t < 500, "Schließen wartet nicht auf die KI");
+
+    // Switched off, then without key again
+    const int asked = chats;
+    p.command ("h.ki", args ({ { "on", false } }));
+    before = line (p);
+    p.command ("h.variation", ask);
+    CHECK (line (p) != before && chats == asked, "Ausgeschaltet: keine Anfrage");
+    p.command ("h.ki", args ({ { "on", true } }));
+    p.command ("h.variation", {});
+    CHECK (chats == asked, "Ohne Wunsch nach KI keine Anfrage");
+    k = p.command ("h.ki", args ({ { "key", "" } }));
+    CHECK (! (bool) k["has"] && ! dir.getChildFile ("ki.key").exists(), "Schlüssel löschen");
+    CHECK (! leaked, "Anfragen ohne Namen, Schlüssel nur im Kopf");
+   #endif
+    ai::setTransport ({});
+    dir.deleteRecursively();
+    return bad;
+}

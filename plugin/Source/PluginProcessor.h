@@ -14,12 +14,14 @@
 //   It never locks a mutex or allocates (only an offline bounce may rebuild there).
 #pragma once
 
+#include "Ai.h"
 #include "Params.h"
 #include "SoundSeed.h"
 #include "Synth.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <keimling/Check.h>
 #include <keimling/Sequencer.h>
 #include <keimling/seed/SeedBank.h>
 
@@ -110,7 +112,7 @@ private:
     void timerCallback() override;
     void markHarmonyDirty() { ++harmonyVersion_; harmonyDirty_.store(true); }
     void rebuildSlot(int slot);
-    void edited() { edited_ = true; editTime_ = juce::Time::getMillisecondCounter(); }
+    void edited() { ++editCount_; edited_ = true; editTime_ = juce::Time::getMillisecondCounter(); }
     uint64_t noteFingerprint() const;
     void evenOutBranches();              // branches about as loud as their seed
     void mutateOnLoop(int loops);
@@ -134,6 +136,22 @@ private:
     struct HHistory { std::deque<HEdit> undo, redo; juce::String lastTag; juce::uint32 lastTime = 0; };
     void remember(const juce::String& tag, bool withSound = false);
     bool undoHarmony(bool redo);
+    juce::var editHarmony(const juce::String& tag, const std::function<void(HSeed&)>& fn);  // one undo step
+
+    // ---- Proposals from a language model (Ai.h). Message thread; the audio never waits for it. ----
+    juce::var aiVar() const;
+    juce::var aiSettings(const juce::var& a);
+    bool askAi(bool everything);         // false: not possible, do it here
+    void takeAi();                       // an answer has arrived
+    void localVariation(bool everything);
+    void tell(const juce::String& text) { aiNote_ = text; ++aiNoteId_; ++harmonyVersion_; }
+    uint64_t dice() { return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt())); }
+    ai::Job ai_;
+    struct Asked { bool open = false, everything = false; int slot = 0, edit = 0; };
+    Asked asked_;
+    std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
+    juce::String aiNote_;
+    int aiNoteId_ = 0;
 
     km::Seed seed = km::makeInitSeed();
     km::Branches branches = km::makeBranches(seed.branchSeed);

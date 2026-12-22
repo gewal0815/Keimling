@@ -9,6 +9,7 @@
 
 juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
 static int fails = 0;
+int aiTests();   // AiTest.cpp
 #define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER (Zeile %d): %s\n", __LINE__, msg); ++fails; } else std::printf ("ok: %s\n", msg); } while (0)
 
 using juce::var;
@@ -68,9 +69,10 @@ static int balance (const Result& r)    // Note-Ons minus Note-Offs
     int n = 0; for (auto& m : r.midi) n += m.isNoteOn() ? 1 : m.isNoteOff() ? -1 : 0; return n;
 }
 
-int main()
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && juce::String (argv[1]) == "ki") return aiTests() ? 1 : 0;   // only the language model part
     auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };
     auto host = [] (KeimlingProcessor& p, const char* id, float v01) { p.params.getParameter (id)->setValueNotifyingHost (v01); };
 
@@ -370,10 +372,13 @@ int main()
         q.showTrackNotes (notes, 64, { 1 }, 16);
         const auto c = q.command ("h.clipChords", {});
         auto at = [&c] (int i, int k) { return c["chords"][i][k]; };
-        CHECK (c["chords"].size() == 16 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
+        // Durchgangsakkorde teilen einen Takt: der Takt zählt, nicht die Stelle in der Liste
+        auto bar = [&c] (int b) { for (int i = 0; i < c["chords"].size(); ++i) if (std::abs ((double) c["chords"][i][0] - b * 4.0) < 0.01) return i; return -1; };
+        double beats = 0; for (int i = 0; i < c["chords"].size(); ++i) beats += (double) c["chords"][i][1];
+        CHECK (std::abs (beats - 64) < 0.01 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
         CHECK (at (0, 2) == own[0][2] && (int) at (0, 6) == 0, "Clip: unberührter Takt zeigt den erzeugten Akkord");
         CHECK (at (1, 2).toString() == "F" && (int) at (1, 6) == 1, "Clip: geänderter Takt wird erkannt (F)");
-        CHECK ((int) at (8, 7) == 1 && (int) at (8, 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
+        CHECK ((int) at (bar (8), 7) == 1 && (int) at (bar (8), 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
         CHECK (q.command ("h.clipNotes", args ({ { "from", 4 }, { "to", 8 } })).size() == 15, "Clip: Noten eines Takts");
         q.syncNow(); juce::Thread::sleep (180); q.syncNow();
         CHECK (calls <= 1, "Anzeigen löst keine eigene Meldung aus");
@@ -486,6 +491,9 @@ int main()
         const auto st = q.command ("h.scatter", {});
         CHECK (st["layers"][0].toString().startsWith ("ast:") && st["layers"][0] != st["layers"][1], "Ebenen verteilen: jede auf ihren Ast");
     }
+
+    // ---------- Vorschläge der KI ----------
+    fails += aiTests();
 
     // ---------- Rechenzeit ----------
     {

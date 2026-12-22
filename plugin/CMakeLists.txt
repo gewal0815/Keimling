@@ -55,7 +55,7 @@ juce_add_binary_data(KeimlingUI SOURCES ui/index.html ui/studio.html)
 # Klang (Gene, Synth, Presets) und Keimling-Instrument
 set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Presets.cpp)
 set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
-  Source/PluginProcessor.cpp Source/Commands.cpp)
+  Source/PluginProcessor.cpp Source/Commands.cpp Source/Ai.cpp Source/AiKey.cpp)
 set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
   Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp Source/studio/Freeze.cpp)
@@ -137,7 +137,7 @@ endif()
 option(KEIMLING_INSTRUMENT_TESTS "Build the instrument test" ON)
 if(KEIMLING_INSTRUMENT_TESTS)
   juce_add_console_app(InstrumentTests PRODUCT_NAME "InstrumentTests")
-  target_sources(InstrumentTests PRIVATE ${KEIMLING_INSTRUMENT} tests/InstrumentTest.cpp)
+  target_sources(InstrumentTests PRIVATE ${KEIMLING_INSTRUMENT} tests/InstrumentTest.cpp tests/AiTest.cpp)
   target_include_directories(InstrumentTests PRIVATE Source)
   target_compile_definitions(InstrumentTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
   if(MSVC)

@@ -349,6 +349,8 @@ juce::var KeimlingProcessor::harmonyVar() const {
     o->setProperty("scale", detail::geneIndex(s.genome[gene::Scale], int(ScaleType::Count)));
     o->setProperty("prog", s.progression);
     o->setProperty("fixed", int(s.fixedChords.size()));
+    o->setProperty("ai", aiVar());
+    o->setProperty("written", !s.composed.empty());  // chords proposed by the language model
     o->setProperty("stage", int(s.currentStage));
     o->setProperty("autoAdvance", s.autoAdvance);
     o->setProperty("loopStages", s.loopStages);
@@ -476,7 +478,7 @@ juce::var KeimlingProcessor::choicesVar(int stage, int bar, int half) const {
         auto v = gen.voice(c.rootPc, c.typeIndex, before.notes, centre);
         if (v.empty()) v = gen.voice(c.rootPc, c.typeIndex, {}, centre);
         if (v.empty()) continue;
-        items.push_back({&c, Arranger::fit(before.degree, c.degree, after.degree, g[gene::Tension]), v});
+        items.push_back({&c, Arranger::fit(before.degree, c.degree, after.degree, g[gene::Tension], scaleSteps(ScaleType(detail::geneIndex(g[gene::Scale], int(ScaleType::Count))))[2] == 3), v});
     }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.fit > b.fit; });
     for (const auto& it : items) {
@@ -646,25 +648,131 @@ juce::var KeimlingProcessor::positionVar() const {
     return juce::var(o);
 }
 
+juce::var KeimlingProcessor::editHarmony(const juce::String& tag, const std::function<void(HSeed&)>& fn) {
+    remember(tag);  // the same tag in quick succession is the same undo step
+    edited();
+    {
+        std::lock_guard<std::mutex> lock(bankMutex_);
+        HSeed& s = bank_.active();
+        fn(s);
+        keimling::sanitise(s);
+    }
+    pushHarmony();
+    ++harmonyVersion_;
+    harmonyDirty_.store(false);
+    rebuildSlot(soundSlot_);
+    return harmonyVar();
+}
+
+// ---------------------------------------------------------------------------
+// Variations, made here or by a language model
+// ---------------------------------------------------------------------------
+void KeimlingProcessor::localVariation(bool everything) {
+    const auto r = dice();
+    editHarmony({}, [&](HSeed& s) {
+        keimling::Rng rng(r);
+        if (everything) keimling::throwGenes(s.genome, rng);  // the song's key stays
+        s = keimling::vary(s, everything ? rng.next() : r);
+    });
+}
+
+bool KeimlingProcessor::askAi(bool everything) {
+    const auto set = ai::loadSettings();
+    if (!set.on || !ai::key::present()) return false;
+    ai::Request q;  // the key is read on the other thread, the keychain may ask the user first
+    q.model = set.model;
+    q.everything = everything;
+    q.dice = dice();
+    {
+        std::lock_guard<std::mutex> lock(bankMutex_);
+        q.seed = bank_.active();
+    }
+    if (everything) {
+        keimling::Rng rng(q.dice);
+        keimling::throwGenes(q.seed.genome, rng);  // for the genes the model is not asked about
+    }
+    asked_ = {true, everything, soundSlot_, editCount_.load()};
+    ai_.start(std::move(q));
+    ++harmonyVersion_;
+    return true;
+}
+
+void KeimlingProcessor::takeAi() {
+    ai::Result r;
+    if (!ai_.take(r)) return;
+    if (!asked_.open) {  // the key was checked
+        tell(r.note);
+        return;
+    }
+    asked_.open = false;
+    if (asked_.slot != soundSlot_ || asked_.edit != editCount_) {
+        tell(u8("Du hast inzwischen etwas geändert, der KI-Vorschlag wurde verworfen."));
+        return;
+    }
+    if (!r.ok) {
+        localVariation(asked_.everything);
+        tell(r.note + " Diese Variation kommt von Keimling selbst.");
+        return;
+    }
+    editHarmony({}, [&](HSeed& s) {  // name, phase and everything else that was not asked stay
+        s.genome = r.seed.genome;
+        s.composed = r.seed.composed;
+        s.randomSeed = r.seed.randomSeed;
+        s.stableChords = r.seed.stableChords;
+        s.phrased = r.seed.phrased;
+        s.stages = r.seed.stages;
+        s.layerSounds = r.seed.layerSounds;
+    });
+    tell(r.note);
+}
+
+juce::var KeimlingProcessor::aiVar() const {
+    auto* o = new juce::DynamicObject();
+    o->setProperty("busy", asked_.open);
+    o->setProperty("note", aiNote_);
+    o->setProperty("n", aiNoteId_);
+    return juce::var(o);
+}
+
+// The key only ever goes in, never back out to the page.
+juce::var KeimlingProcessor::aiSettings(const juce::var& a) {
+    auto set = ai::loadSettings();
+    if (a.hasProperty("on")) set.on = bool(a["on"]);
+    if (a.hasProperty("model")) set.model = a["model"].toString();
+    if (a.hasProperty("on") || a.hasProperty("model")) {
+        ai::saveSettings(set);
+        set = ai::loadSettings();
+    }
+    bool saved = true;
+    if (a.hasProperty("key")) {
+        const auto k = a["key"].toString().trim();
+        saved = ai::key::save(k);
+        if (saved && k.isNotEmpty()) {
+            if (asked_.open) asked_.open = false;
+            ai_.check(k);
+        }
+    }
+    auto* o = new juce::DynamicObject();
+    const juce::var root(o);
+    o->setProperty("has", ai::key::present());
+    o->setProperty("on", set.on);
+    o->setProperty("model", set.model);
+    o->setProperty("saved", saved);
+    juce::Array<juce::var> list;
+    for (const auto& m : ai::models()) {
+        auto* x = new juce::DynamicObject();
+        x->setProperty("id", m.id);
+        x->setProperty("name", juce::String::fromUTF8(m.name));
+        list.add(juce::var(x));
+    }
+    o->setProperty("models", list);
+    return root;
+}
+
 juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce::var& a, bool& handled) {
     using namespace keimling;
     handled = true;
-    // Changes the active seed as one undo step; same tag in quick succession = same step.
-    auto edit = [this](const juce::String& tag, auto fn) {
-        remember(tag);
-        edited();
-        {
-            std::lock_guard<std::mutex> lock(bankMutex_);
-            HSeed& s = bank_.active();
-            fn(s);
-            sanitise(s);
-        }
-        pushHarmony();
-        ++harmonyVersion_;
-        harmonyDirty_.store(false);
-        rebuildSlot(soundSlot_);
-        return harmonyVar();
-    };
+    auto edit = [this](const juce::String& tag, auto fn) { return editHarmony(tag, fn); };
     // The whole slot was replaced, sound included.
     auto slotReplaced = [this] {
         edited();
@@ -675,9 +783,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         rebuildSlot(soundSlot_);
         return harmonyVar();
     };
-    auto newVariation = [this] {
-        return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt()));
-    };
+    auto newVariation = [this] { return dice(); };
     const auto k = a["k"].toString();
     const double v = double(a["v"]);
     const int stage = juce::jlimit(0, kNumStages - 1, int(a["s"]));
@@ -706,7 +812,12 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     if (name == "h.info") {
         auto* o = new juce::DynamicObject();
         juce::Array<juce::var> prog, genes, fac;
-        for (const auto& p : progressions()) prog.add(juce::String::fromUTF8(p.name));
+        for (const auto& p : progressions()) {
+            auto* x = new juce::DynamicObject();
+            x->setProperty("name", juce::String::fromUTF8(p.name));
+            x->setProperty("group", juce::String::fromUTF8(p.group));
+            prog.add(juce::var(x));
+        }
         for (int i = 0; i < kNumGenes; ++i) genes.add(harmonyGeneName(i));
         for (const auto& f : factorySeeds()) {
             auto* x = new juce::DynamicObject();
@@ -736,7 +847,13 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             if (k == "autoAdvance") s.autoAdvance = flag;
             else if (k == "loopStages") s.loopStages = flag;
             else if (k == "loopBars") s.loopBars = int(v);
-            else if (k == "progression") s.progression = int(v);
+            else if (k == "progression") {  // with the scale its numerals are meant in; the key note stays
+                s.progression = juce::jlimit(0, int(progressions().size()) - 1, int(v));
+                s.composed.clear();
+                const auto now = ScaleType(detail::geneIndex(s.genome[gene::Scale], int(ScaleType::Count)));
+                const auto fit = scaleFor(progressions()[size_t(s.progression)], now);
+                if (fit != now) s.genome[gene::Scale] = (float(int(fit)) + 0.5f) / 7.0f;
+            }
             else if (k == "name") s.name = txt;
             else if (k == "strain") s.strain = txt;
             else if (k == "key") s.genome[gene::Key] = (float(juce::jlimit(0, 11, int(v))) + 0.5f) / 12.0f;
@@ -761,17 +878,16 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         gesture(harmP_[i].p, true);
         return edit("gene" + juce::String(int(i)), [&](HSeed& s) { s.genome[i] = float(v); });
     }
-    if (name == "h.variation") {
-        const auto r = newVariation();
-        return edit({}, [r](HSeed& s) { s.randomSeed = r; s.stableChords = true; });
+    if (name == "h.variation" || name == "h.randomGenes") {  // "ai": may ask the language model, the answer comes later
+        const bool everything = name == "h.randomGenes";
+        if (!bool(a["ai"]) || !askAi(everything)) localVariation(everything);
+        return harmonyVar();
     }
-    if (name == "h.randomGenes") {
-        return edit({}, [&](HSeed& s) {
-            for (size_t i = 0; i < s.genome.size(); ++i)
-                if (i != gene::Key && i != gene::Scale) s.genome[i] = rng_.nextFloat();  // the song's key stays
-            s.randomSeed = newVariation();
-            s.stableChords = true;
-        });
+    if (name == "h.ki") return aiSettings(a);
+    if (name == "h.kiStop") {
+        ai_.stop();
+        if (asked_.open) { asked_.open = false; tell("KI abgebrochen"); }
+        return harmonyVar();
     }
 
     // ---- Single chords ----
@@ -782,12 +898,22 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             if (c.bar == bar && (c.startBeat - bar * 4.0 > 0.01 ? 1 : 0) == half) { out = c.chord; return true; }
         return false;
     };
+    // A passing chord shares its bar with the main one. Holding one of the two holds
+    // both, otherwise the bar would close up again.
+    auto holdOther = [&](HSeed& s) {
+        const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
+        if (!ls) return;
+        for (const auto& c : ls->stage[size_t(stage)].arrangement.chords)
+            if (const int h = c.startBeat - c.bar * 4.0 > 0.01 ? 1 : 0; c.bar == bar && h != half &&
+                std::none_of(s.fixedChords.begin(), s.fixedChords.end(), [&](const auto& f) { return f.bar == bar && f.half == h; }))
+                s.fixedChords.push_back({bar, h, c.chord.degree, c.chord.typeIndex});
+    };
     if (name == "h.fix")
-        return edit({}, [&](HSeed& s) { s.fixedChords.push_back({bar, half, int(a["d"]), int(a["t"])}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, int(a["d"]), int(a["t"])}); });
     if (name == "h.lock") {
         Chord c;
         if (!chordAt(c)) return false;
-        return edit({}, [&](HSeed& s) { s.fixedChords.push_back({bar, half, c.degree, c.typeIndex}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, c.degree, c.typeIndex}); });
     }
     if (name == "h.unlock")
         return edit({}, [&](HSeed& s) {
@@ -812,7 +938,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         const int i = r.weighted(w);
         if (i < 0) return harmonyVar();
         const auto x = list[i];
-        return edit({}, [&](HSeed& s) { s.fixedChords.push_back({bar, half, int(x["d"]), int(x["t"])}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, int(x["d"]), int(x["t"])}); });
     }
 
     // ---- Sound of a layer, macros, performance controls ----

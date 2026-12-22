@@ -1,5 +1,6 @@
 // Plain asserts, no test framework. Run: ctest or ./test_seed
 #include "keimling/seed/SeedBank.h"
+#include <keimling/Sequencer.h>
 
 #include <clocale>
 #include <cstdio>
@@ -173,6 +174,22 @@ static void testVersion2Fields() {
     CHECK(t.has_value());
     CHECK(t->progression == s.progression && t->stableChords && t->layerSounds == s.layerSounds);
     CHECK(t->fixedChords.size() == 2 && t->fixedChords[1].bar == 3 && t->fixedChords[1].half == 1 && t->fixedChords[1].typeIndex == 9);
+
+    // A written progression: one chord per bar, a broken one is dropped as a whole.
+    CHECK(t->composed.empty());
+    s.composed = {{0, 0, 0, 0}, {7, 1, 5, 1}, {2, 0, 3, 0}};
+    sanitise(s);
+    CHECK(s.composed.size() == 3 && s.composed[1].bar == 1 && s.composed[1].half == 0);
+    t = seedFromJsonText(toJson(s).dump());
+    CHECK(t && t->composed.size() == 3 && t->composed[1].degree == 5 && t->composed[1].typeIndex == 1);
+    s.stableChords = s.phrased = true;
+    s.fixedChords.clear();
+    s.loopBars = 7;
+    const auto written = buildSnapshot(s, Stage::Keimen).arrangement.chords;
+    CHECK(written.size() == 7 && written[3].chord.degree == 0 && written[4].chord.degree == 5 && written[5].chord.degree == 3);
+    s.composed[2].degree = 9;
+    sanitise(s);
+    CHECK(s.composed.empty());
 
     // Version 1: the last 8 genes had no effect, so they are neutral now, and the chords stay as they were.
     auto old = seedFromJsonText(R"({"format":"keimling-seed","version":1,"genome":[0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,0,0.1,0.2,0.3,0.4,0.5,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9]})");
