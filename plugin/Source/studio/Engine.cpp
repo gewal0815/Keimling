@@ -9,6 +9,8 @@ static constexpr float kPi = 3.14159265358979f;
 std::shared_ptr<const EventList> buildEvents (const Track& t)
 {
     auto e = std::make_shared<EventList>();
+    // Nur Keimling unterscheidet Kanäle (Bass, Pad, Arpeggio; 4 = Klang der Tasten). Andere Instrumente bekommen alles auf Kanal 1
+    const bool keim = t.inst == Inst::Keimling;
     for (auto& c : t.clips)
     {
         if (c.mute) continue;
@@ -17,8 +19,9 @@ std::shared_ptr<const EventList> buildEvents (const Track& t)
             if (n.t >= c.len || n.t < 0) continue;
             const double on = c.start + n.t, off = c.start + std::min (n.t + n.len, c.len);
             const auto vel = (uint8_t) juce::jlimit (1, 127, (int) std::lround (n.vel * 127));
-            e->ev.push_back ({ on, 1, (uint8_t) n.pitch, vel });
-            e->ev.push_back ({ std::max (on + 0.001, off - 0.0005), 0, (uint8_t) n.pitch, 0 });
+            const auto ch = (uint8_t) (! keim ? 0 : n.ch > 0 ? n.ch - 1 : 3);
+            e->ev.push_back ({ on, 1, (uint8_t) n.pitch, vel, ch });
+            e->ev.push_back ({ std::max (on + 0.001, off - 0.0005), 0, (uint8_t) n.pitch, 0, ch });
         }
         for (auto& x : c.ctl)
         {
@@ -33,6 +36,7 @@ std::shared_ptr<const EventList> buildEvents (const Track& t)
             else e->ev.push_back ({ b, 2, (uint8_t) x.num, (uint8_t) juce::jlimit (0, 127, (int) std::lround (x.val * 127)) });
         }
     }
+    if (keim) for (auto& x : e->ev) if (x.on > 1) x.ch = 3;
     std::sort (e->ev.begin(), e->ev.end(), [] (const Ev& a, const Ev& b)
                { return a.beat != b.beat ? a.beat < b.beat : (a.on == 0 ? 0 : a.on == 1 ? 2 : 1) < (b.on == 0 ? 0 : b.on == 1 ? 2 : 1); });
     return e;
@@ -88,6 +92,8 @@ void TrackRT::prepare (double sr, int block)
     if (inst == Inst::Drums) drums.prepare (sr);
     oL.assign ((size_t) block, 0.0f); oR.assign ((size_t) block, 0.0f);
     bev.reserve (4096);
+    for (auto* v : { &env, &wetL, &wetR }) v->assign ((size_t) block, 0.0f);
+    voice = {}; lastL = lastR = fixL = fixR = 0;
     midi.ensureSize (8192);
     if (auto* p = proc())
     {
@@ -200,8 +206,9 @@ bool Engine::pop (Msg& m)
 
 void Engine::notesOff (TrackRT& t, int off)
 {
-    for (int k = 0; k < 128; ++k)
-        if (t.sounding[(size_t) k]) t.bev.push_back ({ off, 0x80, (uint8_t) k, 0 });
+    if (t.sounding.any())
+        for (int k = 0; k < 128 * 16; ++k)
+            if (t.sounding[(size_t) k]) t.bev.push_back ({ off, (uint8_t) (0x80 | (k >> 7)), (uint8_t) (k & 127), 0 });
     t.sounding.reset();
     if (t.sustain) { t.bev.push_back ({ off, 0xB0, 64, 0 }); }
 }
@@ -233,6 +240,7 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     hostDriving.store (host);
     const double s = seekTo.exchange (-1);
     if (s >= 0 && ! host) { beat = s; killNotes = true; }
+    position.store (beat);                 // schon jetzt: der Lader der Audio-Dateien richtet sich danach
     const bool play = host || playing.load();
     if (wasPlaying && ! play) killNotes = true;
     wasPlaying = play;
@@ -278,17 +286,19 @@ void Engine::routeMidi (const juce::MidiMessage& m, int off, const Seg* segs, in
     int hits = 0;
     const auto& nodes = cur->nodes;
     for (int i = 0; i < (int) nodes.size(); ++i)
-        if (nodes[(size_t) i].t->midiCh.load() == ch) { deliver (i, raw, size, off, segs, nseg); ++hits; }
+        if (nodes[(size_t) i].t->midiCh.load() == ch) { deliver (i, true, raw, size, off, segs, nseg); ++hits; }
     const int selIdx = sel.load();
     if (hits == 0 && selIdx >= 0 && selIdx < (int) nodes.size() && nodes[(size_t) selIdx].t->midiCh.load() == 0)
-        deliver (selIdx, raw, size, off, segs, nseg);
+        deliver (selIdx, true, raw, size, off, segs, nseg);
 }
 
-void Engine::deliver (int idx, const uint8_t* raw, int size, int off, const Seg* segs, int nseg)
+void Engine::deliver (int idx, bool live, const uint8_t* raw, int size, int off, const Seg* segs, int nseg)
 {
     auto& t = *cur->nodes[(size_t) idx].t;
     if (size < 1 || size > 3) return;
-    const uint8_t st = raw[0];
+    // Tasten spielen bei Keimling den Klang der Tasten (Kanal 4); Noten einer anderen Spur kommen auf Kanal 1 an
+    const bool keim = t.inst == Inst::Keimling;
+    const auto st = (uint8_t) (keim ? (live ? (raw[0] & 0xF0) | 3 : raw[0]) : live ? raw[0] : raw[0] & 0xF0);
     const int type = st & 0xF0;
     if (type == 0xC0) push ({ Program, idx, size > 1 ? raw[1] : 0 });
     t.bev.push_back ({ off, st, size > 1 ? raw[1] : (uint8_t) 0, size > 2 ? raw[2] : (uint8_t) 0 });
@@ -323,7 +333,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
         const double b1 = beat + n * bps;
         if (loop && b1 > le)
         {
-            const int k = juce::jlimit (0, n, (int) std::floor ((le - beat) / bps));
+            const int k = juce::jlimit (0, n, (int) std::floor ((le - beat) / bps + 1e-4));      // Rundungsfehler: sonst ein Sample zu früh
             segs[0] = { beat, le, 0, k };
             segs[1] = { ls, ls + (n - k) * bps, k, n };
             nseg = 2;
@@ -352,8 +362,8 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
                 {
                     const int off = juce::jlimit (segs[k].s0, segs[k].s1 - 1, segs[k].s0 + (int) ((it->beat - segs[k].b0) / bps));
                     static const uint8_t status[] = { 0x80, 0x90, 0xB0, 0xE0, 0xD0 };
-                    t->bev.push_back ({ off, status[std::min<int> (it->on, 4)], it->note, it->vel });
-                    if (it->on <= 1) t->sounding[it->note] = it->on != 0;
+                    t->bev.push_back ({ off, (uint8_t) (status[std::min<int> (it->on, 4)] | it->ch), it->note, it->vel });
+                    if (it->on <= 1) t->sounding[(size_t) it->ch * 128 + it->note] = it->on != 0;
                 }
             }
         }
@@ -388,7 +398,8 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
 
     // Spuren rechnen: MIDI-Quellen (z. B. Keimling) zuerst, damit ihre Noten im selben Block ankommen
     const int nt = std::min ((int) nodes.size(), maxTracks);
-    job.n = n; job.bpm = bpmNow; job.anySolo = false;
+    job.n = n; job.bpm = bpmNow; job.anySolo = false; job.play = play;
+    job.nseg = nseg; for (int k = 0; k < nseg; ++k) job.segs[k] = segs[k];
     for (auto& nd : nodes) job.anySolo |= nd.t->solo.load();
     int num = 0;
     for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].isSource) order[(size_t) num++] = i;
@@ -406,7 +417,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
                 if (meta.numBytes > 3 || meta.numBytes < 1) continue;
                 for (int j = 0; j < nt; ++j)
                     if (nodes[(size_t) j].src == idx)
-                        deliver (j, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
+                        deliver (j, false, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
             }
         }
     }
@@ -521,7 +532,7 @@ void Engine::renderNode (int idx)
     float* L = t.oL.data(); float* R = t.oR.data();
 
     // Schlafmodus: eingebaute Klänge, die seit 3 s ausgeklungen sind, kosten nichts
-    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && t.monitor.load()))
+    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && (t.monitor.load() || t.arm.load() || t.rec.load() != nullptr || clipsInBlock (nd))))
     {
         if (! t.asleep) { std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f); }
         t.asleep = true; t.costUs = 0;
@@ -548,12 +559,96 @@ void Engine::renderNode (int idx)
     t.costUs += (us - t.costUs) * 0.1f;
 }
 
+bool Engine::clipsInBlock (const Graph::Node& nd) const
+{
+    if (! nd.audio || ! job.play) return false;
+    for (int k = 0; k < job.nseg; ++k)
+        for (auto& r : nd.audio->regions)
+            if (r.start < job.segs[k].b1 && r.end > job.segs[k].b0) return true;
+    return false;
+}
+
+// Audio-Clips zum Signal dazugeben
+void Engine::renderAudio (const Graph::Node& nd, float* L, float* R, int n)
+{
+    auto& t = *nd.t;
+    const bool ringing = t.voice.src != nullptr || std::abs (t.fixL) + std::abs (t.fixR) > 1e-6f;
+    if (! ringing && ! clipsInBlock (nd)) { t.fixL = t.fixR = t.lastL = t.lastR = 0; return; }
+
+    // Ein Stück, das nicht nahtlos weiterläuft, setzt beim letzten Wert an und gleitet in etwa 3 ms zum neuen Signal
+    const auto decay = (float) std::exp (-1.0 / (sr * 0.0007));
+    float* const e = t.env.data();
+    int done = 0;
+    auto piece = [&] (const AudioRegion* r, juce::int64 frame, int to, double clipIn, double clipOut)
+    {
+        const int len = to - done;
+        if (len <= 0) return;
+        float* const l = t.wetL.data() + done; float* const q = t.wetR.data() + done;
+        std::fill (l, l + len, 0.0f); std::fill (q, q + len, 0.0f);
+        bool jump = r ? t.voice.src != r->src.get() || t.voice.frame != frame || t.voice.gain != r->gain : t.voice.src != nullptr;
+        if (r)
+        {
+            // clipIn/clipOut: Samples seit Clip-Anfang bzw. bis Clip-Ende am ersten Sample
+            const double fi = r->fadeIn * sr, fo = r->fadeOut * sr;
+            for (int i = 0; i < len; ++i)
+            {
+                float g = r->gain;
+                if (clipIn + i < fi) g *= std::sin (0.5f * kPi * (float) std::max (0.0, (clipIn + i) / fi));
+                if (clipOut - i < fo) g *= std::sin (0.5f * kPi * (float) std::max (0.0, (clipOut - i) / fo));
+                e[i] = g;
+            }
+            if (offline.load())
+                for (int tries = 0; tries < 2000 && ! (r->src->has (frame) && r->src->has (frame + len - 1)); ++tries) juce::Thread::sleep (1);
+            const bool complete = r->src->add (frame, len, e, l, q);
+            jump |= ! complete;                      // noch nicht geladen: Lücke ohne Knacksen
+            t.voice.src = complete ? r->src.get() : nullptr; t.voice.frame = frame + len; t.voice.gain = r->gain;
+        }
+        else t.voice.src = nullptr;
+        if (jump) { t.fixL = t.lastL - l[0]; t.fixR = t.lastR - q[0]; }
+        for (int i = 0; i < len; ++i)
+        {
+            l[i] += t.fixL; q[i] += t.fixR;
+            t.fixL *= decay; t.fixR *= decay;
+            L[done + i] += l[i]; R[done + i] += q[i];
+        }
+        t.lastL = l[len - 1]; t.lastR = q[len - 1];
+        done = to;
+    };
+
+    if (nd.audio && job.play)
+        for (int k = 0; k < job.nseg; ++k)
+        {
+            const auto& s = job.segs[k];
+            if (s.s1 <= s.s0) continue;
+            const double bps = job.bpm / 60.0 / sr;
+            const auto& rs = nd.audio->regions;
+            auto at = [&] (double beat) { return (int) std::clamp (std::ceil ((beat - s.b0) / bps - 0.4142), 0.0, (double) (s.s1 - s.s0)) + s.s0; };
+            for (auto it = std::partition_point (rs.begin(), rs.end(), [&] (const AudioRegion& r) { return r.end <= s.b0; }); it != rs.end() && it->start < s.b1; ++it)
+            {
+                const int a = at (it->start), b = at (it->end);
+                if (b <= a) continue;
+                piece (nullptr, 0, a, 0, 0);
+                // 0.4142 statt 0.5: Clip-Anfänge genau zwischen zwei Samples runden in jedem Block gleich
+                const auto frame = (juce::int64) std::floor ((s.b0 - it->anchorBeat) / bps + it->anchorSec * sr + 0.4142) + (a - s.s0);
+                piece (&*it, frame, b, (s.b0 - it->clipStart) / bps + (a - s.s0), (it->clipEnd - s.b0) / bps - (a - s.s0));
+            }
+        }
+    piece (nullptr, 0, n, 0, 0);
+}
+
 void Engine::renderTrack (const Graph::Node& nd, float* L, float* R, int n)
 {
     auto& t = *nd.t;
     t.takePatch();
     auto& ev = t.bev;
-    std::stable_sort (ev.begin(), ev.end(), [] (const TrackRT::BEv& a, const TrackRT::BEv& b) { return a.off < b.off; });
+    // Einfügesortierung: stabil, die Liste ist fast sortiert. std::stable_sort würde hier Speicher anfordern
+    for (size_t i = 1; i < ev.size(); ++i)
+        if (ev[i].off < ev[i - 1].off)
+        {
+            const auto e = ev[i]; size_t k = i;
+            for (; k > 0 && e.off < ev[k - 1].off; --k) ev[k] = ev[k - 1];
+            ev[k] = e;
+        }
 
     if (t.inst == Inst::Audio)
     {
@@ -561,12 +656,25 @@ void Engine::renderTrack (const Graph::Node& nd, float* L, float* R, int n)
         const bool there = liveIn != nullptr && a >= 0 && a < numLiveIn && liveIn[a] != nullptr;
         const float* x = there ? liveIn[a] + job.offset : nullptr;
         const float* y = there && b < numLiveIn && liveIn[b] != nullptr ? liveIn[b] + job.offset : x;
+        if (auto* rec = t.rec.load(); rec != nullptr && job.play && recording.load())
+            for (int k = 0; k < job.nseg; ++k)
+            {
+                const auto& s = job.segs[k];
+                rec->write (x ? x + s.s0 : nullptr, y ? y + s.s0 : nullptr, s.s1 - s.s0, s.b0, s.b1);
+            }
+        if (t.arm.load())
+        {
+            float pk = 0;
+            for (int i = 0; i < n; ++i) pk = std::max (pk, std::max (x ? std::abs (x[i]) : 0.0f, y ? std::abs (y[i]) : 0.0f));
+            if (pk > t.inPeak.load()) t.inPeak.store (pk);
+        }
         const float g = t.monitor.load() ? 1.0f : 0.0f;
         for (int i = 0; i < n; ++i)
         {
             const float q = t.mon.next (g);
             L[i] = x ? x[i] * q : 0.0f; R[i] = y ? y[i] * q : 0.0f;
         }
+        renderAudio (nd, L, R, n);
         return;
     }
 

@@ -118,6 +118,31 @@ int main (int argc, char** argv)
         p.command ("new", {});
         const auto a = addChordTrack (p); addChordTrack (p, 7); addChordTrack (p, 12);
         p.command ("transport", args ({ { "loop", false } }));
+        // dazu ein Audio-Clip, der waehrenddessen verschoben, geteilt und angesprungen wird
+        const auto wav = juce::File::createTempFile (".wav");
+        {
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (wav);
+            auto w = juce::WavAudioFormat().createWriterFor (os, juce::AudioFormatWriterOptions {}.withSampleRate (44100).withNumChannels (2).withBitsPerSample (16));
+            juce::AudioBuffer<float> b (2, 44100 * 20);
+            for (int i = 0; i < b.getNumSamples(); ++i) for (int c = 0; c < 2; ++c) b.setSample (c, i, 0.1f * (float) std::sin (i * 0.05));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        p.command ("importAudio", args ({ { "path", wav.getFullPathName() }, { "start", 0 } }));
+        for (int i = 0; i < 5000 && p.audioPool().pendingImports() > 0; ++i) { juce::Thread::sleep (2); p.pumpMessages(); }
+        wav.deleteFile();
+        const juce::String au (p.project().tracks.back().id);
+        const auto auFile = p.project().tracks.back().clips.empty() ? std::string() : p.project().tracks.back().clips[0].file;
+        CHECK (! auFile.empty(), "Audiodatei importiert");
+        auto clipOp = [&] (const char* op, const char* key, double v)
+        {
+            for (auto& t : p.project().tracks)
+                if (juce::String (t.id) == au && ! t.clips.empty())
+                {
+                    juce::Array<juce::var> l { args ({ { "op", op }, { "track", au }, { "clip", juce::String (t.clips.back().id) }, { key, v } }) };
+                    p.command ("clipOps", args ({ { "ops", l } }));
+                    return;
+                }
+        };
         p.command ("play", {});
         std::atomic<bool> stop { false };
         std::atomic<int> silent { 0 }, blocks { 0 };
@@ -142,11 +167,15 @@ int main (int argc, char** argv)
             if (k % 20 == 3) p.command ("addTrack", args ({ { "inst", "synth" } }));
             if (k % 20 == 13) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks.back().id) } }));
             if (k % 50 == 30) p.command ("undo", {});
+            if (k % 8 == 1) clipOp ("set", "gain", 0.3 + 0.01 * k);
+            if (k % 16 == 2) clipOp ("split", "at", p.engine().position.load() + 0.1);
+            if (k % 40 == 7) p.command ("seek", args ({ { "beat", k % 3 * 9 } }));
             p.pumpMessages();
             juce::Thread::sleep (1);
         }
         stop = true; audio.join();
         std::printf ("   %d Bloecke, %d stumm, %d Speicheranforderungen\n", blocks.load(), silent.load(), audioAllocs.load() - first);
+        st::audioFile (auFile).deleteFile(); st::audioFile (auFile).withFileExtension ("peaks").deleteFile();
         CHECK (silent == 0, "Regler, Effekte und Spuren aendern ohne Aussetzer");
         CHECK (audioAllocs.load() == first, "Audio-Thread fordert keinen Speicher an");
     }
@@ -240,8 +269,57 @@ int main (int argc, char** argv)
             CHECK (std::abs (v - 0.25f) < 0.01f && std::abs (r[63] - v) < 1e-3f, "Eingang 3 laeuft durch Spur und Master");
             p.command ("track", args ({ { "id", id }, { "input", 0 } }));
             CHECK (std::abs (run()) < 1e-3f, "Eingang umschalten");
-            auto st = p.tickVar()["au"];
-            CHECK (st["buf"].toString() == "64" && st["in"].size() == 4, "Status fuer die Oberflaeche");
+
+            // Aufnahme: der Spieler hoert Takt und Klick um die Ausgangslatenz spaeter, sein Ton kommt um die
+            // Eingangslatenz spaeter an. Der Clip muss trotzdem genau auf dem Takt liegen.
+            p.command ("track", args ({ { "id", id }, { "monitor", false }, { "input", 1 }, { "arm", true } }));
+            p.command ("transport", args ({ { "bpm", 120 }, { "loop", false } }));
+            const int late = i.latencyIn + i.latencyOut;
+            long now = 0; std::vector<float> sig (64);
+            auto play = [&] (int blocks, int period, bool rt)
+            {
+                for (int k = 0; k < blocks; ++k)
+                {
+                    for (int q = 0; q < 64; ++q) { const long at = now + q - late; sig[(size_t) q] = at >= 0 && at % period == 0 ? 0.9f : 0.0f; }    // Impuls auf jedem Viertel
+                    const float* chans[4] = { off.data(), sig.data(), off.data(), off.data() };
+                    inAudio = rt; dev->cb->audioDeviceIOCallbackWithContext (chans, 4, out, 2, 64, {}); inAudio = false;
+                    now += 64;
+                    if (k % 16 == 0) { juce::Thread::sleep (1); p.pumpMessages(); }
+                }
+            };
+            p.command ("seek", args ({ { "beat", 0 } })); run();
+            const int allocs = audioAllocs.load();
+            p.command ("rec", {}); now = 0;
+            play (48000 * 3 / 64, 24000, true);
+            p.command ("stop", {}); play (2, 24000, false); p.pumpMessages(); p.pumpMessages();
+            CHECK (audioAllocs.load() == allocs, "Aufnahme fordert im Audio-Thread keinen Speicher an");
+            auto& clips = p.project().tracks[0].clips;
+            CHECK (clips.size() == 1 && ! p.engine().recording.load(), "Aufnahme ergibt einen Clip, Stopp beendet sie");
+            if (clips.size() == 1)
+            {
+                const auto c = clips[0];
+                std::unique_ptr<juce::AudioFormatReader> rd (juce::WavAudioFormat().createReaderFor (st::audioFile (c.file).createInputStream().release(), true));
+                juce::AudioBuffer<float> b (1, 48000); rd->read (b.getArrayOfWritePointers(), 1, (juce::int64) std::llround (c.offset * 48000), 48000);
+                int first = -1; for (int q = 100; q < 48000 && first < 0; ++q) if (b.getSample (0, q) > 0.5f) first = q;
+                std::printf ("   Clip ab %.3f, %.2f Viertel lang, zweiter Schlag bei Sample %d (Soll 24000)\n", c.start, c.len, first);
+                CHECK (c.start == 0 && first == 24000 && b.getSample (0, 0) > 0.5f, "Aufnahme liegt samplegenau auf dem Takt");
+                rd.reset(); st::audioFile (c.file).deleteFile(); st::audioFile (c.file).withFileExtension ("peaks").deleteFile();
+            }
+            // Cycle-Aufnahme: ein Take pro Durchgang, der letzte vollstaendige ist hoerbar
+            p.command ("undo", {});
+            p.command ("track", args ({ { "id", id }, { "arm", true } }));
+            p.command ("transport", args ({ { "loop", true }, { "loopStart", 0 }, { "loopEnd", 2 } }));
+            p.command ("seek", args ({ { "beat", 0 } })); run();
+            p.command ("rec", {}); now = 0;
+            play (48000 * 7 / 2 / 64, 24000, true);
+            p.command ("stop", {}); play (2, 24000, false); p.pumpMessages(); p.pumpMessages();
+            auto& takes = p.project().tracks[0].clips;
+            int loud = 0; for (auto& c : takes) loud += ! c.mute;
+            std::printf ("   %d Takes\n", (int) takes.size());
+            CHECK (takes.size() == 4 && loud == 1 && ! takes.back().mute && takes.back().name == "Take 3" && std::abs (takes.back().len - 2) < 1e-6, "Cycle-Aufnahme legt Takes an");
+            if (! takes.empty()) { const auto f = takes[0].file; st::audioFile (f).deleteFile(); st::audioFile (f).withFileExtension ("peaks").deleteFile(); }
+            auto status = p.tickVar()["au"];
+            CHECK (status["buf"].toString() == "64" && status["in"].size() == 4, "Status fuer die Oberflaeche");
         }
         else std::printf ("(Geraetetest uebersprungen: echtes Geraet %s)\n", i.type.toRawUTF8());
     }

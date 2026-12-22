@@ -46,7 +46,7 @@ juce_add_plugin(Keimling
   VST3_CATEGORIES Instrument Synth Generator
   AU_MAIN_TYPE kAudioUnitType_MusicDevice
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "Keimling leitet den Eingang deines Audiogeräts live in Audio-Spuren."
+  MICROPHONE_PERMISSION_TEXT "Keimling nimmt den Eingang deines Audiogeräts auf und leitet ihn live in Audio-Spuren."
   NEEDS_WEB_BROWSER TRUE
   NEEDS_WEBVIEW2 TRUE)
 
@@ -58,7 +58,7 @@ set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
   Source/PluginProcessor.cpp Source/Commands.cpp)
 set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
-  Source/studio/Engine.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp)
+  Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp)
 set(KEIMLING_DEFS
   JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0

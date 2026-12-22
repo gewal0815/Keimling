@@ -9,6 +9,8 @@
 #include <map>
 #include <set>
 
+class KeimlingProcessor;
+
 class StudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
@@ -59,6 +61,8 @@ public:
     int pluginLatency() const;                                       // Samples: langsamste Spur + Master
     std::function<juce::var()> audioStatus;                          // nur Standalone: Gerät, Puffer, Latenz
     std::function<void()> showAudioSettings;
+    std::function<int()> inputDelay;                                 // Samples Ein- + Ausgang: um so viel kommt eine Aufnahme zu spät
+    st::AudioPool& audioPool() { return pool; }
 
 private:
     void timerCallback() override;
@@ -86,6 +90,17 @@ private:
     void finishExport();
     void rebuildCcMap();
     void finishRecording();
+    KeimlingProcessor* keimling (const juce::String& trackId);
+    void fillKeimling (st::Track&, KeimlingProcessor&);
+    void chordsEdited (const juce::String& trackId, bool everything = false);     // everything: auch von Hand bearbeitete Takte
+    void markHand (st::Track&, st::Clip&);
+    void captureKeimling (st::Track&, KeimlingProcessor&);
+    void watchKeimlinge();
+    void showInKeimlinge();
+    juce::var trackChords (const juce::var& a);
+    void startRecorders();
+    void stopRecorders();
+    void importAudio (const juce::File&, const juce::String& title, bool deleteAfter, const juce::String& trackId, double start);
     void generateChords (const juce::var& a);
     void addDemoContent();
     juce::File projectDir() const;
@@ -94,6 +109,11 @@ private:
     st::Project proj = st::makeDefaultProject();
     std::vector<std::unique_ptr<st::TrackRT>> rts;
     st::Engine eng;
+    st::AudioPool pool { eng };
+    std::vector<std::shared_ptr<st::Recorder>> recorders;            // laufende Audio-Aufnahmen
+    bool recClosing = false; uint64_t recStamp = 0;
+    std::map<juce::String, std::unique_ptr<juce::TemporaryFile>> uploads;
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::MidiMessageCollector uiMidi;
     st::PluginHost host;
     std::atomic<int> ver { 1 };
@@ -120,6 +140,14 @@ private:
     std::map<juce::String, float> autoApplied;
     std::unique_ptr<juce::AudioFormatWriter> exportWriter;
     juce::File exportFile;
+    int exportWait = 0;                            // noch nicht gestartet: Audio-Dateien laden
+    std::map<juce::String, double> keimLen;        // Länge eines Durchgangs, als zuletzt Noten geschrieben wurden
+    std::map<juce::String, size_t> keimNotes;     // Prüfsumme der zuletzt geschriebenen Noten
+    struct KeimSeen { int sound = -1, harmony = -1; juce::uint32 since = 0; };
+    std::map<juce::String, KeimSeen> keimSeen;    // zuletzt gemerkter Stand je Keimling (watchKeimlinge)
+    std::map<juce::String, std::pair<KeimlingProcessor*, size_t>> keimShown;     // welche Noten das Fenster schon kennt
+    int keimShownVer = -1, keimRevs = 0;
+    juce::String editTag; juce::uint32 editTime = 0;
     bool exporting = false, exportLoopWas = true;
     double exportFrom = 0, exportTo = 0;
     std::set<juce::String> heldParams;            // gerade in einer Plugin-Ansicht angefasst

@@ -110,6 +110,30 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await key('F3'); await pause(200); ok(await page.locator('.strip').count() === p.tracks.length + 3, 'Mixer'); ok(await page.locator('.strip button.e').count() >= p.tracks.length + 3, 'e-Knöpfe im Mixer'); await shot('6-mixer'); await key('F3');
   // Spur löschen und zurückholen
   await call('delTrack', { id: p.tracks[si].id }); ok(!(await proj()).autom.length, 'gelöschte Spur nimmt ihre Automation mit'); await call('undo'); ok((await proj()).autom.length === 2, 'Undo bringt beides zurück'); await pause(300);
+  // Audio: Datei hineinziehen, Wellenform, Blende, Lautstärke, Schere; dann aufnehmen
+  await call('new', { demo: false }); await call('transport', { loop: false, bpm: 120 }); await pause(300);
+  await page.evaluate(() => {
+    const sr = 48000, n = sr * 6, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), t = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    t(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); t(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); t(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, 26000 * Math.sin(i * .05) * Math.exp(-(i % 24000) / 5000), true);
+    const dt = new DataTransfer(); dt.items.add(new File([b], 'Schleife.wav'));
+    const S = document.getElementById('scrollY'), r = document.getElementById('lanes').getBoundingClientRect(), o = { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.left + 4 * 24 + 3, clientY: r.top + 20 };
+    S.dispatchEvent(new DragEvent('dragover', o)); S.dispatchEvent(new DragEvent('drop', o));
+  });
+  for (let i = 0; i < 30 && !(await proj()).tracks.length; i++) await pause(100); await pause(500);
+  p = await proj(); let a = p.tracks[0] && p.tracks[0].clips[0];
+  ok(a && p.tracks[0].inst === 4 && a.name === 'Schleife' && a.start === 4 && Math.abs(a.len - 12) < 1e-4, 'hineingezogene Datei liegt als Audio-Clip auf dem Raster');
+  await page.mouse.click(...await at(10, 45)); await pause(100);
+  await drag(await at(4.2, 22), await at(6, 22)); a = (await clips(0))[0]; ok(a.fadeIn > .7 && a.fadeIn < 1.1 && a.start === 4, 'Einblenden mit dem Griff (' + a.fadeIn + ' s)');
+  await drag(await at(10, 36), await at(10, 41)); a = (await clips(0))[0]; ok(a.gain < .95 && a.start === 4, 'Clip-Lautstärke gezogen (' + a.gain + ')');
+  await drag(await at(15.9, 45), await at(22, 45)); a = (await clips(0))[0]; ok(Math.abs(a.len - 12) < 1e-4, 'Clip nicht länger als die Datei');
+  await key('3'); await page.mouse.click(...await at(8, 48)); await pause(250); await key('1'); c = await clips(0); ok(c.length === 2 && Math.abs(c[1].offset - 2) < 1e-4, 'Schere teilt Audio');
+  await key('4'); await page.mouse.click(...await at(6, 48)); await pause(250); await key('1'); ok((await clips(0)).length === 1, 'Kleber setzt es wieder zusammen');
+  await page.locator('#addAudio').click(); await page.locator('#menu div', { hasText: 'Aufnehmen' }).click(); await pause(400);
+  p = await proj(); ok(p.tracks.length === 2 && p.tracks[1].inst === 4 && p.tracks[1].arm, 'neue Audio-Spur ist aufnahmebereit'); await page.locator('.fw .bar button').click();
+  await call('seek', { beat: 4 }); await pause(100); await page.click('#bRec'); await pause(1500); await shot('7-aufnahme'); await page.click('#bStop'); await pause(900);
+  c = (await proj()).tracks[1].clips; ok(c.length === 1 && Math.abs(c[0].start - 4) < .1 && c[0].len > 2 && !(await call('tick')).r, 'Aufnahme liegt als Clip auf der Spur');
+  await page.mouse.click(...await at(6, 58 + 45)); await pause(300); await shot('8-audio');
   ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
   await br.close(); be.stdin.end();
   console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);

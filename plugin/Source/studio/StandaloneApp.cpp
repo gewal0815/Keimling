@@ -8,7 +8,7 @@ class MainWindow : public juce::DocumentWindow
 {
 public:
     MainWindow (AudioApp& a, juce::PropertiesFile& p)
-        : DocumentWindow ("Keimling", juce::Colour (0xff0b1610), allButtons), settings (p)
+        : DocumentWindow ("Keimling", juce::Colour (0xff0b1610), allButtons), proc (a.processor()), settings (p)
     {
         setUsingNativeTitleBar (true);
         if (auto* ed = a.processor().createEditorIfNeeded())
@@ -23,11 +23,13 @@ public:
     ~MainWindow() override
     {
         settings.setValue ("window", getWindowStateAsString());
+        proc.editorBeingDeleted (proc.getActiveEditor());
         clearContentComponent();
     }
     void closeButtonPressed() override { juce::JUCEApplicationBase::getInstance()->systemRequestedQuit(); }
 
 private:
+    juce::AudioProcessor& proc;
     juce::PropertiesFile& settings;
 };
 

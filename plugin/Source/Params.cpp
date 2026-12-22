@@ -112,6 +112,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout()
         addF (harmonyId (i), harmonyGeneName (i), 0, 1, 0.5f, [i] (float v, int) { return harmonyGeneText (i, v); });
     for (int i = 0; i < NG; ++i)
         addF (geneId (i), u8 (geneDefs()[(size_t) i].name), 0, 1, geneDefs()[(size_t) i].init, [i] (float v, int) { return geneText (i, v); });
+
+    // ---- Ebenen stumm und solo ----
+    for (const char* n : { "Bass", "Pad", "Arp" })
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("mute") + n, 1 }, String (n) + " stumm", false));
+    for (const char* n : { "Bass", "Pad", "Arp" })
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("solo") + n, 1 }, String (n) + " solo", false));
     return l;
 }
 } // namespace km
