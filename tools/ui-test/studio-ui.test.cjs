@@ -149,10 +149,17 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   p = await proj(); const f = p.tracks[3]; ok(f && f.inst === 6 && f.fx[0].kind === 'chorus' && p.tracks[1].sends[0].to === f.id, 'FX-Kanal über den Send-Knopf');
   ok(await page.locator('.fw').count() === 1, 'das Fenster des Effekts ist offen'); await page.locator('.fw .bar button').click();
   await page.locator('#tabs [data-t=mix]').click(); await pause(300); ok(await page.locator('#dock .strip').count() === 7, 'Mixer unten angedockt');
-  const sl = await page.locator('#dock .strip').nth(1).locator('.sends input').boundingBox(); await drag([sl.x + sl.width / 2, sl.y + sl.height / 2], [sl.x + sl.width * .8, sl.y + sl.height / 2]); await pause(250);
+  await page.locator('#dock .strip').nth(1).locator('.sends input').scrollIntoViewIfNeeded(); const sl = await page.locator('#dock .strip').nth(1).locator('.sends input').boundingBox(); await drag([sl.x + sl.width / 2, sl.y + sl.height / 2], [sl.x + sl.width * .8, sl.y + sl.height / 2]); await pause(250);
   ok((await proj()).tracks[1].sends[0].level > .7, 'Send im Mixer aufgedreht'); await shot('11-mixer-unten');
   await call('addFx', { target: 't:' + p.tracks[0].id, kind: 'comp' }); await pause(200); await page.locator('.th').nth(0).locator('.no').click(); await page.locator('#tabs [data-t=ins]').click(); await pause(250);
   await page.locator('.side select').selectOption(p.tracks[1].id); await pause(250); ok((await proj()).tracks[0].fx[0].key === p.tracks[1].id, 'Sidechain gewählt'); await shot('12-sidechain');
+  // Einfrieren und Auftauen über das Spurmenü
+  await page.locator('.th').nth(1).locator('.no').click({ button: 'right' }); await page.locator('#menu div', { hasText: 'Einfrieren' }).click();
+  for (let i = 0; i < 200 && !(await proj()).tracks[1].frozen; i++) await pause(100);
+  await pause(300); ok((await proj()).tracks[1].frozen && (await page.locator('.th').nth(1).locator('.slot').textContent()).startsWith('❄'), 'Spur eingefroren'); await shot('13-eingefroren');
+  await page.locator('.th').nth(1).locator('.slot').click(); ok((await page.locator('#toast').textContent()).includes('eingefroren') && !await page.locator('#pick.open').count(), 'Hinweis statt Instrumentwechsel');
+  const fc = (await clips(1))[0]; await drag(await at(3, 58 + 12), await at(11, 58 + 12)); await pause(200); ok((await clips(1))[0].start === fc.start, 'Clips der eingefrorenen Spur bleiben liegen');
+  await page.locator('#insp button', { hasText: 'Auftauen' }).click(); await pause(400); ok(!(await proj()).tracks[1].frozen, 'aufgetaut');
   ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
   await br.close(); be.stdin.end();
   console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);

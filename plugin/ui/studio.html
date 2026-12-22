@@ -136,7 +136,7 @@ textarea{width:100%;height:100px;padding:6px;font:11px ui-monospace,Consolas,mon
 .strip .mid{display:contents}.sendBox,.sends{width:100%;display:grid;gap:3px}.sends .add{height:20px;font-size:11px;padding:0 6px;border-style:dashed;color:var(--mut);background:none;text-align:left}
 .strip .lv{grid-template-columns:minmax(0,1fr) auto;font-size:11px;gap:0 4px}.strip .lv input{grid-column:1/3;grid-row:2;width:100%;height:14px;padding:0;accent-color:var(--moss)}.lv span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #dock .strip{width:196px;height:100%;grid-template-columns:minmax(0,1fr) 46px;grid-template-rows:auto minmax(0,1fr) auto auto}#dock .nm{grid-column:1/3}
-#dock .mid{display:flex;flex-direction:column;gap:5px;align-items:center;overflow-y:auto;overflow-x:hidden;width:100%;grid-column:1;grid-row:2/5}#dock .mid>*{flex:none}#dock .fader{min-height:0;grid-column:2;grid-row:2}#dock .db{grid-column:2;grid-row:3}#dock .ms{grid-column:2;grid-row:4}
+#dock .mid{display:flex;flex-direction:column;gap:5px;align-items:center;overflow-y:auto;overflow-x:hidden;width:100%;grid-column:1;grid-row:2/5}#dock .mid>*{flex:none}#dock .mid{scrollbar-width:thin}#dock .knobs{flex-wrap:nowrap;gap:0}#dock .knob{width:44px}#dock .knob svg{width:28px;height:28px}#dock .knob .kl,#dock .knob .kv{max-width:44px;font-size:10px}#dock .fader{min-height:0;grid-column:2;grid-row:2}#dock .db{grid-column:2;grid-row:3}#dock .ms{grid-column:2;grid-row:4}
 .side{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12px;color:var(--mut)}
 .strip.sel{border-color:var(--moss)}
 .strip .nm{font-weight:600;width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:4px solid var(--c);padding-top:3px}
@@ -252,11 +252,14 @@ function raw(name,args){return new Promise(res=>{const b=B();if(!b){res(null);re
 async function call(name,args){let r=await raw(name,args);if(typeof r==='string'&&r.startsWith('CHUNK:')){const[,id,n]=r.split(':');let s='';for(let i=0;i<+n;i++)s+=await raw('chunk',{id:+id,i});return dec(s)}return dec(r)}
 let P=null,META=null,known=0,busy=false;
 async function pull(){busy=true;const p=await call('project');busy=false;if(p&&p.tracks){P=p;known=p.v;const e=$('err');if(e.textContent.startsWith('Keine Verbindung')){e.style.display='none';e.textContent=''}renderAll()}}
-async function cmd(name,args,opt={}){const r=await call(name,args);if(r&&r.v!=null){if(opt.pull===false)known=Math.max(known,r.v);else await pull()}return r}
+// Eingefrorene Spuren sind gesperrt: sagen, warum nichts passiert
+function frozenHit(a){if(!P||!a)return;const ids=[a.id,a.track,String(a.target||'').replace(/^t:/,''),...(a.ops||[]).flatMap(o=>[o.track,o.toTrack])],t=P.tracks.find(t=>ids.includes(t.id)&&(t.frozen||tickD.fz&&feeds(t.id,tickD.fz.id)));
+if(t)toast('„'+t.name+'“ '+(t.frozen?'ist eingefroren. Zum Bearbeiten auftauen (Spur-Menü ⋯)':'wird gerade eingefroren'));return t}
+async function cmd(name,args,opt={}){const r=await call(name,args);if(r===false&&frozenHit(args))await pull();if(r&&r.v!=null){if(opt.pull===false)known=Math.max(known,r.v);else await pull()}return r}
 // Live-Werte (Regler): nur der letzte Wert wird gesendet
 const liveQ=new Map();let liveBusy=false;
 function live(name,args,key){liveQ.set(key||name+JSON.stringify(Object.keys(args)),[name,args]);if(liveBusy)return;liveBusy=true;
-const go=async()=>{const it=liveQ.entries().next();if(it.done){liveBusy=false;return}liveQ.delete(it.value[0]);const[n,a]=it.value[1];const r=await call(n,Object.assign({live:true},a));if(r&&r.v!=null)known=Math.max(known,r.v);go()};go()}
+const go=async()=>{const it=liveQ.entries().next();if(it.done){liveBusy=false;return}liveQ.delete(it.value[0]);const[n,a]=it.value[1];const r=await call(n,Object.assign({live:true},a));if(r&&r.v!=null)known=Math.max(known,r.v);else if(r===false)frozenHit(a);go()};go()}
 
 /* ================= Zustand der Ansicht ================= */
 let ppb=24,scrollX=0,laneH=58,tool='sel',sel=new Set(),editClip=null,tab='edit',dragging=false,keysOn=false,snapOn=true,follow=true,zone='arr';
@@ -301,7 +304,11 @@ i.oninput=()=>{s.level=+i.value;v.textContent=dbText(s.level);live('track',{id:t
 l.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();menu(e.clientX,e.clientY,[['Send entfernen',()=>cmd('track',{id:t.id,send:{to:s.to,off:true}})],['FX-Kanal zeigen',()=>selectTrack(s.to)],['Automation zeigen',()=>showAuto(addr)],['MIDI lernen und Makros …',()=>learnMenu(addr,e.clientX,e.clientY)]])};
 knobs.push({k:Object.assign(l,{setValue:x=>{i.value=x;v.textContent=dbText(x)}}),o:{target:addr,fromReal:x=>x}});l.append(n,i,v);box.append(l)});
 if((t.sends||[]).length<8){const b=el('button','add','+ Send');b.title='Signal in einen FX-Kanal schicken';b.onclick=e=>{const it=sendMenuItems(t);it.length>1?menu(e.clientX,e.clientY,it):it[0][1]()};box.append(b)}return box}
-const instLabel=t=>instName(t)+(t.midiSrc&&trackById(t.midiSrc)?' ← '+trackById(t.midiSrc).name:'');
+// Einfrieren: Spur als Datei rechnen, Plugin entladen
+const canFreeze=t=>!isBus(t)&&!t.frozen&&t.clips.length>0&&!P.tracks.some(o=>o.midiSrc===t.id);
+async function freeze(ids,on){let n=0;for(const id of ids){const t=trackById(id);if(!t||(on?!canFreeze(t):!t.frozen))continue;closeWin(id);closeFxWins('t:'+id);if(await cmd('freeze',{id,on}))n++}if(!n)toast('Hier gibt es nichts einzufrieren');else if(!on)toast(n>1?n+' Spuren aufgetaut':'Aufgetaut')}
+const freezeText=t=>t.frozen?'❄ ':tickD.fz&&tickD.fz.id===t.id?'❄ '+Math.round(tickD.fz.prog*100)+' % · ':'';
+const instLabel=t=>freezeText(t)+instName(t)+(t.midiSrc&&trackById(t.midiSrc)?' ← '+trackById(t.midiSrc).name:'');
 const dbText=v=>{const g=v*v*v*2;const d=20*Math.log10(g);return g<=0.0001?'-∞':(Math.abs(d)<0.05?'0.0':d.toFixed(1))+' dB'};
 const panText=v=>{const p=Math.round(v*100);return p===0?'Mitte':p<0?'L'+(-p):'R'+p};
 function selectTrack(id){const i=P.tracks.findIndex(t=>t.id===id);if(i<0||P.sel===i)return;P.sel=i;cmd('select',{id},{pull:false});renderAll()}
@@ -338,7 +345,7 @@ const isOpen=key=>wins.has(key)||(tickD.open||[]).includes(key);
 const viewBtn=(t,title)=>t.inst===5||t.inst===6&&!t.fx.length?'':t.inst===6?eBtn('t:'+t.id+'.fx0','Ansicht von '+fxName(t.fx[0])+' öffnen',()=>openTrackView(t)):eBtn(t.id,title,()=>openTrackView(t));
 function eBtn(key,title,fn){const b=el('button','e'+(isOpen(key)?' on':''),'e');b.dataset.ekey=key;b.title=title;b.setAttribute('aria-label',title);b.onclick=ev=>{ev.stopPropagation();fn()};b.ondblclick=ev=>ev.stopPropagation();return b}
 function markOpen(){document.querySelectorAll('[data-ekey]').forEach(b=>b.classList.toggle('on',isOpen(b.dataset.ekey)))}
-async function openTrackView(t,keep){selectTrack(t.id);if(isBus(t)){if(t.inst===6&&t.fx.length){if(!(keep&&wins.has('t:'+t.id+'.fx0')))openFxView('t:'+t.id,0)}else showTab('ins');return}
+async function openTrackView(t,keep){selectTrack(t.id);if(t.frozen){frozenHit({id:t.id});return}if(isBus(t)){if(t.inst===6&&t.fx.length){if(!(keep&&wins.has('t:'+t.id+'.fx0')))openFxView('t:'+t.id,0)}else showTab('ins');return}
 if(t.inst===2||t.inst===3){const r=await call('openView',{id:t.id,keep:!!keep});if(!r)toast('„'+instName(t)+'“ ist nicht geladen. Über den Instrument-Namen neu wählen.');return}
 if(keep&&wins.has(t.id))return;
 toggleWin(t.id,()=>{const x=trackById(t.id);return x&&(x.inst<2||x.inst===4)?x.name+' · '+INST[x.inst]:null},b=>renderInst(b,trackById(t.id),true),760)}
@@ -376,7 +383,7 @@ const instItems=()=>[{g:'Keimling und eingebaute Instrumente',name:'Keimling',su
 const fxItems=()=>[...META.fx.map(f=>({g:'Eingebaute Effekte',name:f.name,a:{kind:f.id}})),...(window._plugs||[]).filter(p=>!p.instrument).map(p=>({g:'VST3-Effekte',name:p.name,sub:p.vendor,a:{kind:'plugin',pluginId:p.id}}))];
 function addTrackDialog(){pick('Spur hinzufügen: Instrument wählen',instItems,async it=>{if(it.a.inst==='fx'){setTimeout(()=>newFx([]),0);return}const r=await cmd('addTrack',Object.assign({at:P.tracks.length?P.sel+1:0},it.a));
 if(!r){toast('„'+it.name+'“ konnte nicht geladen werden');return}const t=trackById(r.id);if(t)openTrackView(t,true);const row=trackRow(P.sel);if(row)$('scrollY').scrollTop=Math.max(0,row.y+row.h-$('scrollY').clientHeight+20)},{scan:true})}
-function changeInst(t){if(isBus(t)){selectTrack(t.id);return}pick('Instrument für „'+t.name+'“',()=>instItems().filter(i=>i.a.inst!=='group'&&i.a.inst!=='fx'),async it=>{closeWin(t.id);const r=await cmd('setInstrument',Object.assign({id:t.id},it.a));if(r){const x=trackById(t.id);if(x)openTrackView(x,true)}else toast('„'+it.name+'“ konnte nicht geladen werden')},{scan:true})}
+function changeInst(t){if(frozenHit({id:t.id}))return;if(isBus(t)){selectTrack(t.id);return}pick('Instrument für „'+t.name+'“',()=>instItems().filter(i=>i.a.inst!=='group'&&i.a.inst!=='fx'),async it=>{closeWin(t.id);const r=await cmd('setInstrument',Object.assign({id:t.id},it.a));if(r){const x=trackById(t.id);if(x)openTrackView(x,true)}else toast('„'+it.name+'“ konnte nicht geladen werden')},{scan:true})}
 function addFx(target,at){pick('Effekt für „'+chName(target)+'“',fxItems,async it=>{const n=fxListFor(target).length;const r=await cmd('addFx',Object.assign({target},at!=null?{at}:{},it.a));if(r)openFxView(target,at!=null?at:n);else toast('Nicht möglich (höchstens 8 Inserts)')},{scan:true})}
 
 /* Inserts als Liste: An/Aus, Name, e (Inspektor und Mixer) */
@@ -418,6 +425,7 @@ const tg=(n,k,h)=>{const b=el('button',t[k]?'on':'',n);b.title=h;b.onclick=()=>c
 else if(!isBus(t)){const s1=el('select');s1.title='MIDI-Eingang';s1.append(new Option('Alle Kanäle (gewählte Spur)',0),...Array.from({length:16},(_,k)=>new Option('Kanal '+(k+1),k+1)));s1.value=t.midiCh;s1.onchange=()=>cmd('track',{id:t.id,midiCh:+s1.value});
 const s2=el('select');s2.title='Noten einer anderen Spur spielen diese Spur';s2.append(new Option('Keine andere Spur',''),...P.tracks.filter(o=>(o.inst===3||o.inst===2)&&!feeds(t.id,o.id)).map(o=>new Option('Noten von '+o.name,o.id)));s2.value=t.midiSrc||'';s2.onchange=()=>cmd('track',{id:t.id,midiSrc:s2.value});
 sec('MIDI-Eingang',s1,s2);}
+if(t.frozen||canFreeze(t)){const run=tickD.fz&&tickD.fz.id===t.id,fb=el('button',t.frozen||run?'on':'',t.frozen?'❄ Auftauen':run?'❄ Abbrechen':'❄ Einfrieren');fb.title='Die Spur wird zur Audiodatei, Instrument und Inserts werden entladen. Pegel, Pan, Sends und Ausgang bleiben regelbar';fb.onclick=()=>run?cmd('freeze',{id:t.id,on:false}):freeze([t.id],!t.frozen);sec('CPU und Speicher sparen',fb)}
 const own='t:'+t.id,ab=el('button',autoOpen.has(own)?'on':'','Automation '+(autoOpen.has(own)?'ausblenden':'anzeigen'));ab.onclick=()=>toggleAuto(own);sec('Automation',ab);I.scrollTop=st}
 function msr(t){const mk=(txt,cls,on,key,title)=>{const x=el('button',cls+(on?' on':''),txt);x.title=title;x.onclick=e=>{e.stopPropagation();cmd('track',{id:t.id,[key]:!on})};return x};
 return[mk('M','m',t.mute,'mute','Stumm (M)'),mk('S','s',t.solo,'solo','Solo (S)'),isBus(t)?'':mk('●','rec',t.arm,'arm','Aufnahmebereit (R)')]}
@@ -428,7 +436,7 @@ rows.forEach(r=>{if(r.k==='a'){H.append(autoHead(r));return}const t=r.t,i=r.i;
 const d=el('div','th'+(i===P.sel||tsel.has(t.id)?' sel':''));d.style.height=r.h+'px';d.dataset.i=i;const c=el('div','col');c.style.background=COLS[t.colour%12];
 const b=el('div','body');const r1=el('div','r1'),r2=el('div','r2');const nm=el('div','nm',t.name);nm.title=t.name+' (Doppelklick: umbenennen)';nm.ondblclick=e=>{e.stopPropagation();rename(t)};
 r1.append(nm,...msr(t),viewBtn(t,'Ansicht öffnen: '+instName(t)+' (E)'));
-const sl=el('button','slot',instLabel(t));sl.title='Instrument wechseln: '+instLabel(t);sl.onclick=e=>{e.stopPropagation();changeInst(t)};
+const sl=el('button','slot',instLabel(t));sl.dataset.t=t.id;sl.title='Instrument wechseln: '+instLabel(t);sl.onclick=e=>{e.stopPropagation();changeInst(t)};
 const own='t:'+t.id,au=el('button',autoOpen.has(own)?'on':'','A');au.title='Automation anzeigen'+(lanesOf(own).length?' ('+lanesOf(own).length+')':'');if(lanesOf(own).length&&!autoOpen.has(own))au.style.color='var(--sel)';au.onclick=e=>{e.stopPropagation();toggleAuto(own)};
 const more=el('button','','⋯');more.title='Spur-Menü';more.onclick=e=>{e.stopPropagation();trackMenu(t,e.clientX,e.clientY)};r2.append(sl,au,more);
 b.append(r1);if(r.h>=50)b.append(r2);const cv=el('canvas','mtr');cv.dataset.meter='t'+i;const rz=el('div','rz');rz.title='Spurhöhe ziehen';
@@ -448,6 +456,7 @@ function rename(t){promptBox('Spurname',t.name,v=>cmd('track',{id:t.id,name:v}))
 function trackMenu(t,x,y){const sub=items=>()=>setTimeout(()=>menu(x,y,items),0);
 menu(x,y,[...(isBus(t)&&!t.fx.length?[]:[['Ansicht öffnen (E)',()=>openTrackView(t,true)]]),...(t.inst===3?[['Akkorde würfeln',()=>dice(t)]]:[]),...(isBus(t)?[]:[['Instrument wechseln …',()=>changeInst(t)]]),
 ['Ausgang ▸',sub([[(t.out?'':'✓ ')+'Master',()=>setOut(t,'')],...outsFor(t).map(g=>[(t.out===g.id?'✓ ':'')+g.name,()=>setOut(t,g.id)])])],[tsel.has(t.id)&&tsel.size>1?'Neue Gruppe aus '+tsel.size+' Spuren':'Neue Gruppe für diese Spur',()=>newGroup(t)],['Send ▸',sub([...sendMenuItems(t).slice(0,-1),[picked(t).length>1?'Neuer FX-Kanal für '+picked(t).length+' Spuren …':'Neuer FX-Kanal …',()=>newFx(picked(t))]])],['Insert-Effekt hinzufügen …',()=>addFx('t:'+t.id)],['Automation ein-/ausblenden',()=>toggleAuto('t:'+t.id)],
+...(t.frozen?[['❄ Auftauen',()=>freeze(picked(t),false)]]:canFreeze(t)?[['❄ Einfrieren (spart CPU und Speicher)',()=>freeze(picked(t),true)]]:[]),
 ['Farbe ▸',sub(COLS.map((c,i)=>[`<span style="color:${c}">■</span> Farbe ${i+1}`,()=>cmd('track',{id:t.id,colour:i}),true]))],
 ['Umbenennen',()=>rename(t)],['Duplizieren',()=>cmd('dupTrack',{id:t.id})],['Alle Clips der Spur auswählen',()=>{sel=new Set(t.clips.map(c=>c.id));drawLanes()}],
 ['Spur löschen',()=>{closeWin(t.id);closeFxWins('t:'+t.id);cmd('delTrack',{id:t.id})}]])}
@@ -496,9 +505,9 @@ const ph=bx(tickD.b);x.fillStyle='#ff7a59';x.beginPath();x.moveTo(ph-5,h-8);x.li
 function movePh(){const X=bx(tickD.b);$('ph').style.transform=`translateX(${X}px)`;$('ph').style.visibility=X<-2?'hidden':''}
 function drawClip(x,w,t,cl,row,start,len,shift,ghosted){const X=bx(start),W=len*ppb,Y=row.y+3,Hh=row.h-7;if(X>w||X+W<0)return;
 const col=COLS[(cl.colour>=0?cl.colour:t.colour)%12],on=sel.has(cl.id);
-x.globalAlpha=cl.mute?.35:ghosted?.75:1;x.fillStyle=col+'55';x.strokeStyle=on?'#ffd166':col;x.lineWidth=on?2:1;
+x.globalAlpha=cl.mute?.35:t.frozen?.5:ghosted?.75:1;x.fillStyle=col+'55';x.strokeStyle=on?'#ffd166':col;x.lineWidth=on?2:1;
 x.beginPath();x.roundRect(X+.5,Y+.5,Math.max(2,W-1),Hh,5);x.fill();x.stroke();const bar=Hh>26?13:0;if(bar){x.fillStyle=col;x.fillRect(X+1,Y+1,W-2,bar)}
-x.save();x.beginPath();x.rect(X,Y,W,Hh);x.clip();if(bar){x.fillStyle='#0d1511';x.font='600 11px system-ui';x.fillText(cl.name||t.name,Math.max(X,0)+4,Y+11)}
+x.save();x.beginPath();x.rect(X,Y,W,Hh);x.clip();if(bar){x.fillStyle='#0d1511';x.font='600 11px system-ui';x.fillText((t.frozen?'❄ ':'')+(cl.name||t.name),Math.max(X,0)+4,Y+11)}
 if(cl.notes.length){let lo=127,hi=0;for(const n of cl.notes){lo=Math.min(lo,n[2]);hi=Math.max(hi,n[2])}const rng=Math.max(12,hi-lo+1),top=Y+bar+3,nh=Hh-bar-5;
 x.fillStyle=col;for(const n of cl.notes){const a=n[0]+shift;if(a>=len||a+n[1]<=0)continue;const nx=X+a*ppb;if(nx>w)continue;const nw=Math.max(1.5,Math.min(n[1],len-a)*ppb-1);if(nx+nw<0)continue;x.fillRect(nx,top+nh-((n[2]-lo+1)/rng)*nh,nw,Math.max(1.5,nh/rng))}}
 if(cl.file)drawWave(x,w,cl,X,W,Y+bar+1,Hh-bar-2,len,shift,col,on);
@@ -880,9 +889,9 @@ if(R[0].startsWith('fx')){const s=fxListFor(t.startsWith('t:')?t.split('.')[0]:t
 function renderMixer(S=$('strips')){if(dragging)return;const sx=S.scrollLeft;S.innerHTML='';
 const strip=(name,colour,o)=>{const s=el('div','strip'+(o.sel?' sel':''));const nm=el('div','nm',name);nm.style.setProperty('--c',colour);if(o.t)nm.onclick=()=>selectTrack(o.t.id);const mid=el('div','mid');s.append(nm,mid);
 if(o.t){const r=el('div','sl');r.style.width='100%';const b=el('button','n',instName(o.t));b.title='Instrument wechseln';b.onclick=()=>changeInst(o.t);r.append(b,viewBtn(o.t,'Ansicht von '+instName(o.t)+' öffnen'));const os=outSelect(o.t);os.className='out';const w=el('div','inout');w.append(r,os);mid.append(w)}else mid.append(el('div'));
-mid.append(slotList(o.target,1));
-if(o.sends){const r=el('div','knobs');r.style.justifyContent='center';o.sends.forEach(x=>r.append(x));const w=el('div','sendBox');w.append(r,sendList(o.t));mid.append(w)}else mid.append(el('div'));
-if(o.pan)mid.append(o.pan);else mid.append(el('div'));
+if(!(S.id==='dock'&&o.sends))mid.append(slotList(o.target,1));
+if(o.sends){const r=el('div','knobs');r.style.justifyContent='center';o.sends.forEach(x=>r.append(x));const w=el('div','sendBox');if(S.id==='dock')w.append(r,sendList(o.t),slotList(o.target,1));else w.append(r,sendList(o.t));mid.append(w)}else mid.append(el('div'));
+if(o.pan){if(S.id==='dock')mid.querySelector('.sendBox .knobs').append(o.pan);else mid.append(o.pan)}else mid.append(el('div'));
 const fd=el('div','fader');const inp=el('input');inp.type='range';inp.min=0;inp.max=1;inp.step=.001;inp.value=o.vol;const cv=el('canvas');cv.dataset.meter=o.meter;
 const db=el('div','db');const showDb=v=>{const g=v*v*v*2;const d=20*Math.log10(g);db.textContent=g<=0.0001?'-∞':(Math.abs(d)<0.05?'0.0':d.toFixed(1))+' dB'};showDb(o.vol);
 inp.onpointerdown=()=>{dragging=true;cmd('gesture',{},{pull:false})};inp.oninput=()=>{showDb(+inp.value);o.setVol(+inp.value,true)};inp.onchange=()=>{dragging=false;o.setVol(+inp.value,false);setTimeout(pull,80)};
@@ -1020,6 +1029,7 @@ if(P&&(t.p||t.b!==window._lastB)){window._lastB=t.b;const X=bx(t.b),w=L.clientWi
 if(t.p&&follow&&!drag&&(X>w-40||X<0))setScroll(t.b-Math.min(2,20/ppb));else{drawRuler();movePh()}if(tab==='edit')drawEd()}
 if(t.r&&t.p){if(recA==null||t.b<recA)recA=was2&&t.b<was2?(P&&P.loop?P.loopStart:t.b):t.b;if(!drag)drawLanes()}else if(recA!=null){recA=null;drawLanes()}
 {const es=$('impStat'),x=t.imp?'Import läuft …':'';if(es.textContent!==x)es.textContent=x}
+{const k=t.fz?t.fz.id+t.fz.prog:'';if(P&&k!==window._fzK){const id=t.fz?t.fz.id:'';if(id!==window._fzId){window._fzId=id;renderHeads();renderInspector()}window._fzK=k;document.querySelectorAll('.th .slot').forEach(b=>{const x=trackById(b.dataset.t);if(x&&b.textContent!==instLabel(x))b.textContent=instLabel(x)})}}
 drawMeters();
 const au=t.au;if(au){noAudio=!au.dev;const b=$('bAudio'),x=au.dev?String(au.type).replace('Windows Audio','Windows').split(' (')[0]+' · '+au.ms+' ms · CPU '+au.cpu+' %'+(au.drop>0?' · Aussetzer '+au.drop:''):'Audiogerät wählen';b.style.display='';if(b.textContent!==x)b.textContent=x}}
 
