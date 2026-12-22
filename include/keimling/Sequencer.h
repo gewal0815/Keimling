@@ -61,20 +61,49 @@ inline double swingShift(double beat, double swing) {
 }
 }  // namespace seq_detail
 
+// Which stage plays in a bar of the song: the stages follow each other by their
+// lengths from bar 0, so any place in the song always has the same stage.
+struct StagePos { int stage; int bar; };
+inline StagePos stageAtBar(const std::array<int, kNumStages>& lengths, bool loop, int64_t bar) {
+    int64_t total = 0;
+    for (int l : lengths) total += std::max(1, l);
+    int64_t b = std::max<int64_t>(0, bar);
+    if (loop) b %= total;
+    for (int i = 0; i < kNumStages; ++i) {
+        const int64_t l = std::max(1, lengths[size_t(i)]);
+        if (b < l || i == kNumStages - 1) return {i, int(std::min<int64_t>(b, 1 << 20))};
+        b -= l;
+    }
+    return {0, 0};
+}
+
+inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOffset = 0.0f);
+
 // Builds the snapshot for the seed's current stage.
-inline PlaySnapshot buildSnapshot(const Seed& seed) {
+inline PlaySnapshot buildSnapshot(const Seed& seed) { return buildSnapshot(seed, seed.currentStage); }
+
+// The genome the arranger gets in a stage.
+// [ANNAHME] The stage's chordComplexity is blended 50/50 with the complexity gene.
+inline Genome playGenome(const Seed& seed, Stage stage) {
+    Genome g = seed.genomeFor(stage);
+    g[gene::Complexity] = std::clamp(0.5f * (g[gene::Complexity] + seed.stage(stage).chordComplexity), 0.0f, 1.0f);
+    return g;
+}
+
+// densityOffset (-1..1) comes from the performance control and is not saved in the seed.
+inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOffset) {
     using namespace seq_detail;
     PlaySnapshot snap;
-    snap.stage = seed.currentStage;
-    const StageSettings& st = seed.stage(seed.currentStage);
-
-    Genome g = seed.genomeFor(seed.currentStage);
-    // [ANNAHME] The stage's chordComplexity is blended 50/50 with the complexity gene.
-    g[gene::Complexity] = std::clamp(0.5f * (g[gene::Complexity] + st.chordComplexity), 0.0f, 1.0f);
+    snap.stage = stage;
+    const StageSettings& st = seed.stage(stage);
+    const Genome g = playGenome(seed, stage);
 
     ArrangerSettings as;
     as.bars = seed.loopBars;
     as.seed = seed.randomSeed;
+    as.progression = seed.progression;
+    as.fixed = seed.fixedChords;
+    as.stable = seed.stableChords;
     snap.arrangement = Arranger::generate(g, as);
     snap.loopLengthBeats = snap.arrangement.loopLengthBeats();
     snap.beatsPerBar = snap.arrangement.beatsPerBar;
@@ -83,10 +112,10 @@ inline PlaySnapshot buildSnapshot(const Seed& seed) {
     snap.brightness = st.brightness;
 
     // [ANNAHME] Density thins pad chords (whole chord) and arp notes; bass always plays.
-    const double keep = 0.3 + 0.7 * double(st.density);
+    const double keep = 0.3 + 0.7 * double(std::clamp(st.density + densityOffset, 0.0f, 1.0f));
     // [ANNAHME] Stage velocity 0.7 = unchanged, 0 = 40 %, 1 = 125 %.
     const double velScale = 0.4 + 0.85 * double(st.velocity);
-    const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(seed.currentStage) << 56);
+    const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(stage) << 56);
     const double swing = double(st.swing);
     const double loopLen = snap.loopLengthBeats;
 
@@ -95,13 +124,15 @@ inline PlaySnapshot buildSnapshot(const Seed& seed) {
         ++idx;
         if (n.part != Part::Bass) {
             // Pad notes of one chord share a key so they are kept or dropped together.
-            const uint64_t key = n.part == Part::Pad ? uint64_t(std::llround(n.startBeat * 96.0)) + (1ull << 40) : idx;
+            const uint64_t key = n.part == Part::Pad ? uint64_t(std::llround(std::floor(n.startBeat * 2.0 + 1e-6) * 48.0)) + (1ull << 40) : idx;
             if (hash01(thinSeed, key) >= keep) continue;
         }
         int pitch = n.pitch + 12 * st.octaveShift;
         if (n.part == Part::Bass) pitch = std::max(pitch, 24);  // keep bass audible
         if (pitch < 0 || pitch > 127) continue;
-        const double shift = swingShift(n.startBeat, swing);
+        // Strummed pad notes swing together with the first note of their chord.
+        const double grid = n.part == Part::Pad ? std::floor(n.startBeat * 2.0 + 1e-6) * 0.5 : n.startBeat;
+        const double shift = swingShift(grid, swing);
         double start = n.startBeat + shift;
         double len = std::max(0.02, n.lengthBeats - shift);
         if (start >= loopLen) continue;

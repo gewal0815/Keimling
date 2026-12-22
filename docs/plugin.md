@@ -1,38 +1,64 @@
-# Keimling plugin
+# Keimling instrument
 
-The chord engine (`include/keimling`, JUCE-free) drives the 63-gene synth (`plugin/Source`).
+The chord engine (`include/keimling`, JUCE-free) drives the 66-gene synth (`plugin/Source`).
+Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) and
+`Keimling Instrument` (only the instrument, `Source/InstrumentPlugin.cpp`).
 
 ## How it fits together
-- A slot = `keimling::Seed`: 24 harmony genes, 3 stages, loop length, variation seed, and its sound
-  (the `km::Seed` sound seed, stored as JSON in the field `sound`).
-- `buildSnapshot(seed)` turns the current stage into a note list (stage settings applied).
-  The audio thread plays it with `Sequencer`, following the DAW transport or the own clock.
-- Three synth instances with the same sound genome: bass (MIDI ch 1), pad (ch 2), arp (ch 3),
-  mixed with the Bass/Pad/Arpeggio levels. Live notes (MIDI in, on-screen keyboard) play the pad synth.
-- The generated notes also go to the MIDI output.
-- Switching slots stores the current sound in the old slot and loads the new slot's sound.
-- DAW project state keeps all 8 slots with their sounds and the parameters. New instances start with base values.
+- A slot = `keimling::Seed`: 24 harmony genes, 3 stages, loop length, progression, fixed chords, layer sounds,
+  variation seed, and its sound (`km::Seed`, stored as JSON in the field `sound`).
+- `rebuildSlot()` turns a slot into an immutable `LiveSlot`: the notes of all three stages, its sound and the
+  one-finger chords. The audio thread holds all 8, so slot and stage changes are exact and need no message thread.
+- Stage in automatic mode = `stageAtBar(song bar)`. No clock state, so any song position always sounds the same.
+- Four synths: bass, pad, arp and live notes. A silent synth costs nothing.
+- Order of the sound: genes, garden branch, stage brightness (generated layers only), macros.
+- A layer takes its sound from the seed, from a branch of the plant (`layerSounds` = `ast:<branch>:<growth>`,
+  follows the genes live) or from a factory sound (its name).
+- MIDI out: ch 1 bass, 2 pad, 3 arp, 4 one-finger chords.
+
+## On a track of the arrangement
+- `setTrackMode(true)` (never saved): the own loop is silent while the song plays, only incoming notes sound.
+  Channel 1 bass, 2 pad, 3 arpeggio, others the live sound. All of them go to MIDI out. The page's play button
+  previews the loop while the song stands still. No mutation in this mode.
+- `trackNotes(beats, from)` = the notes the own loop would play there, `naturalBeats()` = one full pass.
+- `onChordsEdited` comes once, 150 ms after an edit in the UI came to rest, and only if the notes changed.
+- Notes from the page's keyboard use channel 15, chord previews channel 16.
+
+## Parameters (`Params.h`)
+- The arrangement stores automation **by parameter index: only append, never reorder**.
+- All genes are parameters, linked both ways with the active slot. `Bound::last` is the value both sides agreed on.
+  The timer pulls host changes into the slot; edits, loading, planting and mutation push to the host.
+- While a slot switch is under way `boundSlot_` is -1 and the audio thread takes genes from the `LiveSlot`.
+- Macros, density, transpose and reverb sit on top and never change the seed.
+- Macro assignments are saved in the plugin state, not in the seed.
+
+## Chord engine
+- `ArrangerSettings::stable` (new seeds): chords depend only on the variation seed and the harmony genes, so changing
+  dynamics or bass never re-rolls them. Seeds from file version 1 keep the old coupling until the next new variation.
+- Genes 16 to 23 (rhythm and style) are neutral at 0.5 and then play exactly as before they existed
+  (`testNeutralStyle` holds a fingerprint). Version 1 files get 0.5 there.
+- Fixed chords are stored as bar, half, scale degree and chord type, so they follow the key.
 
 ## UI commands
-The web UI calls `cmd(name, args)`. Sound commands are unchanged (`state`, `setGene`, `plant`, `lib.*`, ...).
-Harmony commands start with `h.`: `h.state`, `h.slot`, `h.stage`, `h.set`, `h.stageSet`, `h.gene`,
-`h.variation`, `h.randomGenes`, `h.reset`, `h.dup`, `h.save`, `h.list`, `h.load`, `h.delete`, `h.play`,
-`h.tempo`, `h.level`. Events to the UI: `state` (sound), `harmony`, `pos` (play position).
+The web UI calls `cmd(name, args)`, implemented in `Commands.cpp`.
+Sound: `state`, `defs`, `branches`, `setGene`, `gestureEnd`, `preset`, `plant`, `lib.*` ...
+Harmony: `h.state`, `h.info`, `h.chords`, `h.notes`, `h.choices`, `h.set`, `h.stageSet`, `h.gene`, `h.fix`, `h.lock`,
+`h.unlock`, `h.reroll`, `h.variation`, `h.layer`, `h.macro`, `h.param`, `h.undo`, `h.factory`, `h.midi`, `h.copyTo` ...
+Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 
 ## Dev tool
 `-DKEIMLING_BUILD_RENDER_TOOL=ON` builds `keimling_render`, which hosts the built VST3 and writes a WAV.
 
+## Confirmed by the owner
+Each slot has its own sound, bass always plays, mutation changes the seed itself.
+
 ## [ANNAHME] guesses to confirm
-- Each slot has its own sound; the sound library stays as a separate library for sounds only.
-- One sound for all three layers (bass, pad, arp), only their levels differ.
-- Stage brightness moves filter 1 of the sound (0.5 = as designed). Stage attack/release are not used
-  any more, the sound's own envelopes decide.
-- Density thins pad chords and arp notes; bass always plays.
+- Stage brightness moves filter 1 of the sound (0.5 = as designed). Stage attack/release are not used.
 - Stage velocity 0.7 = unchanged (range 40 %..125 %).
 - Stage chordComplexity is mixed 50/50 with the complexity gene.
 - Swing delays off-beat 8ths/16ths by up to half a grid step.
-- Mutation: chance per loop that one random harmony gene drifts by up to ±0.12; it changes the seed.
-- Each slot gets its own variation seed at start, so the 8 base slots do not all sound the same.
-- Live notes (MIDI in, keyboard) play with the pad sound.
+- Mutation: chance per loop that one random harmony gene drifts by up to 0.12. Not during an offline bounce.
+- Loading a ready-made Keimling turns the reverb to 30 % if it was off.
+- "Gene würfeln" keeps key and scale.
 - 4/4 only; the DAW's time signature is not read yet.
-- Folder names: `Keimling/Seeds` for Keimlinge, `Keimling/Klaenge` for sounds.
+- The balance of the ready-made Keimlinge was measured, not judged by ear.

@@ -4,32 +4,50 @@ Ein Instrument, bei dem Musik wie eine Pflanze aus einem Samen wächst. Zwei DNA
 
 - **Harmonie-DNA (24 Gene):** Tonart, Skala, Akkorde, Rhythmus, Bass/Pad/Arpeggio. Daraus erzeugt die Akkord-Engine
   einen Loop von 1 bis 128 Takten, nur mit spielbaren Akkorden.
-- **Klang-DNA (63 Gene):** der eingebaute Synthesizer (3 Oszillatoren, 2 Filter, 3 Hüllkurven, 2 LFOs, Effekte).
+- **Klang-DNA (66 Gene):** der eingebaute Synthesizer (3 Oszillatoren, 2 Filter, 3 Hüllkurven, 2 LFOs, Effekte).
 
 Ein **Keimling** (Slot) besteht aus beiden plus 3 Phasen (Keimen, Wachsen, Blühen). Keimling läuft als **VST3**
 (Windows, macOS), **AU** (macOS) und **Standalone-App**.
 
 ## Bedienung
 
-**Ansicht „Akkorde“**
-- 8 Slots unten in der Transportleiste. Jeder neue Start beginnt mit Grundwerten.
-- **Abspielen** startet den eigenen Takt (im Standalone nötig). In der DAW folgt Keimling dem Transport.
-- Loop-Anzeige mit Akkorden und Abspielposition, **Takte (Loop)** von 1 bis 128.
-- **Neue Variation** würfelt eine neue Anordnung mit denselben Genen, **Harmonie-Gene würfeln** setzt alle 24 Gene neu.
-- **Phasen:** Keimen, Wachsen, Blühen. Jede Phase hat eigene Einstellungen (Länge, Dichte, Anschlag, Oktave,
-  Swing, Mutation, Helligkeit, Komplexität) und wechselt automatisch nach ihrer Länge.
-- **Mischung:** Lautstärke von Bass, Pad und Arpeggio im eingebauten Klang.
-- **Speichern / Keimlinge:** Jeder Keimling hat eine **UUID** und wird als `<uuid>.json` gespeichert, mit Harmonie,
-  Phasen und Klang. Laden per Liste oder UUID.
-- **MIDI-Ausgang:** Bass auf Kanal 1, Pad auf 2, Arpeggio auf 3. So kann jedes andere Instrument die Noten spielen.
+**Oben:** Name, ‹ › blättert durch die Vorlagen, **Keimlinge** bzw. **Klänge** öffnet die Bibliothek (Werk und Eigene),
+Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen, UUID und Pitchbend-Bereich.
 
-**Ansicht „Klang“** (Klang-DNA des aktiven Slots)
+**Ansicht „Akkorde“**
+- **Tonart, Skala, Folge** direkt wählen. „Frei“ lässt die DNA die Folge bestimmen, sonst gibt es 12 fertige Folgen (Pop, Jazz, Kanon, Blues ...).
+- **Klick auf einen Akkord** zeigt alle spielbaren Akkorde der Tonart, oben die, die am besten zu den Nachbarn passen.
+  Anhören, austauschen, neu würfeln oder festhalten. Festgehaltene Akkorde bleiben bei **Neue Variation** stehen.
+- **Takte** von 1 bis 128. Unter den Akkorden stehen die Noten von Bass, Pad und Arpeggio.
+- **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.
+- **Phasen** Keimen, Wachsen, Blühen mit eigenen Einstellungen. Automatisch folgen sie der Songposition:
+  Ein Takt im Song hat immer dieselbe Phase. Der Punkt zeigt die spielende Phase, der Reiter die bearbeitete.
+- **Harmonie, Bass, Pad, Arpeggio, Ausdruck** sind die 24 Harmonie-Gene als Regler, **DNA** zeigt sie als Strang.
+  Bass, Pad und Arpeggio können eigene Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
+
+**Ansicht „Pflanze“** (öffnet zuerst: Samen, Äste und Klang-DNA des aktiven Slots)
 - **Garten:** Vom Samen nach außen ziehen. Jeder der 7 Äste verändert das Erbgut in eine eigene Richtung.
   Doppelklick oder **Hier pflanzen** macht die Stelle zum neuen Samen.
-- **Erbgut:** 63 Gene in 5 Gruppen. Balken ziehen ändert den Wert, Doppelklick setzt den Grundwert,
+- **Bass, Pad, Arpeggio** sind Punkte im Garten. Auf einen Ast gezogen, klingt die Ebene wie diese Stelle.
+  Die Tabelle daneben zeigt Klang, Tiefe am Ast und Pegel. **Ebenen verteilen** würfelt die Äste.
+- **Akkordzeile:** Klick wechselt einen Akkord, **Neue Variation** würfelt neu.
+- **Erbgut:** 66 Gene in 5 Gruppen. Balken ziehen ändert den Wert, Doppelklick setzt den Grundwert,
   Klick auf das Kürzel sperrt ein Gen gegen Mutation.
-- **Undo/Redo** (3 Stufen, bis 100 einstellbar), **Klang-Bibliothek** für reine Klänge.
-- Klaviatur und MIDI-Eingang spielen live mit dem Pad-Klang.
+
+**Immer sichtbar**
+- **8 Makros:** Jeder Knopf bewegt mehrere Gene. Klick auf den Namen öffnet die Belegung. Dazu Dichte, Transponieren, Hall.
+  Doppelklick setzt zurück, Umschalt zieht feiner.
+- **8 Slots**, Abspielen (eigener Takt) und Tempo. In der DAW folgt Keimling dem Transport.
+- **Tasten: Noten oder Akkorde.** Mit „Akkorde“ spielt eine Taste einen ganzen, passenden Akkord.
+
+**Automation:** Alle Gene, Makros, Slot, Phase, Pegel, Dichte, Transponieren und Hall sind Host-Parameter.
+Bewegungen in der Oberfläche schreibt die DAW mit. Regler wirken auch in klingenden Noten.
+
+**MIDI:** Pitchbend, Modulationsrad (Vibrato), Aftertouch (Helligkeit), Haltepedal.
+MIDI-Ausgang: Bass auf Kanal 1, Pad 2, Arpeggio 3, Tasten-Akkorde 4.
+
+**Zwei Plugins:** `Keimling` ist die ganze App mit Arrangement. `Keimling Instrument` ist nur das Instrument,
+zum Laden in Cubase oder jeder anderen DAW.
 
 ## Arrangement (in Keimling)
 
@@ -38,7 +56,7 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Oben schaltest du 
 **Keimling im Arrangement**
 - Eine **Keimling-Spur** spielt im Takt des Arrangements (Play, Cycle, Tempo). Mehrere Keimling-Spuren sind möglich, oben über die Auswahl umschaltbar.
 - **MIDI-Quelle** (Spur-Menü ⋯): Die Noten einer Keimling-Spur spielen eine andere Spur, zum Beispiel ein **VST3-Instrument** oder einen Synth. Mit Aufnahme landen sie als bearbeitbarer Clip im Arrangement.
-- Die Parameter von Keimling (Ast, Wachstum, Tempo, Slot, Mischung) sind Drehregler im Tab „Instrument“: lernbar und automatisierbar.
+- Die Parameter von Keimling (alle Gene, Makros, Slot, Phase, Mischung) sind Drehregler im Tab „Instrument“: lernbar und automatisierbar.
 
 **Arrangement wie in Cubase**
 - Bis zu **64 Spuren**: Keimling, Synth mit Presets, Drums oder **VST3-Instrument**.
@@ -105,6 +123,8 @@ Fertige Builds liegen nach jedem Push unter **Actions → Build → Artifacts**.
 |---|---|---|
 | Windows | `Keimling.vst3` | `C:\Program Files\Common Files\VST3\` |
 | macOS | `Keimling.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
+| Windows, macOS | `Keimling Instrument.vst3` | wie `Keimling.vst3` |
+| macOS | `Keimling Instrument.component` | `~/Library/Audio/Plug-Ins/Components/` |
 | macOS | `Keimling.component` | `~/Library/Audio/Plug-Ins/Components/` |
 
 Die macOS-Builds sind nur ad-hoc signiert. Vor dem ersten Start einmal im Terminal ausführen:
@@ -121,7 +141,7 @@ Engine und Tests (C++17, ohne Abhängigkeiten):
 Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK, siehe `.github/workflows/build.yml`):
 
     cmake -S . -B build -DKEIMLING_BUILD_PLUGIN=ON -DCMAKE_BUILD_TYPE=Release
-    cmake --build build --config Release --target Keimling_VST3 Keimling_Standalone
+    cmake --build build --config Release --target Keimling_VST3 Keimling_Standalone KeimlingInstrument_VST3
 
 ## Aufbau
 
@@ -132,7 +152,9 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 | `include/keimling/Sequencer.h` | Samen → Notenliste, Loop-Wiedergabe im Echtzeit-Thread |
 | `plugin/Source/Genes.*`, `Synth.*` | Klang-DNA und Klangerzeugung |
 | `plugin/Source/SoundSeed.*` | Klang-Samen, Äste, Undo/Redo, Klang-Bibliothek |
-| `plugin/Source/PluginProcessor.*` | Plugin: Takt, drei Klang-Ebenen, MIDI-Ausgang, Befehle der Oberfläche |
+| `plugin/Source/PluginProcessor.*` | Instrument: Takt, Ebenen, Slots, Parameter |
+| `plugin/Source/Commands.cpp` | Befehle der Oberfläche |
+| `plugin/Source/Params.*`, `Factory.*` | Host-Parameter, Werks-Keimlinge |
 | `plugin/ui/index.html` | Oberfläche (Akkorde + Klang) |
 | `plugin/Source/Presets.*` | 36 Werks-Presets |
 | `plugin/Source/studio/` | App und Arrangement: Projekt, Engine, Effekte, Drums, VST3-Host, Prozessor, Editor (Umschalter Keimling/Arrangement) |

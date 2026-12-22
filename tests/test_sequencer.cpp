@@ -128,7 +128,18 @@ static void testSwing() {
     CHECK(seq_detail::swingShift(1.5, 0.0) == 0.0);
 }
 
+static void testStageFollowsSongPosition() {
+    const std::array<int, kNumStages> len{8, 16, 4};
+    CHECK(stageAtBar(len, true, -3).stage == 0);
+    CHECK(stageAtBar(len, true, 7).stage == 0 && stageAtBar(len, true, 7).bar == 7);
+    CHECK(stageAtBar(len, true, 8).stage == 1 && stageAtBar(len, true, 8).bar == 0);
+    CHECK(stageAtBar(len, true, 24).stage == 2 && stageAtBar(len, true, 27).bar == 3);
+    CHECK(stageAtBar(len, true, 28).stage == 0 && stageAtBar(len, true, 28 * 1000 + 9).stage == 1);
+    CHECK(stageAtBar(len, false, 5000).stage == 2);  // no repeat: stays in bloom
+}
+
 int main() {
+    testStageFollowsSongPosition();
     testSnapshotAppliesStage();
     testLoopPlaysEveryNoteEachLoop();
     testBlockSizeDoesNotMatter();

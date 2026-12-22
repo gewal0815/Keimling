@@ -103,6 +103,98 @@ static void testDeterminism() {
     std::printf("fingerprint(strain rng 99, seed 42, 32 bars) = %016llx\n", (unsigned long long)h);
 }
 
+static size_t countDifferentChords(const Arrangement& a, const Arrangement& b) {
+    size_t d = 0;
+    for (size_t i = 0; i < std::min(a.chords.size(), b.chords.size()); ++i) d += a.chords[i].chord.name() != b.chords[i].chord.name();
+    return d;
+}
+
+// Neutral style genes (0.5) must play exactly like the engine did before they existed.
+static void testNeutralStyle() {
+    Rng r(7);
+    uint64_t h = 1469598103934665603ull;
+    for (int k = 0; k < 200; ++k) {
+        Genome g = randomGenome(r);
+        for (size_t i = 16; i < 24; ++i) g[i] = 0.5f;
+        ArrangerSettings s;
+        s.bars = 1 + k % 24;
+        s.seed = uint64_t(k);
+        for (auto& n : Arranger::generate(g, s).notes) {
+            h ^= uint64_t(n.pitch * 131 + n.velocity) + uint64_t(n.startBeat * 1000) * 7u + uint64_t(n.lengthBeats * 1000 + 0.5) * 31u;
+            h *= 1099511628211ull;
+        }
+    }
+    CHECK(h == 0x8203263ed1868cbeull, "neutral style changed: %016llx", static_cast<unsigned long long>(h));
+}
+
+// Stable mode: genes that shape the playing never touch the chords.
+static void testStableChords() {
+    Rng r(5);
+    for (int k = 0; k < 60; ++k) {
+        Genome g = randomGenome(r);
+        ArrangerSettings s;
+        s.bars = 16;
+        s.seed = uint64_t(k);
+        s.stable = true;
+        const auto a = Arranger::generate(g, s);
+        for (int i : {int(gene::BassActivity), int(gene::PadPresence), int(gene::ArpPresence), int(gene::ArpRate),
+                      int(gene::Velocity), int(gene::Humanise), int(gene::EnergyCurve), int(gene::PadRhythm),
+                      int(gene::Strum), int(gene::BassStyle), int(gene::ArpGate), int(gene::BassOctave)}) {
+            Genome g2 = g;
+            g2[size_t(i)] = float(r.uniform());
+            CHECK(countDifferentChords(a, Arranger::generate(g2, s)) == 0, "gene %d re-rolled the chords", i);
+        }
+        s.seed += 1000;
+        CHECK(countDifferentChords(a, Arranger::generate(g, s)) > 0, "a new seed changes the chords");
+    }
+}
+
+static void testFixedAndProgressions() {
+    Rng r(11);
+    for (int k = 0; k < 200; ++k) {
+        Genome g = randomGenome(r);
+        ArrangerSettings s;
+        s.bars = 8;
+        s.seed = uint64_t(k);
+        s.stable = true;
+        const auto choices = Arranger::choices(g);
+        CHECK(!choices.empty(), "there are choices");
+        const auto& want = choices[size_t(r.range(0, int(choices.size()) - 1))];
+        const auto before = Arranger::generate(g, s);
+        s.fixed = {{3, 0, want.degree, want.typeIndex}};
+        const auto a = Arranger::generate(g, s);
+        const size_t at = a.chords.size() == 16 ? 6 : 3;
+        CHECK(a.chords[at].chord.name() == want.name(), "fixed chord %s, got %s", want.name().c_str(), a.chords[at].chord.name().c_str());
+        CHECK(isPlayable(a.chords[at].chord.notes, s.rules), "fixed chord is playable");
+        // Neighbours may re-voice, but at most a few change type to stay playable.
+        size_t other = 0;
+        for (size_t i = 0; i < a.chords.size(); ++i) other += i != at && a.chords[i].chord.degree != before.chords[i].chord.degree;
+        CHECK(other <= 1, "fixing one chord changed %zu others", other);
+        for (auto& c : a.chords) CHECK(chordFitsKey(c.chord.rootPc, chordTypes()[size_t(c.chord.typeIndex)], a.keyPc, a.scale), "in key");
+        s.seed += 5000;
+        CHECK(Arranger::generate(g, s).chords[at].chord.name() == want.name(), "fixed chord survives a new variation");
+
+        // Progressions: the degrees are the ones asked for (when the key offers them).
+        s.fixed.clear();
+        g[gene::Cadence] = 0.5f;
+        g[gene::Scale] = 0.0f;
+        s.progression = progressionIndex("pop");
+        const auto p = Arranger::generate(g, s);
+        const int deg[4] = {0, 4, 5, 3};
+        size_t off = 0;
+        for (size_t i = 0; i < p.chords.size(); ++i) off += p.chords[i].chord.degree != deg[i % 4];
+        CHECK(off <= 1, "progression kept (%zu of %zu differ)", off, p.chords.size());
+
+        // One-finger chords: all 12 keys give a playable chord in the key.
+        const auto kb = Arranger::keyboardChords(g);
+        for (const auto& c : kb) {
+            CHECK(isPlayable(c.notes, PlayabilityRules{}), "keyboard chord playable");
+            CHECK(chordFitsKey(c.rootPc, chordTypes()[size_t(c.typeIndex)], p.keyPc, p.scale), "keyboard chord in key");
+        }
+        CHECK(kb[size_t(p.keyPc)].rootPc == p.keyPc, "the key note plays the tonic");
+    }
+}
+
 static void printExample() {
     Genome g{};
     for (int i = 0; i < kNumGenes; ++i) g[size_t(i)] = float((i * 37) % 24) / 23.0f;
@@ -118,6 +210,9 @@ static void printExample() {
 int main() {
     testGeneratorRulesOut();
     testArrangements();
+    testNeutralStyle();
+    testStableChords();
+    testFixedAndProgressions();
     testDeterminism();
     printExample();
     if (failures) { std::printf("%d failures\n", failures); return 1; }

@@ -19,8 +19,10 @@ FetchContent_MakeAvailable(JUCE)
 
 if(APPLE)
   set(KEIMLING_FORMATS VST3 AU Standalone)
+  set(KEIMLING_INSTRUMENT_FORMATS VST3 AU)
 else()
   set(KEIMLING_FORMATS VST3 Standalone)
+  set(KEIMLING_INSTRUMENT_FORMATS VST3)
 endif()
 
 # Eine App: Keimling (Akkord-Engine + Klang-DNA) und das Arrangement (bis 64 Spuren,
@@ -52,7 +54,9 @@ juce_add_binary_data(KeimlingUI SOURCES ui/index.html ui/studio.html)
 
 # Klang (Gene, Synth, Presets) und Keimling-Instrument
 set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Presets.cpp)
-set(KEIMLING_CORE ${KEIMLING_SOUND} Source/PluginProcessor.cpp
+set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
+  Source/PluginProcessor.cpp Source/Commands.cpp)
+set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
   Source/studio/Engine.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp)
 set(KEIMLING_DEFS
@@ -83,6 +87,39 @@ target_link_libraries(Keimling
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
+# Nur das Instrument als eigenes Plugin: in jeder DAW (auch im eigenen Arrangement)
+# als VST3/AU ladbar, alle Gene und Makros sind Parameter des Hosts.
+juce_add_plugin(KeimlingInstrument
+  VERSION ${PROJECT_VERSION}
+  COMPANY_NAME "Keimling"
+  COMPANY_WEBSITE "https://github.com/gewal0815/keimling"
+  PRODUCT_NAME "Keimling Instrument"
+  BUNDLE_ID "de.keimling.instrument.solo"
+  PLUGIN_MANUFACTURER_CODE Kmlg
+  PLUGIN_CODE Kml2
+  DESCRIPTION "DNA-driven chords and sounds"
+  FORMATS ${KEIMLING_INSTRUMENT_FORMATS}
+  IS_SYNTH TRUE
+  NEEDS_MIDI_INPUT TRUE
+  NEEDS_MIDI_OUTPUT TRUE
+  IS_MIDI_EFFECT FALSE
+  EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Instrument Synth Generator
+  AU_MAIN_TYPE kAudioUnitType_MusicDevice
+  NEEDS_WEB_BROWSER TRUE
+  NEEDS_WEBVIEW2 TRUE)
+target_sources(KeimlingInstrument PRIVATE ${KEIMLING_INSTRUMENT} Source/PluginEditor.cpp Source/InstrumentPlugin.cpp)
+target_include_directories(KeimlingInstrument PRIVATE Source)
+target_compile_definitions(KeimlingInstrument PUBLIC
+  JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_WEB_BROWSER=1)
+if(MSVC)
+  target_compile_options(KeimlingInstrument PRIVATE /utf-8)
+endif()
+target_link_libraries(KeimlingInstrument
+  PRIVATE KeimlingUI keimling::seed juce::juce_audio_utils juce::juce_gui_extra
+  PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
 # Sound engine test without UI (synth, branches, undo/redo, sound library).
 option(KEIMLING_SOUND_TESTS "Build the sound engine test" ON)
 if(KEIMLING_SOUND_TESTS)
@@ -94,6 +131,19 @@ if(KEIMLING_SOUND_TESTS)
     target_compile_options(KeimlingTests PRIVATE /utf-8)
   endif()
   target_link_libraries(KeimlingTests PRIVATE juce::juce_core juce::juce_recommended_config_flags)
+endif()
+
+# Test des Keimling-Instruments: Parameter und Automation, Slots, Phasen, Akkorde, Undo, Zustand
+option(KEIMLING_INSTRUMENT_TESTS "Build the instrument test" ON)
+if(KEIMLING_INSTRUMENT_TESTS)
+  juce_add_console_app(InstrumentTests PRODUCT_NAME "InstrumentTests")
+  target_sources(InstrumentTests PRIVATE ${KEIMLING_INSTRUMENT} tests/InstrumentTest.cpp)
+  target_include_directories(InstrumentTests PRIVATE Source)
+  target_compile_definitions(InstrumentTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+  if(MSVC)
+    target_compile_options(InstrumentTests PRIVATE /utf-8)
+  endif()
+  target_link_libraries(InstrumentTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
 
 # Dev tool: renders a demo WAV through the built VST3 (no DAW needed).

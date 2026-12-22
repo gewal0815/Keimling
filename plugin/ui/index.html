@@ -5,195 +5,233 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Keimling</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1610;--bg2:#12221a;--bg3:#1b3025;--line:#2a4334;--ink:#e6f0e8;--mut:#9db3a4;--moss:#7ccf8a;--acc:#ff7a59}
+:root{color-scheme:dark;--bg:#0b1610;--bg2:#12221a;--bg3:#1b3025;--line:#2a4334;--ink:#e6f0e8;--mut:#9db3a4;--moss:#7ccf8a;--acc:#ff7a59;--c0:#ffb35c;--c1:#7ccf8a;--c2:#7fb8ff;--mono:ui-monospace,Consolas,monospace}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;overflow:hidden;user-select:none;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
-button,select,input,textarea{font:inherit;color:var(--ink);background:var(--bg3);border:1px solid var(--line);border-radius:10px}
-button,select,input{min-height:36px;padding:0 12px}
-button{cursor:pointer}button:hover{background:#244131}button:disabled{opacity:.4;cursor:default}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,-apple-system,sans-serif;overflow:hidden;user-select:none;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto}
+button,select,input,textarea{font:inherit;color:var(--ink);background:var(--bg3);border:1px solid var(--line);border-radius:8px}
+button,select,input{min-height:32px;padding:0 11px}
+select{padding-right:6px;max-width:100%;text-overflow:ellipsis}
+button{cursor:pointer;white-space:nowrap}button:hover{background:#244131}button:disabled{opacity:.4;cursor:default}
 button.pri{background:var(--acc);border-color:var(--acc);color:#220e07;font-weight:600}
+button.pri:hover{background:#ff9173}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-header{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 14px;background:var(--bg2);border-bottom:1px solid var(--line)}
-header b{font-size:20px;letter-spacing:.2px;margin-right:6px}
-#name{width:200px;font-weight:600}
-#uuid{font:13px ui-monospace,Consolas,monospace;color:var(--mut);background:none;border:1px dashed var(--line)}
-#dirty{color:var(--acc);font-size:13px}
-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:14px;padding:14px;min-height:0}
-#garden{position:relative;background:radial-gradient(circle at 50% 50%,#1a3829 0,#0f1f17 45%,#0b1610 72%);border-radius:18px;overflow:hidden;touch-action:none;cursor:crosshair;min-height:0}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.sp{flex:1}
+.note{font-size:13px;color:var(--mut)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
+.seg button{border:0;border-radius:0;background:var(--bg3);min-height:30px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--moss);color:#0b1610;font-weight:600}
+header{display:flex;gap:8px;align-items:center;padding:8px 14px;background:var(--bg2);border-bottom:1px solid var(--line)}
+header button,header .seg{flex:none}
+header b{flex:none;font-size:18px;margin-right:2px}
+#nm{flex:0 1 220px;font-weight:600}
+#dirty{color:var(--acc);width:10px;text-align:center}
+.ic{padding:0;width:34px;font-size:16px;flex:none}
+main{padding:12px 14px 0;min-height:0;display:grid}
+.card{background:var(--bg2);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:9px;min-height:0}
+.vw{display:none;min-height:0;gap:12px}
+body.akk #vA{display:grid;grid-template-rows:minmax(0,1.05fr) minmax(0,1fr)}
+body.plt #vS{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+.side{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:12px;min-height:0}
+/* Ebenen auf den Ästen */
+.ly{display:grid;grid-template-columns:22px 62px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:13px;min-height:30px}
+.ly select{min-height:28px}
+.ly.h{min-height:0;color:var(--mut);font-size:12px}
+.bdg{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#0b1610;font-weight:700;font-size:12px}
+.strip{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+#mini{position:relative;flex:1;height:50px;overflow-x:auto;overflow-y:hidden;border-radius:10px;background:#0f1f17;scrollbar-width:none}
+#mini>div{position:relative;height:50px}
+#trk{color:var(--c0);font-size:13px}#trk:empty{display:none}
+/* Akkordspur */
+.fld{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut)}
+.fld select,.fld input{color:var(--ink);font-size:14px}
+#lane{position:relative;flex:1;min-height:0;overflow-x:auto;overflow-y:hidden;border-radius:10px;background:#0f1f17;scrollbar-color:var(--line) transparent}
+#tiles{position:relative;height:54px}
+.tile{position:absolute;top:0;height:50px;padding:0 8px;border:1px solid #3c7a50;background:#2b5f3e;border-radius:8px;text-align:left;overflow:hidden;font-size:15px;font-weight:600;line-height:1.15;display:flex;flex-direction:column;justify-content:center}
+.tile:hover{background:#367249}
+.tile small{font-size:11px;font-weight:400;color:#b9d6c1}
+.tile.fix{background:#5b4420;border-color:#c98f3f}.tile.fix small{color:#efd3a6}
+.tile.play{outline:2px solid var(--acc);outline-offset:-2px}
+.tile.sel{box-shadow:0 0 0 2px var(--ink) inset}
+.tile.thin{padding:0 3px;font-size:12px}
+#roll{position:absolute;left:0;top:54px;display:block;pointer-events:none}
+.low{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:12px;min-height:0}
+.scr{padding-right:12px;overflow:auto;min-height:0;scrollbar-color:var(--line) transparent}
+.sl{display:grid;grid-template-columns:128px minmax(0,1fr) 96px;gap:10px;align-items:center;font-size:13px;min-height:30px}
+.sl>span:last-child{text-align:right;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sl.ch{grid-template-columns:128px minmax(0,1fr)}
+.sl.ch select{min-height:28px}
+input[type=range]{min-height:20px;padding:0;width:100%;accent-color:var(--moss);background:none;border:0}
+label.ck{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--mut)}
+input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--moss)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--acc);margin-left:6px;visibility:hidden}
+.seg .live .dot{visibility:visible}
+#hgc{width:100%;height:100%;display:block;touch-action:none;cursor:ns-resize}
+/* Klang */
+#garden{position:relative;background:radial-gradient(circle at 50% 50%,#1a3829 0,#0f1f17 45%,#0b1610 72%);border-radius:14px;overflow:hidden;touch-action:none;cursor:crosshair;min-height:0}
 #gc{width:100%;height:100%;display:block}
 #ghint{position:absolute;left:14px;right:14px;bottom:10px;font-size:13px;color:var(--mut);pointer-events:none;text-shadow:0 1px 4px #000}
-.panel{background:var(--bg2);border-radius:18px;padding:14px;display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;gap:10px;min-height:0}
-.tabs{display:flex;gap:6px;flex-wrap:wrap}
-.tabs button.on{border-color:var(--moss);color:var(--moss)}
-#gene{font-size:14px;min-height:21px}
-#gene span{color:var(--mut)}
-#dnaBox{position:relative;min-height:160px}
+#gene{min-height:20px}#gene span{color:var(--mut)}
+#dnaBox{position:relative;flex:1;min-height:120px}
 #dna{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:ns-resize}
-.note{font-size:13px;color:var(--mut)}
-footer{padding:0 14px 12px}
-.kctl{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--mut);margin:6px 0}
-#kb{position:relative;height:96px;display:flex;touch-action:none}
-#kb .w{flex:1;background:#e9f1ea;border:1px solid #0b1610;border-radius:0 0 8px 8px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;font-size:12px;color:#3b5244}
-#kb .b{position:absolute;top:0;height:60%;background:#132219;border-radius:0 0 6px 6px;z-index:1}
-#kb .on{background:var(--acc)!important}
-#lib{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:9}
-#lib.open{display:grid}
-#hlib{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:9}
-#hlib.open{display:grid}
-#libBox{width:min(760px,94vw);max-height:90vh;overflow:auto;background:var(--bg2);border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:12px}
-#libBox h2{margin:0;font-size:20px}
-#libList{display:grid;gap:6px;max-height:300px;overflow:auto}
-.it{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;background:var(--bg3);border-radius:10px;padding:6px 10px}
-.it small{display:block;font:12px ui-monospace,Consolas,monospace;color:var(--mut)}
-.it.cur{outline:1px solid var(--moss)}
-textarea{width:100%;height:110px;padding:8px;font:12px ui-monospace,Consolas,monospace;user-select:text}
-#toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:var(--moss);color:#0b1610;padding:8px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
-#toast.show{opacity:1}
-/* ---------- Akkorde ---------- */
-.mode{display:flex;gap:4px;margin-right:6px}
-.mode button.on{background:var(--moss);border-color:var(--moss);color:#0b1610;font-weight:600}
-body.akk #garden,body.akk .panel.snd,body.akk header>*:not(b):not(.mode){display:none}
-#harm{display:none}
-body.akk #harm{display:contents}
-.card{background:var(--bg2);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
-.card h3{margin:0;font-size:15px;color:var(--mut);font-weight:600}
-#loopc{width:100%;height:120px;display:block;border-radius:12px;background:#0f1f17}
-#hgc{width:100%;height:100%;min-height:150px;display:block;touch-action:none;cursor:ns-resize}
-.sl{display:grid;grid-template-columns:118px minmax(0,1fr) 58px;gap:8px;align-items:center;font-size:13px}
-.sl span:last-child{text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
-input[type=range]{min-height:24px;padding:0;accent-color:var(--moss);background:none;border:0}
-.stg button.on,.slots button.on{border-color:var(--moss);color:var(--moss);font-weight:600}
-.slots button{min-width:38px;padding:0 8px}
-.mix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.mix .sl{grid-template-columns:auto minmax(0,1fr) 38px}
-#hset .sl{min-height:26px}
-.row.note label{display:inline-flex;gap:6px;align-items:center}
-.row.note input[type=checkbox]{min-height:0;width:16px;height:16px}
-#transport{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mut);margin:6px 0 8px}
+/* Drehregler */
+#knobs{display:flex;gap:4px;padding:8px 14px 4px;justify-content:space-between}
+.kn{flex:1 1 0;max-width:104px;display:grid;justify-items:center;gap:1px;font-size:12px;position:relative}
+.kn svg{width:44px;height:44px;cursor:ns-resize;touch-action:none;border-radius:50%}
+.kn .nm{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;min-height:20px;padding:0 4px;font-size:12px;color:var(--ink)}
+.kn button.nm:hover{background:var(--bg3)}
+.kn .vl{color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px}
+.kn+.kn.brk{border-left:1px solid var(--line)}
+/* Fuß */
+footer{padding:2px 14px 10px}
+#transport{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:13px;color:var(--mut);margin:4px 0 8px}
+#playb{min-width:112px}
 #playb.on{background:var(--moss);border-color:var(--moss);color:#0b1610;font-weight:600}
-#tchord{color:var(--ink);font-weight:600;min-width:70px}
-#mini{width:220px;height:26px;border-radius:6px;background:#0f1f17}
+#now{color:var(--ink);min-width:150px}
+#now b{font-size:15px;margin-right:6px}
+#kb{position:relative;height:72px;display:flex;touch-action:none}
+#kb .w{flex:1;background:#e9f1ea;border:1px solid #0b1610;border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:3px;font-size:11px;color:#3b5244;white-space:nowrap}
+#kb .b{position:absolute;top:0;height:60%;background:#132219;border-radius:0 0 5px 5px;z-index:1}
+#kb .on{background:var(--acc)!important}
+/* Fenster */
+.dlg{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:9}
+.dlg.open{display:grid}
+.box{width:min(820px,94vw);height:min(620px,90vh);background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.box h2{margin:0;font-size:18px}
+.lst{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;align-content:start;scrollbar-color:var(--line) transparent}
+.lst.one{grid-template-columns:1fr}
+.it{display:flex;gap:6px;align-items:center;background:var(--bg3);border-radius:8px;padding:6px 6px 6px 12px;min-height:46px;cursor:pointer;border:1px solid transparent;text-align:left}
+.it:hover{border-color:var(--moss)}
+.it.cur{border-color:var(--moss)}
+.it div{flex:1}
+.it b{display:block;font-weight:600}
+.it small{display:block;font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pop{position:fixed;z-index:8;background:#17291f;border:1px solid var(--moss);border-radius:12px;padding:12px;width:430px;max-width:94vw;max-height:64vh;overflow:auto;display:none;flex-direction:column;gap:9px;box-shadow:0 12px 40px #000a;scrollbar-color:var(--line) transparent}
+#pop.open{display:flex}
+#pop h3{margin:0;font-size:15px}
+.cg{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:5px}
+.cg button{padding:0 4px;font-size:13px}
+.cg button.cur{border-color:var(--moss);color:var(--moss);font-weight:600}
+#menu button{justify-content:flex-start;text-align:left;width:100%}
+textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:text}
+#toast{position:fixed;left:50%;top:56px;transform:translateX(-50%);background:var(--moss);color:#0b1610;padding:8px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
+#toast.show{opacity:1}
+#err{position:fixed;left:8px;top:8px;right:8px;background:#5a1d12;color:#fff;font:12px monospace;padding:6px;border-radius:8px;display:none;z-index:20;white-space:pre-wrap}
+@media(max-width:1000px){.opt,header b,#ol,#laneinfo+.sp~span{display:none!important}#transport{flex-wrap:nowrap;gap:6px 8px;white-space:nowrap}#now{min-width:0;overflow:hidden;text-overflow:ellipsis}#playb{min-width:0}#slots button{padding:0 7px!important}#scale{width:112px}#prog{width:130px!important}#gtabs button,#stages button{padding:0 8px;font-size:13px}#stages .dot{margin-left:3px}.low{gap:8px}.sl{grid-template-columns:104px minmax(0,1fr) 78px}.sl.ch{grid-template-columns:104px minmax(0,1fr)}}
+@media(max-width:1000px){#tabs button,#vS .card .row button{padding:0 7px;font-size:13px}#vS .card .row{flex-wrap:nowrap;gap:5px}#gene{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ly{gap:6px}}
+@media(max-height:700px){#kb{display:none}#transport{margin-bottom:0}#tiles{height:46px}#tiles .tile{height:44px}main{padding-top:8px}.card{padding:9px;gap:6px}#vS .note.tip{display:none}#mini,#mini>div{height:44px}#mini .tile{height:40px}.kn svg{width:36px;height:36px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
-<body>
+<body class="plt">
 <header>
 <b>Keimling</b>
-<span class="mode" id="mode"><button data-m="akk" class="on">Akkorde</button><button data-m="snd">Klang</button></span>
-<input id="name" aria-label="Name des Samens" spellcheck="false">
-<button id="uuid" title="UUID kopieren">–</button>
-<span id="dirty"></span>
-<span class="row">
-<button id="new">Neu</button>
-<button id="save" class="pri">Speichern</button>
-<button id="saveas">Als neu speichern</button>
-<button id="libbtn">Klang-Bibliothek</button>
-</span>
-<span class="row">
-<button id="undo">Undo</button>
-<button id="redo">Redo</button>
-<label class="note">Stufen <input id="cap" type="number" min="3" max="100" style="width:68px"></label>
-</span>
-<button id="rand">Zufallsklang</button>
+<span class="seg" id="mode"><button data-m="plt" class="on">Pflanze</button><button data-m="akk">Akkorde</button></span>
+<input id="nm" spellcheck="false" aria-label="Name"><span id="dirty"></span>
+<span class="row" style="flex-wrap:nowrap"><button class="ic" id="prev" title="Voriger">‹</button><button id="browse">Keimlinge</button><button class="ic" id="next" title="Nächster">›</button></span>
+<button id="save" class="pri" title="Speichert den Keimling mit Akkorden, Phasen und Klang">Speichern</button>
+<span class="sp"></span>
+<button class="ic" id="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button><button class="ic" id="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button>
+<button id="more">Mehr</button>
 </header>
 <main>
-<div id="garden"><canvas id="gc"></canvas><div id="ghint"></div></div>
-<section class="panel snd">
-<div class="tabs" id="tabs"></div>
-<div id="gene"></div>
-<div class="note">Basenpaare hoch- oder runterziehen. Doppelklick setzt ein Gen auf den Grundwert, Klick auf das Kürzel sperrt es gegen Mutation.</div>
-<div id="dnaBox"><canvas id="dna"></canvas></div>
+<div class="vw" id="vA">
+<section class="card">
 <div class="row">
-<button class="pri" id="plant">Hier pflanzen</button>
-<button id="regrow">Neue Äste</button>
-<button id="resetAll">Alles auf Grundwert</button>
+<label class="fld">Tonart <select id="key"></select></label>
+<select id="scale" aria-label="Skala"></select>
+<label class="fld">Folge <select id="prog" style="width:190px"></select></label>
+<label class="fld">Takte <input id="bars" type="number" min="1" max="128" style="width:66px"></label>
+<span class="seg opt" id="barq"><button data-v="4">4</button><button data-v="8">8</button><button data-v="16">16</button><button data-v="32">32</button></span>
+<span class="sp"></span>
+<button id="var" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button>
+<button id="lockall">Alle festhalten</button>
 </div>
+<div id="lane"><div id="tiles"></div><canvas id="roll"></canvas></div>
+<div class="row note" style="gap:4px 14px"><span id="laneinfo"></span><span class="sp"></span><button id="midi" style="min-height:26px;font-size:13px" title="Schreibt einen Durchlauf als MIDI-Datei mit je einer Spur für Bass, Pad und Arpeggio">MIDI-Datei</button><span><i style="color:var(--c0)">■</i> Bass</span><span><i style="color:var(--c1)">■</i> Pad</span><span><i style="color:var(--c2)">■</i> Arpeggio</span></div>
 </section>
-<div id="harm">
+<div class="low">
 <section class="card">
-<div class="row"><input id="hname" aria-label="Name des Keimlings" spellcheck="false" style="flex:1 1 160px;font-weight:600"><input id="hstrain" aria-label="Sorte" placeholder="Sorte" spellcheck="false" style="width:130px"><button id="huuid" title="UUID kopieren" style="font:12px ui-monospace,Consolas,monospace;color:var(--mut)">–</button></div>
-<div class="row"><button id="hsave" class="pri">Speichern</button><button id="hdup">Als Kopie</button><button id="hlibbtn">Keimlinge</button><button id="hreset">Basiswerte</button></div>
-<div class="row" style="justify-content:space-between"><h3 id="hkey">Loop</h3><span class="note" id="hinfo"></span></div>
-<canvas id="loopc"></canvas>
-<div class="sl"><span>Takte (Loop)</span><input id="hbars" type="range" min="1" max="128" step="1"><span id="hbarsv"></span></div>
-<div class="row"><button id="hvar">Neue Variation</button><button id="hrg">Harmonie-Gene würfeln</button></div>
-<h3>Phase</h3>
-<div class="row stg" id="hstages"></div>
-<div class="row note"><label><input type="checkbox" id="hauto"> Phasen automatisch</label><label><input type="checkbox" id="hloopst"> Phasen wiederholen</label><span id="hbar"></span></div>
-<h3>Mischung</h3>
-<div id="hlevels" class="mix"></div>
+<div class="row"><span class="seg" id="stages"></span><span class="sp"></span><label class="ck" title="Die Phasen folgen der Songposition: jeder Takt im Song hat immer dieselbe Phase."><input type="checkbox" id="auto"> Phasen wechseln automatisch</label></div>
+<div class="scr" id="stset"></div>
 </section>
 <section class="card">
-<h3 id="hstitle">Einstellungen der Phase</h3>
-<div id="hset"></div>
-<h3>Harmonie-Gene (24 Werte, steuern Tonart, Akkorde und Rhythmus)</h3>
-<div id="hgene" class="note" style="min-height:20px"></div>
-<div style="position:relative;flex:1 1 170px;min-height:170px"><canvas id="hgc" style="position:absolute;inset:0"></canvas></div>
+<div class="row"><span class="seg" id="gtabs"></span><span class="sp"></span><button id="rnd" class="opt" title="Würfelt alle Harmonie-Gene, die Tonart bleibt">Gene würfeln</button></div>
+<div class="scr" id="gset" style="flex:1"></div>
 </section>
+</div>
+</div>
+<div class="vw" id="vS">
+<div id="garden"><canvas id="gc"></canvas><div id="ghint"></div></div>
+<div class="side"><section class="card">
+<div class="row" style="flex-wrap:nowrap"><div class="seg" id="tabs" style="flex:0 1 auto"></div><span class="sp"></span><button id="sbrowse" title="Fertige und eigene Klänge für den Samen">Klänge</button></div>
+<div id="gene"></div>
+<div id="dnaBox"><canvas id="dna"></canvas></div>
+<div class="note tip">Basenpaar ziehen ändert das Gen, Doppelklick setzt den Grundwert, Klick auf das Kürzel sperrt es gegen Mutation.</div>
+<div class="row"><button class="pri" id="plant">Hier pflanzen</button><button id="regrow">Neue Äste</button><button id="rand">Zufallsklang</button><button id="resetAll">Alles auf Grundwert</button></div>
+</section>
+<section class="card" style="gap:5px"><div id="layers"></div></section></div>
+<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button></div>
 </div>
 </main>
+<div id="knobs"></div>
 <footer>
 <div id="transport">
-<button id="playb" title="Spielt ohne DAW (im Standalone nötig). In der DAW folgt Keimling dem Transport.">▶ Abspielen</button>
-<label>Tempo <input id="tempo" type="number" min="40" max="240" step="1" style="width:76px"></label>
-<span class="row slots" id="hslots"></span>
-<span id="tstage"></span>
-<span id="tchord">–</span>
-<canvas id="mini"></canvas>
-</div>
-<div class="kctl">
-<span class="row"><button id="od" aria-label="Oktave tiefer">−</button><span id="ol">Oktave 4</span><button id="ou" aria-label="Oktave höher">+</button></span>
-<span>Tasten A W S E D F T G Z H U J K spielen, Y/X wechselt die Oktave</span>
+<button id="playb" title="Spielt ohne DAW. In der DAW folgt Keimling dem Transport.">▶ Abspielen</button>
+<label class="fld" id="tl">Tempo <input id="tempo" type="number" min="40" max="240" style="width:68px"></label>
+<span id="now"><b>–</b></span><span id="trk"></span>
+<span class="seg" id="slots"></span>
+<span class="sp"></span>
+<span class="fld">Tasten <span class="seg" id="keys"><button data-v="0">Noten</button><button data-v="1" title="Eine Taste spielt einen passenden Akkord der Tonart">Akkorde</button></span></span>
+<span class="fld"><button class="ic" id="od" aria-label="Oktave tiefer">−</button><span id="ol">Oktave 4</span><button class="ic" id="ou" aria-label="Oktave höher">+</button></span>
 </div>
 <div id="kb"></div>
 </footer>
-<div id="lib" role="dialog" aria-label="Samen-Bibliothek">
-<div id="libBox">
-<div class="row" style="justify-content:space-between"><h2>Klang-Bibliothek</h2><button id="libClose">Schließen</button></div>
-<div class="note" id="libFolder"></div>
-<div id="libList"></div>
-<div class="row"><input id="libUuid" placeholder="UUID eingeben" spellcheck="false" style="flex:1 1 300px;font-family:ui-monospace,Consolas,monospace"><button id="libLoad">Per UUID laden</button></div>
-<div class="note">Samen als Text weitergeben: Export zeigt den aktuellen Samen als JSON. Zum Importieren JSON einfügen.</div>
-<textarea id="json" spellcheck="false"></textarea>
-<div class="row"><button id="exp">Exportieren</button><button id="copyJson">Kopieren</button><button id="imp">Importieren</button></div>
-</div>
-</div>
-<div id="hlib" class="dlg" role="dialog" aria-label="Keimlinge">
-<div id="hlibBox" style="width:min(760px,94vw);max-height:90vh;overflow:auto;background:var(--bg2);border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:12px">
-<div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:20px">Gespeicherte Keimlinge</h2><button id="hlibClose">Schließen</button></div>
-<div class="note">Ein Keimling enthält Harmonie-Gene, die 3 Phasen und seinen Klang. Laden ersetzt den aktuellen Slot.</div>
-<div class="note" id="hlibFolder"></div>
-<div id="hlibList" style="display:grid;gap:6px;max-height:340px;overflow:auto"></div>
-<div class="row"><input id="hlibUuid" placeholder="UUID eingeben" spellcheck="false" style="flex:1 1 300px;font-family:ui-monospace,Consolas,monospace"><button id="hlibLoad">Per UUID laden</button></div>
-</div>
-</div>
+<div id="pop" role="dialog"></div>
+<div class="dlg" id="lib" role="dialog" aria-label="Bibliothek"><div class="box">
+<div class="row"><h2 id="lt">Bibliothek</h2><span class="seg" id="lsrc"><button data-v="0">Werk</button><button data-v="1">Eigene</button></span><input id="lq" placeholder="Suchen" style="flex:1 1 140px"><button id="lclose">Schließen</button></div>
+<div class="row" id="lcat"></div>
+<div class="lst" id="llist"></div>
+<div class="row" id="luuid"><input id="uu" placeholder="UUID eingeben" spellcheck="false" style="flex:1 1 260px;font-family:var(--mono)"><button id="uload">Per UUID laden</button></div>
+<div class="note" id="lfolder" style="user-select:text"></div>
+</div></div>
+<div class="dlg" id="js" role="dialog" aria-label="Klang als Text"><div class="box" style="height:auto">
+<div class="row"><h2>Klang als Text</h2><span class="sp"></span><button id="jclose">Schließen</button></div>
+<textarea id="json" spellcheck="false" style="height:260px"></textarea>
+<div class="row"><button id="jcopy">Kopieren</button><button id="jimp">Text importieren</button></div>
+</div></div>
 <div id="toast"></div>
-<div id="err" style="position:fixed;left:8px;top:8px;right:8px;background:#5a1d12;color:#fff;font:12px monospace;padding:6px;border-radius:8px;display:none;z-index:20;white-space:pre-wrap"></div>
+<div id="err"></div>
 <script>
 window.addEventListener("error",e=>{const d=document.getElementById("err");d.style.display="block";d.textContent+="Fehler: "+e.message+" (Zeile "+e.lineno+")\n"});
 {
 const $=id=>document.getElementById(id);
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 /* ---------- Verbindung zum Plugin ---------- */
 let pid=1;const pend=new Map();
 const B=()=>window.__JUCE__&&window.__JUCE__.backend;
 const unpack=x=>{if(typeof x!=='string')return x;try{return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(x),c=>c.charCodeAt(0))))}catch(e){return null}};
-function call(name,args={}){return new Promise(res=>{const b=B();if(!b){res(null);return}const id=pid++;pend.set(id,r=>res(unpack(r)));b.emitEvent('__juce__invoke',{name:'cmd',params:[name,args],resultId:id})})}
-function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),1600)}
+function call(name,args={}){if(SCMD.has(name))last2='s';else if(name.startsWith('h.')&&!HSKIP.has(name))last2='h';return new Promise(res=>{const b=B();if(!b){res(null);return}const id=pid++;pend.set(id,r=>res(unpack(r)));b.emitEvent('__juce__invoke',{name:'cmd',params:[name,args],resultId:id})})}
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),1800)}
+/* Höchstens ein Aufruf je Schlüssel unterwegs, der letzte Wert gewinnt */
+const qs=new Map();
+function tq(key,cmd,args,done){const st=qs.get(key);if(st&&st.busy){st.next=[cmd,args,done];return}
+const s={busy:true,next:null};qs.set(key,s);
+const go=(c,a,d)=>call(c,a).then(r=>{if(s.next){const n=s.next;s.next=null;go(...n)}else{s.busy=false;if(d)d(r)}});go(cmd,args,done)}
+let mode='plt';
+/* Rückgängig gilt für das, was zuletzt geändert wurde: Klang oder Harmonie */
+let last2='h';const SCMD=new Set(['gesture','lock','plant','regrow','random','resetGene','resetAll','new','preset','lib.load','import']),HSKIP=new Set(['h.state','h.chords','h.notes','h.choices','h.info','h.geneText','h.midi','h.reveal','h.param','h.macro','h.save','h.list','h.undo','h.redo','h.dup']);
 
-/* ---------- Zustand ---------- */
+/* ---------- Klang-Zustand ---------- */
 let S=null,brSeed=null,defs=[],group=0,hov=-1,dragging=false,pendingState=null;
-const GROUPS=['Oszillatoren','Filter','Hüllkurven','Modulation','Raum & Ausgang'];
+const GROUPS=['Oszillatoren','Filter','Hüllkurven','Modulation','Raum'];
 const GC=['#7ccf8a','#ffb35c','#ff7a59','#7fb8ff','#c9a6ff'];
 function apply(s){if(!s||typeof s!=='object')return;if(dragging){pendingState=s;return}
 if(S&&s.version!=null&&S.version!=null&&s.version<S.version)return;
 S=Object.assign(S||{},s);if(S.branchSeed!==brSeed){brSeed=S.branchSeed;call('branches').then(r=>{if(r&&r.branchSeed===S.branchSeed)S.branches=r.branches})}ui()}
-function ui(){if(!S)return;if(document.activeElement!==$('name'))$('name').value=S.name||'';
-$('uuid').textContent=S.uuid?S.uuid.slice(0,8)+'…':'–';$('uuid').title='UUID '+(S.uuid||'')+' – klicken zum Kopieren';$('dirty').textContent=S.dirty?'●':'';$('dirty').title=S.dirty?'Ungespeicherte Änderungen':'';
-$('undo').textContent=`Undo (${S.undo||0})`;$('redo').textContent=`Redo (${S.redo||0})`;
-$('undo').disabled=!S.undo;$('redo').disabled=!S.redo;if(document.activeElement!==$('cap'))$('cap').value=S.histCap||3;
-$('plant').disabled=!(S.sel&&S.sel.b>=0);hint();showGene(hov)}
-
+function ui(){if(!S)return;head();$('plant').disabled=!(S.sel&&S.sel.b>=0);hint();showGene(hov)}
 /* ---------- Gene ---------- */
 function mapG(d,v){switch(d.map){case 0:return d.a+(d.b-d.a)*v;case 1:return d.a*Math.pow(d.b/d.a,v);case 2:return d.a+(d.b-d.a)*v*v;case 3:return Math.round(v*(d.b-1))+d.a;case 4:return (v-.5)*2*d.a}return v}
 const WN=['Sinus','Dreieck','Sägezahn','Rechteck'],FT=['Tiefpass','Bandpass','Hochpass'],LF=['Sinus','Dreieck','Sägezahn','Rechteck','Zufall'];
@@ -206,6 +244,7 @@ case'ct':return sg(Math.round(r))+' Cent';
 case'Hz':return r>=1000?(r/1000).toFixed(1)+' kHz':(r<10?r.toFixed(2):Math.round(r))+' Hz';
 case's':return r<1?Math.round(r*1000)+' ms':r.toFixed(2)+' s';
 case'ms':return Math.round(r)+' ms';
+case'slope':return r?'24 dB':'12 dB';
 case'ftyp':return FT[r]||'';case'lfo':return LF[r]||'';
 case'x':return d.key==='o1u'?r+(r===1?' Stimme':' Stimmen'):r.toFixed(2)+' ×';
 default:return Math.round(r*100)+' %'}}
@@ -214,14 +253,14 @@ function patchAt(b,t){if(b<0||!S.branches||!S.branches[b])return S.genes;const k
 const cur=()=>S.sel?patchAt(S.sel.b,S.sel.t):S.genes;
 
 /* ---------- Garten ---------- */
-const gc=$('gc');let cx=0,cy=0,RR=1,grow=1,pulse=0;const ex=new Array(7).fill(.3);
+const gc=$('gc');let cx=0,cy=0,RR=1,grow=1,pulse=0;const ex=new Array(7).fill(.42);
 function fit(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1,w=Math.round(r.width*d),h=Math.round(r.height*d);if(c.width!==w||c.height!==h){c.width=w;c.height=h}const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);return[x,r.width,r.height]}
 const ang=(B,t)=>B.a0+B.curl*t+Math.sin(t*5+B.ph)*.08*t;
 const pt=(B,t)=>{const a=ang(B,t);return[cx+Math.cos(a)*t*RR,cy+Math.sin(a)*t*RR]};
 const col=(p,a=1)=>`hsla(${(p[0]*90+p[22]*170+p[20]*100+p[7]*40)%360},${55+p[23]*35}%,${50+p[33]*18}%,${a})`;
 function drawGarden(){const[x,w,h]=fit(gc);cx=w/2;cy=h/2-8;RR=Math.min(w,h)*.43;x.clearRect(0,0,w,h);if(!S||!S.branches||!defs.length)return;
 for(let k=1;k<=4;k++){x.strokeStyle='rgba(124,207,138,.07)';x.lineWidth=1;x.beginPath();x.arc(cx,cy,RR*k/4,0,7);x.stroke()}
-S.branches.forEach((B,i)=>{const L=Math.max(ex[i],.3)*grow;
+S.branches.forEach((B,i)=>{const L=Math.max(ex[i],.42)*grow;
 x.setLineDash([2,7]);x.strokeStyle='rgba(230,240,232,.1)';x.lineWidth=1;x.beginPath();for(let t=L;t<=1.001;t+=.02){const[a,b]=pt(B,t);t===L?x.moveTo(a,b):x.lineTo(a,b)}x.stroke();x.setLineDash([]);
 x.lineCap='round';const st=30;for(let s=0;s<st;s++){const t0=s/st*L,t1=(s+1)/st*L,[a,b]=pt(B,t0),[c,d]=pt(B,t1);x.lineWidth=7*(1-t0)+1.4;x.strokeStyle=`hsl(${B.hue},45%,${38+t0*25}%)`;x.beginPath();x.moveTo(a,b);x.lineTo(c,d);x.stroke()}
 let k=0;for(let t=.12;t<=L;t+=.11,k++){const p=patchAt(i,t),[a,b]=pt(B,t),an=ang(B,t)+(k%2?1.2:-1.2),sz=5+t*9;x.save();x.translate(a,b);x.rotate(an);x.fillStyle=col(p,.85);x.beginPath();x.ellipse(sz,0,sz,sz*.42,0,0,7);x.fill();x.restore()}
@@ -230,19 +269,29 @@ x.fillStyle='rgba(230,240,232,.55)';x.font='12px system-ui';x.textAlign='center'
 const g=S.genes,r=20+pulse*10,gr=x.createRadialGradient(cx,cy,2,cx,cy,r*1.8);gr.addColorStop(0,col(g));gr.addColorStop(.5,col(g,.45));gr.addColorStop(1,col(g,0));
 x.fillStyle=gr;x.beginPath();x.arc(cx,cy,r*1.8,0,7);x.fill();x.fillStyle='#f4e9c8';x.beginPath();x.ellipse(cx,cy,9,13,.5,0,7);x.fill();
 x.strokeStyle='#ff7a59';x.lineWidth=2.5;x.beginPath();const sb=S.sel?S.sel.b:-1;
-if(sb<0||!S.branches[sb])x.arc(cx,cy,26,0,7);else{const[a,b]=pt(S.branches[sb],S.sel.t);x.arc(a,b,12,0,7)}x.stroke()}
+if(sb<0||!S.branches[sb])x.arc(cx,cy,26,0,7);else{const[a,b]=pt(S.branches[sb],S.sel.t);x.arc(a,b,12,0,7)}x.stroke();
+badges().forEach(q=>{x.fillStyle=NC[q.i];x.strokeStyle='#0b1610';x.lineWidth=2;x.beginPath();x.arc(q.x,q.y,bdrag===q.i?14:11,0,7);x.fill();x.stroke();x.fillStyle='#0b1610';x.font='bold 13px system-ui';x.textBaseline='middle';x.fillText(LN[q.i][0],q.x,q.y+.5);x.textBaseline='alphabetic'})}
+/* Bass, Pad und Arpeggio als Punkte: auf ihrem Ast, sonst rund um den Samen */
+const NC=['#ffb35c','#7ccf8a','#7fb8ff'],LN=['Bass','Pad','Arpeggio'];let bdrag=-1;
+const onAst=n=>{const m=/^ast:(\d):([\d.]+)$/.exec(n||'');return m?{b:m[1]-1,t:+m[2]}:null};
+const astName=(b,t)=>`ast:${b+1}:${Math.max(.07,Math.min(1,t)).toFixed(2)}`;
+function badges(){if(!H||!S||!S.branches)return[];const at=[];return H.layers.map((n,i)=>{const o=onAst(n);if(!o){if(n)return null;const w=(i*120-90)*Math.PI/180;return{i,x:cx+Math.cos(w)*40,y:cy+Math.sin(w)*40}}
+let[x,y]=pt(S.branches[o.b],o.t);while(at.some(q=>Math.hypot(q[0]-x,q[1]-y)<16))x+=20;at.push([x,y]);return{i,x,y}}).filter(Boolean)}
+const setLayer=(i,n)=>{H.layers[i]=n;tq('ly'+i,'h.layer',{i,name:n},r=>{if(bdrag<0)applyH(r)})};
 function pick(e){const r=gc.getBoundingClientRect(),dx=e.clientX-r.left-cx,dy=e.clientY-r.top-cy,t=Math.min(1,Math.hypot(dx,dy)/RR);
 if(t<.07)return{b:-1,t:0};const th=Math.atan2(dy,dx);let bb=0,bd=9;
 (S.branches||[]).forEach((B,i)=>{const d=Math.abs(((th-ang(B,t))%(2*Math.PI)+3*Math.PI)%(2*Math.PI)-Math.PI);if(d<bd){bd=d;bb=i}});return{b:bb,t}}
-function hint(){const s=S&&S.sel;$('ghint').textContent=!s||s.b<0?'Samen ausgewählt. Vom Samen nach außen ziehen, um Mutationen zu hören.':`Ast ${s.b+1} · ${Math.round(s.t*100)} % Wachstum. Doppelklick oder „Hier pflanzen“ macht daraus den neuen Samen.`}
+function hint(){const s=S&&S.sel;if(bdrag>=0){const o=onAst(H.layers[bdrag]);$('ghint').textContent=LN[bdrag]+(o?` wächst auf Ast ${o.b+1} bei ${Math.round(o.t*100)} %`:' spielt den Klang des Samens');return}$('ghint').textContent=!s||s.b<0?'Samen ausgewählt. Vom Samen nach außen ziehen, um Mutationen zu hören. Die Punkte für Bass, Pad und Arpeggio lassen sich auf Äste ziehen.':`Ast ${s.b+1} · ${Math.round(s.t*100)} % Wachstum. Doppelklick oder „Hier pflanzen“ macht daraus den neuen Samen.`}
 let gdown=false,lt=-1,lb=-2,last=60;
 function choose(s){S.sel=s;if(s.b>=0)ex[s.b]=Math.max(ex[s.b],s.t);call('select',s);ui()}
 function preview(){call('noteOff',{n:last}).then(()=>call('noteOn',{n:last,v:.8}));pulse=1}
-gc.addEventListener('pointerdown',e=>{if(!S)return;gc.setPointerCapture(e.pointerId);gdown=true;const s=pick(e);choose(s);lt=s.t;lb=s.b;preview()});
-gc.addEventListener('pointermove',e=>{if(!gdown)return;const s=pick(e);choose(s);if(s.b!==lb||Math.abs(s.t-lt)>.06){lt=s.t;lb=s.b;preview()}});
-const gup=()=>{if(!gdown)return;gdown=false;call('noteOff',{n:last})};
+const bAt=e=>{const r=gc.getBoundingClientRect(),q=badges().find(q=>Math.hypot(e.clientX-r.left-q.x,e.clientY-r.top-q.y)<14);return q?q.i:-1};
+gc.addEventListener('pointerdown',e=>{if(!S)return;gc.setPointerCapture(e.pointerId);bdrag=bAt(e);if(bdrag>=0)return;gdown=true;const s=pick(e);choose(s);lt=s.t;lb=s.b;preview()});
+gc.addEventListener('pointermove',e=>{if(bdrag>=0){const s=pick(e),n=s.b<0?'':astName(s.b,s.t);if(s.b>=0)ex[s.b]=Math.max(ex[s.b],s.t);if(n!==H.layers[bdrag]){setLayer(bdrag,n);hint();uiL()}return}
+if(!gdown){gc.style.cursor=bAt(e)>=0?'grab':'';return}const s=pick(e);choose(s);if(s.b!==lb||Math.abs(s.t-lt)>.06){lt=s.t;lb=s.b;preview()}});
+const gup=()=>{if(bdrag>=0){bdrag=-1;hint();call('h.state').then(applyH);return}if(!gdown)return;gdown=false;call('noteOff',{n:last})};
 gc.addEventListener('pointerup',gup);gc.addEventListener('pointercancel',gup);
-gc.addEventListener('dblclick',()=>{if(S&&S.sel&&S.sel.b>=0)plant()});
+gc.addEventListener('dblclick',e=>{if(bAt(e)<0&&S&&S.sel&&S.sel.b>=0)plant()});
 
 /* ---------- DNA ---------- */
 $('tabs').innerHTML=GROUPS.map((g,i)=>`<button data-g="${i}" class="${i?'':'on'}">${g}</button>`).join('');
@@ -267,158 +316,331 @@ function sendGene(gi,v){sendQ={i:gi,v};if(sending)return;sending=true;const go=(
 function setFrom(e){const{gi,Y}=at(e);hov=gi;const v=Math.max(0,Math.min(1,1-(Y-lay.top)/lay.bh));S.genes[gi]=v;sendGene(gi,v);showGene(gi)}
 dc.addEventListener('pointerdown',e=>{if(!S||!lay.ids)return;const{gi,Y}=at(e);
 if(Y>lay.bot+10){call('lock',{i:gi}).then(apply);return}
-if(e.detail===2){call('resetGene',{i:gi}).then(apply);return}
 dc.setPointerCapture(e.pointerId);dragging=true;
 call('gesture');
 if(S.sel&&S.sel.b>=0){S.genes=cur().slice();S.genes.forEach((v,i)=>call('setGene',{i,v}));S.sel={b:-1,t:0};call('select',S.sel)}
 setFrom(e)});
 dc.addEventListener('pointermove',e=>{if(!S||!lay.ids)return;if(dragging)setFrom(e);else{hov=at(e).gi;showGene(hov)}});
-const dup=()=>{if(!dragging)return;dragging=false;const p=pendingState;pendingState=null;call('state').then(apply);if(p)apply(p)};
+dc.addEventListener('dblclick',e=>{if(S&&lay.ids&&at(e).Y<=lay.bot+10)call('resetGene',{i:at(e).gi}).then(apply)});
+const dup=()=>{if(!dragging)return;dragging=false;call('gestureEnd');const p=pendingState;pendingState=null;call('state').then(apply);if(p)apply(p)};
 dc.addEventListener('pointerup',dup);dc.addEventListener('pointercancel',dup);
 dc.addEventListener('pointerleave',()=>{if(!dragging){hov=-1;showGene(-1)}});
 
-/* ---------- Befehle ---------- */
-const run=(n,a)=>call(n,a).then(apply);
-function plant(){run('plant').then(()=>{grow=0;ex.fill(.3);toast('Neuer Samen gepflanzt')})}
+/* ---------- Kopfzeile: gilt für den ganzen Keimling ---------- */
+let libS=false;const snd=()=>libS;
+function head(){
+const x=H;if(!x)return;
+if(document.activeElement!==$('nm'))$('nm').value=x.name||'';
+$('nm').title='Keimling · UUID '+(x.uuid||'');
+$('sbrowse').title='Klang des Samens: '+(S?S.name:'');
+$('undo').disabled=!x.undo&&!(S&&S.undo);$('redo').disabled=!x.redo&&!(S&&S.redo)}
+const useS=k=>{const s=S&&S[k],h=H&&H[k];return s&&(last2==='s'||!h)};
+const run=(n,a)=>call(n,a).then(r=>{apply(r);return r});
+const hrun=(n,a)=>call(n,a).then(r=>{applyH(r);return r});
+const both=r=>{if(!r)return;applyH(r);call('state').then(apply);regrow()};
+const regrow=()=>{grow=0;ex.fill(.42)};
+$('nm').onchange=e=>hrun('h.set',{k:'name',v:e.target.value});
+$('nm').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
+$('undo').onclick=()=>useS('undo')?run('undo').then(regrow):hrun('h.undo').then(both);
+$('redo').onclick=()=>useS('redo')?run('redo').then(regrow):hrun('h.redo').then(both);
+$('save').onclick=()=>hrun('h.save').then(r=>toast(r&&r.saved?'Keimling gespeichert':'Speichern fehlgeschlagen'+(r&&r.error?': '+r.error:'')));
+function plant(){run('plant').then(()=>{regrow();toast('Neuer Samen gepflanzt')})}
 $('plant').onclick=plant;
-$('regrow').onclick=()=>run('regrow').then(()=>{grow=0;ex.fill(.3)});
+$('regrow').onclick=()=>run('regrow').then(regrow);
 $('resetAll').onclick=()=>run('resetAll').then(()=>toast('Alle Gene auf Grundwert'));
-$('undo').onclick=()=>run('undo').then(()=>{grow=0;ex.fill(.3)});
-$('redo').onclick=()=>run('redo').then(()=>{grow=0;ex.fill(.3)});
-$('cap').onchange=e=>run('histCap',{n:+e.target.value});
 $('rand').onclick=()=>run('random');
-$('new').onclick=()=>run('new').then(()=>{grow=0;ex.fill(.3);toast('Neuer Samen mit Grundwerten')});
-$('name').onchange=e=>run('rename',{name:e.target.value});
-$('save').onclick=()=>call('lib.save',{}).then(s=>{apply(s);toast(s&&s.saved?'Gespeichert':'Speichern fehlgeschlagen')});
-$('saveas').onclick=()=>call('lib.save',{asNew:true,name:$('name').value}).then(s=>{apply(s);toast(s&&s.saved?'Als neuer Samen gespeichert':'Speichern fehlgeschlagen')});
-$('uuid').onclick=async()=>{try{await navigator.clipboard.writeText(S.uuid);toast('UUID kopiert')}catch(e){$('libUuid').value=S.uuid;toast('UUID: '+S.uuid)}};
-addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const z=e.ctrlKey||e.metaKey;
-if(z&&e.code==='KeyZ'){e.preventDefault();(e.shiftKey?$('redo'):$('undo')).click()}else if(z&&e.code==='KeyY'){e.preventDefault();$('redo').click()}else if(z&&e.code==='KeyS'){e.preventDefault();$('save').click()}});
+async function copy(t,what){try{await navigator.clipboard.writeText(t);toast(what+' kopiert')}catch(e){toast(what+': '+t)}}
+addEventListener('keydown',e=>{if(e.key==='Escape'){closePop();document.querySelectorAll('.dlg.open').forEach(d=>d.classList.remove('open'));return}
+if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.type!=='range')return;const z=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
+if(z&&k==='z'){e.preventDefault();(e.shiftKey?$('redo'):$('undo')).click()}else if(z&&k==='y'){e.preventDefault();$('redo').click()}else if(z&&k==='s'){e.preventDefault();$('save').click()}
+else if(e.code==='Space'&&!z&&e.target.tagName!=='BUTTON'){e.preventDefault();$('playb').click()}});
 
-/* ---------- Bibliothek ---------- */
-async function openLib(){$('lib').classList.add('open');$('libFolder').textContent='Ordner: '+(S.libFolder||'');const l=await call('lib.list')||[];
-const L=$('libList');L.innerHTML='';if(!l.length){L.innerHTML='<div class="note">Noch keine Samen gespeichert.</div>';return}
-for(const it of l){const d=document.createElement('div');d.className='it'+(it.uuid===S.uuid?' cur':'');const t=document.createElement('div');
-const n=document.createElement('b');n.textContent=it.name;const s=document.createElement('small');s.textContent=it.uuid+' · '+new Date(+it.modified).toLocaleString('de-DE');t.append(n,s);
-const ld=document.createElement('button');ld.textContent='Laden';ld.onclick=()=>call('lib.load',{uuid:it.uuid}).then(r=>{if(r){apply(r);grow=0;ex.fill(.3);toast('Geladen: '+it.name);$('lib').classList.remove('open')}});
-const del=document.createElement('button');del.textContent='Löschen';del.onclick=async()=>{if(del.dataset.c){await call('lib.delete',{uuid:it.uuid});openLib()}else{del.dataset.c=1;del.textContent='Wirklich löschen?'}};
-d.append(t,ld,del);L.append(d)}}
-$('libbtn').onclick=openLib;$('libClose').onclick=()=>$('lib').classList.remove('open');
-$('lib').onclick=e=>{if(e.target===$('lib'))$('lib').classList.remove('open')};
-$('libLoad').onclick=()=>call('lib.load',{uuid:$('libUuid').value.trim()}).then(r=>{if(r){apply(r);grow=0;ex.fill(.3);toast('Geladen');$('lib').classList.remove('open')}else toast('Kein Samen mit dieser UUID')});
-$('exp').onclick=()=>call('export').then(j=>{$('json').value=j||''});
-$('copyJson').onclick=async()=>{$('json').select();try{await navigator.clipboard.writeText($('json').value);toast('Kopiert')}catch(e){document.execCommand('copy');toast('Kopiert')}};
-$('imp').onclick=()=>call('import',{json:$('json').value}).then(r=>{if(r){apply(r);grow=0;ex.fill(.3);toast('Importiert');$('lib').classList.remove('open')}else toast('Kein gültiger Keimling-Samen')});
+/* ---------- Kleines Fenster (Akkordwahl, Makro, Menü) ---------- */
+let popFor=null;
+function openPop(anchor,build){const p=$('pop');p.replaceChildren();build(p);p.classList.add('open');popFor=anchor;
+const r=anchor.getBoundingClientRect(),w=p.offsetWidth,h=p.offsetHeight;
+p.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left))+'px';
+p.style.top=(r.bottom+6+h<innerHeight?r.bottom+6:Math.max(8,r.top-h-6>8?r.top-h-6:innerHeight-h-8))+'px'}
+function closePop(){if(!popFor)return;$('pop').classList.remove('open');popFor=null;selT=null;document.querySelectorAll('.tile.sel').forEach(t=>t.classList.remove('sel'))}
+addEventListener('pointerdown',e=>{if(popFor&&!$('pop').contains(e.target)&&!popFor.contains(e.target))closePop()},true);
+$('more').onclick=()=>{if(popFor===$('more')){closePop();return}openPop($('more'),p=>{p.style.width='300px';
+const add=(t,fn)=>p.append(el('button',{textContent:t,style:'text-align:left',onclick:()=>{closePop();fn()}}));
+{add('Klang des Samens speichern',()=>run('lib.save',{asNew:true,name:$('nm').value}).then(r=>toast(r&&r.saved?'Als neuer Klang gespeichert':'Speichern fehlgeschlagen')));
+add('Klang auf Grundwerte',()=>run('new').then(regrow));
+add('Klang als Text (Export, Import)',()=>call('export').then(j=>{$('json').value=j||'';$('js').classList.add('open')}));
+p.append(el('label',{className:'fld'},'Undo-Stufen für den Klang ',el('input',{type:'number',min:3,max:100,value:S.histCap||3,style:'width:70px',onchange:e=>run('histCap',{n:+e.target.value})})))}
+{add('Kopie mit neuer UUID',()=>hrun('h.dup').then(()=>toast('Kopie angelegt, noch nicht gespeichert')));
+add('Slot auf Basiswerte',()=>hrun('h.reset').then(both));
+p.append(el('div',{className:'row'},el('span',{className:'note',textContent:'In Slot kopieren:'}),...[...Array(8)].map((_,i)=>el('button',{textContent:i+1,style:'padding:0 8px',disabled:i===H.slot,onclick:()=>{closePop();hrun('h.copyTo',{i}).then(()=>toast('In Slot '+(i+1)+' kopiert'))}}))));
+p.append(el('label',{className:'fld'},'Sorte ',el('input',{value:H.strain||'',onchange:e=>hrun('h.set',{k:'strain',v:e.target.value})})))}
+add('UUID kopieren',()=>copy(H.uuid,'UUID'));
+add('Makros auf Werksbelegung',()=>hrun('h.macroReset'));
+p.append(el('label',{className:'fld'},'Pitchbend-Bereich ',el('input',{type:'number',min:1,max:24,value:H.p.bend,style:'width:70px',onchange:e=>param('bend',+e.target.value,true)}),' Halbtöne'))})};
+$('jclose').onclick=()=>$('js').classList.remove('open');
+$('jcopy').onclick=()=>copy($('json').value,'Text');
+$('jimp').onclick=()=>call('import',{json:$('json').value}).then(r=>{if(r){apply(r);regrow();toast('Importiert');$('js').classList.remove('open')}else toast('Kein gültiger Keimling-Klang')});
+
+/* ---------- Bibliothek: Werk und Eigene, für Keimlinge oder Klänge ---------- */
+let info=null,presets=[],own=0,cat='';
+const factory=()=>snd()?presets:(info?info.factory:[]);
+function loadFactory(i){const it=factory()[i];if(!it)return;
+(snd()?run('preset',{name:it.name}).then(regrow):hrun('h.factory',{i}).then(both)).then(()=>{if(!$('lib').classList.contains('open'))toast(it.name);else drawLib()})}
+function stepFactory(d){const f=factory(),n=(snd()?S:H).name,i=f.findIndex(x=>x.name===n);loadFactory(i<0?(d>0?0:f.length-1):(i+d+f.length)%f.length)}
+$('prev').onclick=()=>{libS=false;stepFactory(-1)};$('next').onclick=()=>{libS=false;stepFactory(1)};
+async function drawLib(){const L=$('llist'),q=$('lq').value.trim().toLowerCase(),s=snd();
+$('lt').textContent=s?'Klänge':'Keimlinge';[...$('lsrc').children].forEach((b,i)=>b.classList.toggle('on',i===own));
+$('luuid').style.display=$('lfolder').style.display=own?'':'none';$('lcat').style.display=own?'none':'';
+$('lfolder').textContent='Ordner: '+((s?S.libFolder:H.folder)||'');
+const card=(b,sm,cur,load)=>{const t=el('div',{},el('b',{textContent:b}),el('small',{textContent:sm}));return el('div',{className:'it'+(cur?' cur':''),onclick:load},t)};
+if(!own){L.className='lst';const f=factory(),cats=[...new Set(f.map(x=>x.cat))];if(cat&&!cats.includes(cat))cat='';
+$('lcat').replaceChildren(...['',...cats].map(c=>el('button',{textContent:c||'Alle',style:c===cat?'border-color:var(--moss);color:var(--moss)':'',onclick:()=>{cat=c;drawLib()}})));
+const now=(s?S:H).name;
+L.replaceChildren(...f.map((x,i)=>[x,i]).filter(([x])=>(!cat||x.cat===cat)&&x.name.toLowerCase().includes(q)).map(([x,i])=>card(x.name,x.cat+(x.info?' · '+x.info:''),x.name===now,()=>loadFactory(i))));return}
+L.className='lst one';const l=await call(s?'lib.list':'h.list')||[];const uuid=(s?S:H).uuid;
+const load=u=>(s?call('lib.load',{uuid:u}).then(r=>{if(r){apply(r);regrow()}return r}):call('h.load',{uuid:u}).then(r=>{if(r)both(r);return r}));
+$('uload').onclick=()=>load($('uu').value.trim()).then(r=>{toast(r?'Geladen':'Nichts mit dieser UUID gefunden');if(r)drawLib()});
+const items=l.filter(x=>(x.name+' '+(x.strain||'')).toLowerCase().includes(q)).map(x=>{const c=card(x.name+(x.strain?' · '+x.strain:''),x.uuid+' · '+new Date(+x.modified).toLocaleString('de-DE'),x.uuid===uuid,()=>load(x.uuid).then(r=>{toast(r?'Geladen: '+x.name:'Laden fehlgeschlagen');drawLib()}));
+const del=el('button',{textContent:'Löschen',onclick:async e=>{e.stopPropagation();if(del._c){await call(s?'lib.delete':'h.delete',{uuid:x.uuid});drawLib()}else{del._c=1;del.textContent='Wirklich löschen?'}}});c.append(del);return c});
+L.replaceChildren(...(items.length?items:[el('div',{className:'note',textContent:l.length?'Nichts gefunden.':'Noch nichts gespeichert. „Speichern“ oben legt den ersten Eintrag an.'})]))}
+$('sbrowse').onclick=()=>{libS=true;cat='';$('lib').classList.add('open');drawLib()};
+$('browse').onclick=()=>{libS=false;cat='';$('lib').classList.add('open');drawLib()};
+$('lclose').onclick=()=>$('lib').classList.remove('open');
+$('lsrc').onclick=e=>{const b=e.target.closest('[data-v]');if(b){own=+b.dataset.v;drawLib()}};
+$('lq').oninput=()=>drawLib();
+document.querySelectorAll('.dlg').forEach(d=>d.addEventListener('pointerdown',e=>{if(e.target===d)d.classList.remove('open')}));
 
 /* ---------- Klaviatur ---------- */
-let oct=4;const BL=[1,3,6,8,10],held=new Map();
-function buildKb(){const b0=12*(oct+1),nw=15;let wi=0,hw='',hb='';
-for(let s=0;s<=24;s++){const n=b0+s;if(BL.includes(s%12))hb+=`<div class="b" data-n="${n}" style="left:calc(${wi/nw*100}% - ${100/nw*.32}%);width:${100/nw*.64}%"></div>`;else{hw+=`<div class="w" data-n="${n}">${s%12===0?'C'+(Math.floor(n/12)-1):''}</div>`;wi++}}
-$('kb').innerHTML=hw+hb;$('ol').textContent='Oktave '+oct}
+let oct=4;const BL=[1,3,6,8,10],held=new Map(),NN=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function buildKb(){const b0=12*(oct+1),nw=15;let wi=0;const w=[],b=[];
+for(let s=0;s<=24;s++){const n=b0+s;if(BL.includes(s%12)){const k=el('div',{className:'b'});k.dataset.n=n;k.style.cssText=`left:calc(${wi/nw*100}% - ${100/nw*.32}%);width:${100/nw*.64}%`;b.push(k)}
+else{const k=el('div',{className:'w',textContent:s%12===0?'C'+(Math.floor(n/12)-1):''});k.dataset.n=n;w.push(k);wi++}}
+$('kb').replaceChildren(...w,...b);$('ol').textContent='Oktave '+oct}
 const mark=(n,on)=>{const k=document.querySelector(`#kb [data-n="${n}"]`);if(k)k.classList.toggle('on',on)};
 function on(n,v=.8){last=n;call('noteOn',{n,v});mark(n,true);pulse=1}
 function off(n){call('noteOff',{n});mark(n,false)}
 const pm=new Map();
-$('kb').addEventListener('pointerdown',e=>{const n=+e.target.dataset.n;if(!n)return;pm.set(e.pointerId,n);on(n)});
+$('kb').addEventListener('pointerdown',e=>{const n=+e.target.dataset.n;if(!n)return;$('kb').setPointerCapture(e.pointerId);pm.set(e.pointerId,n);on(n)});
+$('kb').addEventListener('pointermove',e=>{const n0=pm.get(e.pointerId);if(n0==null)return;const t=document.elementFromPoint(e.clientX,e.clientY),n=t&&t.dataset?+t.dataset.n:0;if(n&&n!==n0){off(n0);pm.set(e.pointerId,n);on(n)}});
 const kup=e=>{const n=pm.get(e.pointerId);if(n!=null){off(n);pm.delete(e.pointerId)}};
-['pointerup','pointercancel','pointerleave'].forEach(t=>$('kb').addEventListener(t,kup));
+['pointerup','pointercancel'].forEach(t=>$('kb').addEventListener(t,kup));
 $('od').onclick=()=>{if(oct>1){oct--;buildKb()}};$('ou').onclick=()=>{if(oct<7){oct++;buildKb()}};
 const KM={KeyA:0,KeyW:1,KeyS:2,KeyE:3,KeyD:4,KeyF:5,KeyT:6,KeyG:7,KeyY:8,KeyH:9,KeyU:10,KeyJ:11,KeyK:12,KeyO:13,KeyL:14,KeyP:15};
-addEventListener('keydown',e=>{if(e.repeat||e.ctrlKey||e.metaKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+addEventListener('keydown',e=>{if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.type!=='range'))return;
 if(e.code==='KeyZ'){$('od').click();return}if(e.code==='KeyX'){$('ou').click();return}
 const s=KM[e.code];if(s==null)return;const n=12*(oct+1)+s;held.set(e.code,n);on(n)});
 addEventListener('keyup',e=>{const n=held.get(e.code);if(n!=null){off(n);held.delete(e.code)}});
+addEventListener('blur',()=>{held.forEach(n=>off(n));held.clear()});
+$('kb').title='Auch mit der Tastatur: A W S E D F T G Z H U J K, Y und X wechseln die Oktave';
 
-/* ---------- Akkorde (Harmonie-Samen, Phasen, Loop) ---------- */
-let H=null,P={b:0,r:false};
+/* ---------- Drehregler ---------- */
+const arc=(a,b)=>{const p=t=>{const w=(-225+270*t)*Math.PI/180;return(22+17*Math.cos(w)).toFixed(2)+' '+(22+17*Math.sin(w)).toFixed(2)};const lo=Math.min(a,b),hi=Math.max(a,b);return hi-lo<.004?'':`M${p(lo)}A17 17 0 ${hi-lo>.667?1:0} 1 ${p(hi)}`};
+const NS='http://www.w3.org/2000/svg';
+let kdrag=null;
+function mkKnob(o){const d=el('div',{className:'kn'+(o.brk?' brk':'')});
+const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 44 44');svg.setAttribute('tabindex','0');svg.setAttribute('role','slider');
+const mk=(t,a)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);svg.append(e);return e};
+mk('path',{d:arc(0,1),fill:'none',stroke:'#2a4334','stroke-width':4,'stroke-linecap':'round'});
+const val=mk('path',{fill:'none',stroke:o.color||'#7ccf8a','stroke-width':4,'stroke-linecap':'round'});
+mk('circle',{cx:22,cy:22,r:11,fill:'#1b3025'});const ptr=mk('line',{stroke:'#e6f0e8','stroke-width':2.5,'stroke-linecap':'round'});
+const nm=o.click?el('button',{className:'nm',onclick:()=>o.click(nm)}):el('span',{className:'nm'});nm.textContent=o.name;
+const vl=el('span',{className:'vl'});d.append(svg,nm,vl);
+const k={v:o.def,o,d,nm,set(v,send){v=Math.max(o.min,Math.min(o.max,v));if(o.step)v=Math.round(v/o.step)*o.step;k.v=v;
+const t=(v-o.min)/(o.max-o.min),z=o.min<0?-o.min/(o.max-o.min):0;val.setAttribute('d',arc(z,t));
+const w=(-225+270*t)*Math.PI/180;ptr.setAttribute('x1',22+4*Math.cos(w));ptr.setAttribute('y1',22+4*Math.sin(w));ptr.setAttribute('x2',22+10*Math.cos(w));ptr.setAttribute('y2',22+10*Math.sin(w));
+vl.textContent=o.fmt(v);svg.setAttribute('aria-valuenow',v);svg.setAttribute('aria-label',nm.textContent);svg.setAttribute('aria-valuetext',vl.textContent);if(send)param(o.id,v,send===2)}};
+let y0,v0;
+svg.addEventListener('pointerdown',e=>{e.preventDefault();svg.focus();svg.setPointerCapture(e.pointerId);kdrag=k;y0=e.clientY;v0=k.v});
+svg.addEventListener('pointermove',e=>{if(kdrag!==k)return;const f=e.shiftKey?900:170;v0+=(y0-e.clientY)/f*(o.max-o.min);v0=Math.max(o.min,Math.min(o.max,v0));y0=e.clientY;k.set(v0,1)});
+const up=()=>{if(kdrag!==k)return;kdrag=null;param(o.id,k.v,true)};svg.addEventListener('pointerup',up);svg.addEventListener('pointercancel',up);
+svg.addEventListener('dblclick',()=>k.set(o.def,2));
+svg.addEventListener('wheel',e=>{e.preventDefault();k.set(k.v-Math.sign(e.deltaY)*(o.step||(o.max-o.min)/50),2)},{passive:false});
+svg.addEventListener('keydown',e=>{const s=o.step||(o.max-o.min)/50,m={ArrowUp:s,ArrowRight:s,ArrowDown:-s,ArrowLeft:-s}[e.key];if(m){e.preventDefault();k.set(k.v+m,2)}});
+k.set(o.def);return k}
+function param(id,v,end){if(H)H.p[id]=v;tq('p'+id,'h.param',end?{id,v,end:true}:{id,v})}
+const pct=v=>Math.round(v*100)+' %',bip=v=>(Math.round(v*100)>0?'+':'')+pct(v);
+const knobs=[];
+for(let i=0;i<8;i++)knobs.push(mkKnob({id:'macro'+(i+1),name:'Makro '+(i+1),min:-1,max:1,def:0,fmt:bip,color:'#ff7a59',click:a=>macroPop(i,a)}));
+knobs.push(mkKnob({id:'density',name:'Dichte',min:-1,max:1,def:0,fmt:bip,brk:true}),mkKnob({id:'transpose',name:'Transponieren',min:-12,max:12,def:0,step:1,fmt:v=>(v>0?'+':'')+v+' HT'}),
+mkKnob({id:'reverb',name:'Hall',min:0,max:1,def:0,fmt:pct,color:'#c9a6ff'}),mkKnob({id:'reverbSize',name:'Hallgröße',min:0,max:1,def:.6,fmt:pct,color:'#c9a6ff'}));
+$('knobs').append(...knobs.map(k=>k.d));
+function macroPop(m,anchor){if(popFor===anchor){closePop();return}
+const build=p=>{p.style.width='400px';const M=H.macros[m];
+p.append(el('div',{className:'row'},el('input',{value:M.name,maxLength:24,style:'flex:1;font-weight:600',onchange:e=>hrun('h.macro',{m,name:e.target.value})}),el('button',{textContent:'Schließen',onclick:closePop})),
+el('div',{className:'note',textContent:'Der Knopf bewegt diese Gene. Die Tiefe sagt, wie weit und in welche Richtung. In der DAW heißt er „Makro '+(m+1)+'“.'}));
+const re=()=>{p.replaceChildren();build(p)};
+for(const g of Object.keys(M.t)){const r=el('input',{type:'range',min:-1,max:1,step:.01,value:M.t[g]}),v=el('span',{textContent:bip(M.t[g])});
+r.oninput=()=>{const x=+r.value||.01;v.textContent=bip(x);tq('mm'+m+g,'h.macro',{m,gene:+g,depth:x},applyH)};
+p.append(el('div',{className:'sl',style:'grid-template-columns:150px minmax(0,1fr) 54px 34px'},el('span',{textContent:defs[g]?defs[g].name:g}),r,v,el('button',{className:'ic',textContent:'×',title:'Entfernen',onclick:()=>hrun('h.macro',{m,gene:+g,depth:0}).then(re)})))}
+const sel=el('select',{onchange:()=>{if(sel.value!=='')hrun('h.macro',{m,gene:+sel.value,depth:.5}).then(re)}},el('option',{value:'',textContent:'Gen hinzufügen'}));
+GROUPS.forEach((g,gi)=>{const og=el('optgroup',{label:g});defs.forEach((d,i)=>{if(d.group===gi&&!(i in M.t))og.append(el('option',{value:i,textContent:d.name}))});sel.append(og)});
+if(Object.keys(M.t).length<12)p.append(sel)};
+openPop(anchor,build)}
+
+/* ---------- Akkorde: Zustand ---------- */
+let H=null,P={b:0,r:false,s:0,bar:0},ES=0,C=null,hdrag=false,hpend=null,selT=null;
 const STG=['Keimen','Wachsen','Blühen'];
-const HG=[['Ton','Tonart (C bis H)'],['Skala','Skala / Modus'],['Kompl.','Komplexität (Dreiklang bis None)'],['Spann.','Spannung'],['Lage','Lage der Akkorde'],['H-Rhy.','Harmonie-Rhythmus (1 oder 2 Akkorde pro Takt)'],['Wdh.','Wiederholung von Phrasen'],['Bass','Bass-Aktivität'],['Pad','Pad-Anteil'],['Arp','Arpeggio-Anteil'],['Arp-T.','Arpeggio-Tempo'],['Arp-R.','Arpeggio-Richtung'],['Dyn.','Dynamik'],['Hum.','Humanize (Anschlag-Schwankung)'],['Energ.','Energiebogen über den Loop'],['Spw.','Spannweite der Hand']];
-for(let i=16;i<24;i++)HG.push([''+(i+1),'Gen '+(i+1)+' (noch unbenutzt)']);
-const SET=[['lengthBars','Länge (Takte)',1,128,1,v=>v],['density','Dichte',0,1,.01,v=>Math.round(v*100)+' %'],['velocity','Anschlag',0,1,.01,v=>Math.round(v*100)+' %'],['octaveShift','Oktave',-2,2,1,v=>(v>0?'+':'')+v],['swing','Swing',0,.5,.01,v=>Math.round(v*200)+' %'],['mutationRate','Mutation',0,1,.01,v=>Math.round(v*100)+' %'],['brightness','Helligkeit',0,1,.01,v=>Math.round(v*100)+' %'],['chordComplexity','Komplexität',0,1,.01,v=>Math.round(v*100)+' %']];
-const LAY=['Bass','Pad','Arpeggio'];
-const qs=new Map();
-function tq(key,cmd,args){let st=qs.get(key);if(st&&st.busy){st.next=args;return}st={busy:true,next:null};qs.set(key,st);
-const go=a=>call(cmd,a).then(r=>{if(st.next){const n=st.next;st.next=null;go(n)}else{st.busy=false;applyH(r)}});go(args)}
-const hrun=(cmd,args)=>call(cmd,args).then(r=>{applyH(r);return r});
-function mkSlider(box,id,label,min,max,step,fmt,onIn){const d=document.createElement('div');d.className='sl';
-d.innerHTML=`<span>${label}</span><input type="range" id="${id}" min="${min}" max="${max}" step="${step}"><span id="${id}v"></span>`;box.append(d);
-const inp=d.querySelector('input');inp.addEventListener('input',()=>{$(id+'v').textContent=fmt(+inp.value);onIn(+inp.value)});inp._fmt=fmt;return inp}
-function setSl(id,v){const e=$(id);if(!e||document.activeElement===e&&e._drag)return;e.value=v;$(id+'v').textContent=e._fmt?e._fmt(+v):v}
-SET.forEach(([k,l,mi,ma,st,f])=>mkSlider($('hset'),'hs_'+k,l,mi,ma,st,f,v=>tq('s'+k,'h.stageSet',{k,v})));
-LAY.forEach((l,i)=>mkSlider($('hlevels'),'hl_'+i,l,0,1,.01,v=>Math.round(v*100)+' %',v=>tq('l'+i,'h.level',{i,v})));
-$('hbars').addEventListener('input',e=>{$('hbarsv').textContent=e.target.value;tq('bars','h.set',{k:'loopBars',v:+e.target.value})});
-$('hbars')._fmt=v=>v;
-document.addEventListener('pointerdown',e=>{if(e.target.type==='range')e.target._drag=true});
-document.addEventListener('pointerup',()=>document.querySelectorAll('input[type=range]').forEach(i=>i._drag=false));
-$('hstages').innerHTML=STG.map((n,i)=>`<button data-i="${i}">${n}</button>`).join('');
-$('hstages').onclick=e=>{const b=e.target.closest('[data-i]');if(b)hrun('h.stage',{i:+b.dataset.i})};
-$('hslots').innerHTML=[...Array(8)].map((_,i)=>`<button data-i="${i}">${i+1}</button>`).join('');
-$('hslots').onclick=e=>{const b=e.target.closest('[data-i]');if(b)hrun('h.slot',{i:+b.dataset.i}).then(()=>call('state').then(apply))};
-$('hauto').onchange=e=>hrun('h.set',{k:'autoAdvance',v:e.target.checked});
-$('hloopst').onchange=e=>hrun('h.set',{k:'loopStages',v:e.target.checked});
-$('hname').onchange=e=>hrun('h.set',{k:'name',v:e.target.value});
-$('hstrain').onchange=e=>hrun('h.set',{k:'strain',v:e.target.value});
-$('hvar').onclick=()=>hrun('h.variation').then(()=>toast('Neue Variation'));
-$('hrg').onclick=()=>hrun('h.randomGenes').then(()=>toast('Harmonie-Gene gewürfelt'));
-$('hreset').onclick=()=>hrun('h.reset').then(()=>{call('state').then(apply);toast('Slot auf Basiswerte')});
-$('hdup').onclick=()=>hrun('h.dup').then(()=>toast('Kopie mit neuer UUID, noch nicht gespeichert'));
-$('hsave').onclick=()=>hrun('h.save').then(r=>toast(r&&r.saved?'Keimling gespeichert':'Speichern fehlgeschlagen'+(r&&r.error?': '+r.error:'')));
-$('huuid').onclick=async()=>{if(!H)return;try{await navigator.clipboard.writeText(H.uuid);toast('UUID kopiert')}catch(e){toast('UUID: '+H.uuid)}};
-$('playb').onclick=()=>hrun('h.play',{v:!(H&&H.play)});
-$('tempo').onchange=e=>hrun('h.tempo',{v:+e.target.value});
-async function openHLib(){$('hlib').classList.add('open');$('hlibFolder').textContent='Ordner: '+(H&&H.folder||'');const l=await call('h.list')||[];
-const L=$('hlibList');L.innerHTML='';if(!l.length){L.innerHTML='<div class="note">Noch keine Keimlinge gespeichert.</div>';return}
-for(const it of l){const d=document.createElement('div');d.className='it'+(H&&it.uuid===H.uuid?' cur':'');const t=document.createElement('div');
-const n=document.createElement('b');n.textContent=it.name+(it.strain?' · '+it.strain:'');const sm=document.createElement('small');sm.textContent=it.uuid+' · '+new Date(+it.modified).toLocaleString('de-DE');t.append(n,sm);
-const ld=document.createElement('button');ld.textContent='Laden';ld.onclick=()=>call('h.load',{uuid:it.uuid}).then(r=>{if(r){applyH(r);call('state').then(apply);toast('Geladen: '+it.name);$('hlib').classList.remove('open')}});
-const del=document.createElement('button');del.textContent='Löschen';del.onclick=async()=>{if(del.dataset.c){await call('h.delete',{uuid:it.uuid});openHLib()}else{del.dataset.c=1;del.textContent='Wirklich löschen?'}};
-d.append(t,ld,del);L.append(d)}}
-$('hlibbtn').onclick=openHLib;$('hlibClose').onclick=()=>$('hlib').classList.remove('open');
-$('hlib').onclick=e=>{if(e.target===$('hlib'))$('hlib').classList.remove('open')};
-$('hlibLoad').onclick=()=>call('h.load',{uuid:$('hlibUuid').value.trim()}).then(r=>{if(r){applyH(r);call('state').then(apply);toast('Geladen');$('hlib').classList.remove('open')}else toast('Kein Keimling mit dieser UUID')});
-function applyH(h){if(!h||typeof h!=='object'||Array.isArray(h)||h.slot==null)return;if(hdrag){hpend=h;return}H=h;uiH()}
-function uiH(){if(!H)return;
-[...$('hslots').children].forEach((b,i)=>{b.classList.toggle('on',i===H.slot);b.title=(H.slots&&H.slots[i])||''});
-[...$('hstages').children].forEach((b,i)=>b.classList.toggle('on',i===H.stage));
-if(document.activeElement!==$('hname'))$('hname').value=H.name||'';if(document.activeElement!==$('hstrain'))$('hstrain').value=H.strain||'';
-$('huuid').textContent=H.uuid?H.uuid.slice(0,8)+'…':'–';$('huuid').title='UUID '+H.uuid+' – klicken zum Kopieren';
-$('hauto').checked=!!H.autoAdvance;$('hloopst').checked=!!H.loopStages;
-const st=H.stages[H.stage];$('hbar').textContent=`${STG[H.stage]}: Takt ${H.barInStage+1} / ${st.lengthBars}`;
-$('tstage').textContent=STG[H.stage]+' · Takt '+(H.barInStage+1)+'/'+st.lengthBars;
-$('hstitle').textContent='Einstellungen der Phase „'+STG[H.stage]+'“';
-SET.forEach(([k])=>setSl('hs_'+k,st[k]));H.levels.forEach((v,i)=>setSl('hl_'+i,v));setSl('hbars',H.loopBars);
-$('hkey').textContent='Loop · '+(H.key||'');$('hinfo').textContent=(H.notes||0)+' Noten';
-$('playb').classList.toggle('on',!!H.play);$('playb').textContent=H.play?'■ Stopp':'▶ Abspielen';
-if(document.activeElement!==$('tempo'))$('tempo').value=Math.round(H.tempo)}
-function chordAt(b){if(!H||!H.chords)return null;for(const c of H.chords)if(b>=c.s&&b<c.s+c.l)return c;return null}
-function drawLoop(c,big){const[x,w,h]=fit(c);x.clearRect(0,0,w,h);if(!H||!H.chords||!H.loopLen)return;const L=H.loopLen,X=b=>b/L*w;
-x.font=(big?13:11)+'px system-ui';x.textBaseline='middle';
-H.chords.forEach((c,i)=>{const a=X(c.s),bw=Math.max(1,X(c.s+c.l)-a-1);x.fillStyle=i%2?'#2a5a3a':'#356f47';x.fillRect(a,0,bw,h*(big?.62:1));
-if(big&&bw>30){x.fillStyle='#e6f0e8';x.fillText(c.n,a+4,h*.31)}});
-if(big){x.strokeStyle='rgba(230,240,232,.12)';x.lineWidth=1;const bp=H.bpb||4;for(let b=bp;b<L;b+=bp){x.beginPath();x.moveTo(X(b)+.5,0);x.lineTo(X(b)+.5,h);x.stroke()}
-x.fillStyle='#9db3a4';x.fillText(`${Math.round(L/(H.bpb||4))} Takte`,6,h*.82)}
-if(P.r){x.fillStyle='#ff7a59';x.fillRect(X(P.b)-1,0,2.5,h)}}
-function onPos(p){if(!p)return;P=p;const c=chordAt(P.b);$('tchord').textContent=P.r&&c?c.n:'–'}
-/* Harmonie-Gene: 24 Balken */
-const hgc=$('hgc');let hlay=null,hdrag=false,hpend=null,hhov=-1;
-function drawHG(){const[x,w,h]=fit(hgc);x.clearRect(0,0,w,h);if(!H)return;const N=24,st=w/N,top=4,bot=h-34,bh=bot-top;hlay={st,top,bot,bh};
+const SCALES=['Dur','Moll','Harmonisch Moll','Dorisch','Phrygisch','Lydisch','Mixolydisch'];
+$('key').append(...NN.map((n,i)=>el('option',{value:i,textContent:n})));
+$('scale').append(...SCALES.map((n,i)=>el('option',{value:i,textContent:n})));
+const setH=(k,v)=>hrun('h.set',{k,v});
+$('key').onchange=e=>setH('key',+e.target.value);$('scale').onchange=e=>setH('scale',+e.target.value);$('prog').onchange=e=>setH('progression',+e.target.value);
+$('bars').onchange=e=>setH('loopBars',Math.max(1,Math.min(128,+e.target.value||8)));
+$('barq').onclick=e=>{const b=e.target.closest('[data-v]');if(b)setH('loopBars',+b.dataset.v)};
+$('var').onclick=()=>hrun('h.variation');
+$('rnd').onclick=()=>hrun('h.randomGenes').then(()=>toast('Harmonie-Gene gewürfelt'));
+$('lockall').onclick=()=>hrun(H&&H.fixed?'h.unlockAll':'h.lockAll',{s:shown()});
+$('midi').onclick=()=>call('h.midi',{s:shown()}).then(f=>{if(f){toast('Gespeichert: '+f.split(/[\\/]/).pop());call('h.reveal',{path:f})}else toast('MIDI-Datei konnte nicht geschrieben werden')});
+/* Phasen: Reiter wählen, was man bearbeitet; der Punkt zeigt, was spielt */
+$('stages').append(...STG.map((n,i)=>{const b=el('button',{},n,el('span',{className:'dot'}));b.dataset.i=i;return b}));
+$('stages').onclick=e=>{const b=e.target.closest('[data-i]');if(!b)return;ES=+b.dataset.i;if(H&&!H.autoAdvance)hrun('h.stage',{i:ES});else{uiH();needChords()}};
+$('auto').onchange=e=>e.target.checked?setH('autoAdvance',true):hrun('h.stage',{i:ES});
+const shown=()=>H&&H.autoAdvance&&P.r?P.s:ES;
+
+/* ---------- Regler-Zeilen ---------- */
+function slider(box,o){const inp=el('input',{type:'range',min:o.min,max:o.max,step:o.step||.01}),v=el('span'),row=el('div',{className:'sl',title:o.tip||''},el('span',{textContent:o.name}),inp,v);
+let dragS=false;inp.oninput=()=>{v.textContent=o.fmt(+inp.value);o.send(+inp.value)};
+inp.addEventListener('pointerdown',()=>dragS=true);inp.addEventListener('pointerup',()=>{dragS=false;if(o.end)o.end(+inp.value)});
+if(o.def!=null)row.ondblclick=()=>{inp.value=o.def;inp.oninput();if(o.end)o.end(o.def)};
+box.append(row);return{set(x){if(dragS)return;inp.value=x;v.textContent=o.fmt(+x)}}}
+function chooser(box,name,opts,send,tip){const s=el('select',{ariaLabel:name},...opts.map((n,i)=>el('option',{value:i,textContent:n})));s.onchange=()=>send(+s.value);
+box.append(el('div',{className:'sl ch',title:tip||''},el('span',{textContent:name}),s));return{set(i){s.value=i},s}}
+const SET=[['lengthBars','Länge',1,128,1,v=>v+(v===1?' Takt':' Takte')],['density','Dichte',0,1,.01,pct],['velocity','Anschlag',0,1,.01,pct],['brightness','Helligkeit',0,1,.01,pct],['chordComplexity','Akkordfarbe',0,1,.01,pct,'Von Dreiklängen bis zu Nonenakkorden'],['octaveShift','Oktave',-2,2,1,v=>(v>0?'+':'')+v],['swing','Swing',0,.5,.01,v=>pct(v*2)],['mutationRate','Mutation',0,1,.01,pct,'Chance je Loop, dass sich ein Harmonie-Gen verändert']];
+const stS=SET.map(([k,name,min,max,step,fmt,tip])=>slider($('stset'),{name,min,max,step,fmt,tip,send:v=>tq('s'+k+ES,'h.stageSet',{s:ES,k,v},applyH)}));
+
+/* Harmonie-Gene als Regler. Auswahl-Gene haben Namen statt Prozent. */
+const CH={5:['1 Akkord pro Takt','2 Akkorde pro Takt'],7:['Gehalten','Viertel','Grundton und Quinte'],10:['Achtel','Sechzehntel','Triolen'],11:['Auf','Ab','Auf und ab','Zufall'],16:['Offbeat','Viertel','Achtel','Gehalten','Halbe','Charleston','3-3-2'],18:['Offbeat','Oktaven','Schlicht','Walking','3-3-2'],19:['Tief','Eine Oktave','Zwei Oktaven'],21:['5 aus 8','Jeder Schritt','3-3-2'],22:['Endet auf IV','Frei','Endet auf V'],23:['Tiefer','Normal','Höher']};
+const chV=(g,i)=>g===5?(i?.85:.35):(i+.5)/CH[g].length;
+const chI=(g,v)=>g===5?+(v>.7):Math.min(CH[g].length-1,Math.floor(v*CH[g].length));
+const GTAB=[['Harmonie',[2,3,4,5,6,22,15]],['Bass',[18,7,23],0],['Pad',[16,17,8],1],['Arpeggio',[9,10,21,11,19,20],2],['Ausdruck',[12,13,14]],['DNA',[]]];
+const GTIP={3:'Mehr Spannung: öfter Dominante und VII',6:'Wie oft sich Phrasen wiederholen',7:'Wirkt beim Bass-Stil „Schlicht“',14:'Baut den Loop zur Mitte hin auf',15:'Wie weit eine Hand für die Akkorde greifen muss',17:'Akkordtöne nacheinander, links von unten, rechts von oben'};
+let gt=0,gCtl=[];
+const strum=v=>Math.abs(v-.5)<.04?'Zusammen':(v<.5?'von unten ':'von oben ')+pct(Math.abs(v-.5)*2);
+const sendG=(i,v)=>tq('g'+i,'h.gene',{i,v},applyH),endG=()=>call('gestureEnd');
+$('gtabs').append(...GTAB.map(([n],i)=>{const b=el('button',{textContent:n});b.dataset.i=i;return b}));
+$('gtabs').onclick=e=>{const b=e.target.closest('[data-i]');if(b){gt=+b.dataset.i;buildG()}};
+const LID=['lvlBass','lvlPad','lvlArp'];
+/* Woher eine Ebene ihren Klang nimmt: Samen, ein Ast der Pflanze oder ein fertiger Klang */
+function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
+[...new Set(presets.map(p=>p.cat))].forEach(c=>{const g=el('optgroup',{label:c});presets.filter(p=>p.cat===c&&p.cat!=='Init').forEach(p=>g.append(el('option',{value:p.name,textContent:p.name})));if(g.children.length)s.append(g)});
+s.onchange=()=>{const v=s.value,o=onAst(H.layers[i]);hrun('h.layer',{i,name:/^a\d$/.test(v)?astName(+v[1],o?o.t:.6):v})};
+s.up=()=>{const o=onAst(H.layers[i]);s.value=o?'a'+o.b:H.layers[i]};return s}
+let lCtl=[];
+function buildL(){const box=$('layers');lCtl=[];box.replaceChildren(el('div',{className:'ly h'},el('span'),el('span',{textContent:'Ebene'}),el('span',{textContent:'Klang'}),el('span',{textContent:'Tiefe am Ast'}),el('span',{textContent:'Pegel'})));
+LN.forEach((n,i)=>{const s=layerSel(i),t=el('input',{type:'range',min:.07,max:1,step:.01,ariaLabel:n+' Tiefe am Ast'}),l=el('input',{type:'range',min:0,max:1,step:.01,ariaLabel:n+' Pegel'});
+t.oninput=()=>{const o=onAst(H.layers[i]);if(o){ex[o.b]=Math.max(ex[o.b],+t.value);setLayer(i,astName(o.b,+t.value))}};
+l.oninput=()=>param(LID[i],+l.value);l.onchange=()=>param(LID[i],+l.value,true);
+const held={};[t,l].forEach(q=>{q.addEventListener('pointerdown',()=>held.q=q);q.addEventListener('pointerup',()=>held.q=null);q.addEventListener('pointercancel',()=>held.q=null)});
+lCtl.push(()=>{s.up();const o=onAst(H.layers[i]);t.disabled=!o;t.style.opacity=o?1:.25;if(held.q!==t)t.value=o?o.t:.07;if(held.q!==l)l.value=H.p[LID[i]];if(o)ex[o.b]=Math.max(ex[o.b],o.t)});
+box.append(el('div',{className:'ly'},el('span',{className:'bdg',textContent:n[0],style:'background:'+NC[i]}),el('span',{textContent:n}),s,t,l))})}
+const uiL=()=>{if(H)lCtl.forEach(f=>f())};
+$('var2').onclick=()=>$('var').click();
+$('scatter').onclick=()=>hrun('h.scatter').then(()=>toast('Bass, Pad und Arpeggio wachsen auf neuen Ästen'));
+function buildG(){const box=$('gset');box.replaceChildren();gCtl=[];[...$('gtabs').children].forEach((b,i)=>b.classList.toggle('on',i===gt));
+const[,genes,layer]=GTAB[gt];
+if(layer!=null){const s=layerSel(layer);box.append(el('div',{className:'sl ch'},el('span',{textContent:'Klang'}),s));gCtl.push(s.up);
+const l=slider(box,{name:'Pegel',min:0,max:1,fmt:pct,send:v=>param(LID[layer],v),end:v=>param(LID[layer],v,true)});gCtl.push(()=>l.set(H.p[LID[layer]]))}
+for(const g of genes){const name=info?info.genes[g]:'';
+if(CH[g]){const c=chooser(box,name,CH[g],i=>{sendG(g,chV(g,i));endG()},GTIP[g]);gCtl.push(()=>c.set(chI(g,H.genes[g])))}
+else{const c=slider(box,{name,min:0,max:1,def:.5,fmt:g===17?strum:pct,tip:GTIP[g],send:v=>sendG(g,v),end:endG});gCtl.push(()=>c.set(H.genes[g]))}}
+if(gt===5)box.append(el('div',{id:'hgene',className:'note',style:'min-height:20px'}),el('div',{style:'height:calc(100% - 24px);min-height:120px'},hgc));
+if(gt===5)hShow(-1);
+if(H)gCtl.forEach(f=>f())}
+
+/* ---------- Anzeige ---------- */
+function applyH(h){if(!h||typeof h!=='object'||Array.isArray(h)||h.slot==null)return;if(hdrag){hpend=h;return}
+if(H&&h.v<H.v)return;const sw=!H||h.slot!==H.slot;H=h;if(sw&&!H.autoAdvance)ES=H.stage;if(!H.autoAdvance)ES=H.stage;uiH();needChords()}
+function uiH(){if(!H)return;head();
+const st=H.stages[ES];
+if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.scale;$('prog').value=H.prog;
+if(document.activeElement!==$('bars'))$('bars').value=H.loopBars;[...$('barq').children].forEach(b=>b.classList.toggle('on',+b.dataset.v===H.loopBars));
+$('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
+$('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiL();
+$('tl').style.display=H.track?'none':'';$('trk').textContent=H.track?(H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
+[...$('slots').children].forEach((b,i)=>{b.classList.toggle('on',i===H.slot);b.title=H.slots[i]});
+$('playb').classList.toggle('on',H.p.play>.5);$('playb').textContent=H.p.play>.5?'■ Stopp':H.track?'▶ Vorhören':'▶ Abspielen';
+if(document.activeElement!==$('tempo'))$('tempo').value=Math.round(H.p.tempo);
+[...$('keys').children].forEach((b,i)=>b.classList.toggle('on',i===Math.round(H.p.keys)));
+knobs.forEach((k,i)=>{if(kdrag!==k){const q=qs.get('p'+k.o.id);if(!q||!q.busy)k.set(H.p[k.o.id])}if(i<8)k.nm.textContent=H.macros[i].name});
+uiPos()}
+$('slots').append(...[...Array(8)].map((_,i)=>{const b=el('button',{textContent:i+1,style:'padding:0 10px'});b.dataset.i=i;return b}));
+$('slots').onclick=e=>{const b=e.target.closest('[data-i]');if(b)hrun('h.slot',{i:+b.dataset.i}).then(both)};
+$('playb').onclick=()=>{const v=H&&H.p.play>.5?0:1;param('play',v,true);uiH()};
+$('tempo').onchange=e=>param('tempo',Math.max(40,Math.min(240,+e.target.value||120)),true);
+$('keys').onclick=e=>{const b=e.target.closest('[data-v]');if(b){param('keys',+b.dataset.v,true);uiH()}};
+function onPos(p){if(!p)return;const s0=shown();P=p;uiPos();if(shown()!==s0)needChords()}
+let lastPlay=-1;
+function uiPos(){if(!H)return;
+[...$('stages').children].forEach((b,i)=>{b.classList.toggle('on',i===ES);b.classList.toggle('live',P.r&&i===P.s)});
+const c=P.r&&C?C.chords.findIndex(x=>P.b>=x[0]&&P.b<x[0]+x[1]):-1;
+$('now').replaceChildren(el('b',{textContent:c>=0?C.chords[c][2]:'–'}),P.r?STG[P.s]+(H.autoAdvance?', Takt '+(P.bar+1)+' von '+H.stages[P.s].lengthBars:''):'');
+if(c!==lastPlay){for(const L of[$('lane'),$('mini')]){const t=L.firstElementChild.children;if(t[lastPlay])t[lastPlay].classList.remove('play');if(t[c]){t[c].classList.add('play');follow(L,t[c])}}lastPlay=c}
+$('laneinfo').textContent=C?`Phase ${STG[C.s]} · ${C.notes} Noten · Klick auf einen Akkord wechselt ihn`:''}
+
+/* ---------- Akkordspur ---------- */
+let want='',notes=[],nKey='';
+function needChords(){if(!H)return;const s=shown(),k=H.slot+'/'+H.cv+'/'+s;if(k===want)return;want=k;
+call('h.chords',{s}).then(c=>{if(!c||!c.chords||want!==k)return;C=c;nKey='';drawTiles();uiPos()})}
+let PPB=20;/* Pixel pro Schlag */
+function tiles(box,ppb){box.style.width=(C.loopLen*ppb)+'px';
+box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
+b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(c[3]+1))+(c[5]?' fest':'')}));b.style.left=(c[0]*ppb+1)+'px';b.style.width=(c[1]*ppb-2)+'px';b.onclick=()=>chordPop(i);return b}))}
+function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,64/Math.min(...C.chords.map(c=>c[1]))));
+const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,72/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
+tiles($('tiles'),PPB)}
+const ro=new ResizeObserver(()=>drawTiles());ro.observe($('lane'));ro.observe($('mini'));
+function follow(L,t){if(L.scrollWidth<=L.clientWidth+2||popFor)return;const x=t.offsetLeft;if(x<L.scrollLeft||x+t.offsetWidth>L.scrollLeft+L.clientWidth)L.scrollLeft=Math.max(0,x-8)}
+async function listen(ns){if(P.r)return;clearTimeout(listen.t);(listen.on||[]).forEach(n=>call('noteOff',{n,raw:true}));listen.on=ns;ns.forEach(n=>call('noteOn',{n,v:.7,raw:true}));listen.t=setTimeout(()=>{ns.forEach(n=>call('noteOff',{n,raw:true}));listen.on=[]},900)}
+const ROM=['I','II','III','IV','V','VI','VII'];
+async function chordPop(i){const c=C.chords[i],s=C.s,at={s,bar:c[3],half:c[4]};selT=[c[3],c[4]];
+const list=await call('h.choices',at)||[];const cur=list.find(x=>x.cur);
+const row=mode==='plt'?$('mini'):$('lane');const tile=()=>row.firstElementChild.children[i]||row;
+const again=r=>{applyH(r);selT=[c[3],c[4]];const wait=()=>want.endsWith('/'+s)&&C.cv>=H.cv?setTimeout(()=>chordPop(i)):setTimeout(wait,30);wait()};
+openPop(tile(),p=>{p.style.width='450px';tile().classList.add('sel');
+p.append(el('div',{className:'row'},el('h3',{textContent:'Takt '+(c[3]+1)+(c[4]?', zweite Hälfte':'')+': '+c[2]}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
+el('div',{className:'row'},el('button',{textContent:'Anhören',disabled:P.r||!cur,onclick:()=>listen(cur.notes)}),el('button',{textContent:'Neu würfeln',onclick:()=>call('h.reroll',at).then(again)}),
+el('button',{textContent:c[5]?'Lösen':'Festhalten',onclick:()=>call(c[5]?'h.unlock':'h.lock',at).then(again)})));
+const btn=x=>el('button',{textContent:x.n,className:x.cur?'cur':'',onclick:()=>{listen(x.notes);call('h.fix',{...at,d:x.d,t:x.t}).then(again)}});
+const seen=new Set(),top=list.filter(x=>!x.cur&&!seen.has(x.d)&&seen.add(x.d)).slice(0,5);
+p.append(el('div',{className:'note',textContent:'Passt gut zu den Nachbarn'}),el('div',{className:'cg'},...top.map(btn)));
+p.append(el('div',{className:'note',textContent:'Alle spielbaren Akkorde der Tonart'}));
+for(let d=0;d<7;d++){const g=list.filter(x=>x.d===d).sort((a,b)=>a.t-b.t);if(g.length)p.append(el('div',{style:'display:grid;grid-template-columns:28px minmax(0,1fr);gap:6px;align-items:start'},el('span',{className:'note',style:'padding-top:6px',textContent:ROM[d]}),el('div',{className:'cg'},...g.map(btn))))}})}
+const roll=$('roll');
+function drawRoll(){const L=$('lane'),w=L.clientWidth,h=L.clientHeight-58;if(!C||w<10||h<10)return;
+roll.style.left=L.scrollLeft+'px';roll.style.width=w+'px';roll.style.height=h+'px';
+const[x]=fit(roll);x.clearRect(0,0,w,h);
+const from=Math.floor(L.scrollLeft/PPB/4)*4,to=Math.ceil((L.scrollLeft+w)/PPB/4)*4,k=want+from+'-'+to;
+if(k!==nKey){nKey=k;call('h.notes',{s:C.s,from:Math.max(0,from-8),to}).then(n=>{if(Array.isArray(n)&&nKey===k)notes=n})}
+const X=b=>b*PPB-L.scrollLeft;x.lineWidth=1;
+for(let b=from;b<=to;b+=1){const bar=b%4===0;x.strokeStyle=bar?'rgba(230,240,232,.16)':'rgba(230,240,232,.05)';x.beginPath();x.moveTo(X(b)+.5,0);x.lineTo(X(b)+.5,h);x.stroke()}
+let lo=127,hi=0;for(let i=1;i<notes.length;i+=5){lo=Math.min(lo,notes[i]);hi=Math.max(hi,notes[i])}
+if(hi<lo)return;lo-=2;hi+=2;const nh=h/(hi-lo+1),bh=Math.max(2.5,nh-1);
+for(let i=0;i<notes.length;i+=5){const a=X(notes[i+2]/96),bw=Math.max(2,notes[i+3]/96*PPB-1.5);const y=(hi-notes[i+1])*nh,b0=notes[i+2]/96,live=P.r&&P.s===C.s&&P.b>=b0&&P.b<b0+notes[i+3]/96;
+x.globalAlpha=live?1:.35+notes[i+4]/127*.5;x.fillStyle=live?'#fff':NC[notes[i]];x.beginPath();x.roundRect(a,y,bw,bh,Math.min(2.5,bh/2));x.fill()}
+x.globalAlpha=1;if(P.r){x.fillStyle='#ff7a59';x.fillRect(X(P.b)-1,0,2,h)}}
+
+/* ---------- DNA-Strang: alle 24 Harmonie-Gene auf einen Blick ---------- */
+const hgc=el('canvas',{id:'hgc'});let hlay=null,hhov=-1;
+const HK=['Ton','Skala','Kompl','Spann','Lage','H-Rhy','Wdh','Bass','Pad','Arp','A-Tmp','A-Ri','Dyn','Hum','Energ','Spw','P-Rhy','Strum','B-Stil','A-Okt','A-Lng','A-Mus','Schl','B-Okt'];
+const HCOL=i=>[7,18,23].includes(i)?NC[0]:[8,16,17].includes(i)?NC[1]:[9,10,11,19,20,21].includes(i)?NC[2]:'#c9a6ff';
+function drawHG(){const[x,w,h]=fit(hgc);x.clearRect(0,0,w,h);if(!H||w<10)return;const N=24,st=w/N,top=14,bot=h-44,bh=bot-top;hlay={st,top,bot,bh};
+for(let s=0;s<2;s++){x.strokeStyle=s?'rgba(255,122,89,.5)':'rgba(124,207,138,.5)';x.lineWidth=2;x.beginPath();for(let X=0;X<=w;X+=3){const ph=X/w*Math.PI*7,Y=s?bot+7-Math.sin(ph)*5:top-7+Math.sin(ph)*5;X?x.lineTo(X,Y):x.moveTo(X,Y)}x.stroke()}
 x.font='11px system-ui';x.textAlign='center';
-for(let i=0;i<N;i++){const X=st*i+st*.15,bw=st*.7,v=H.genes[i];x.fillStyle=i===hhov?'#2c4a39':'#1e3429';x.beginPath();x.roundRect(X,top,bw,bh,Math.min(bw/2,8));x.fill();
-x.save();x.beginPath();x.roundRect(X,top,bw,bh,Math.min(bw/2,8));x.clip();x.fillStyle=i<16?'#7ccf8a':'#4d6657';x.fillRect(X,bot-v*bh,bw,v*bh);x.restore();
-x.fillStyle=i===hhov?'#fff':'#9db3a4';x.fillText(HG[i][0],X+bw/2,i%2?h-4:h-19)}}
+for(let i=0;i<N;i++){const X=st*i+st*.17,bw=st*.66,v=H.genes[i];x.fillStyle=i===hhov?'#2c4a39':'#1e3429';x.beginPath();x.roundRect(X,top,bw,bh,Math.min(bw/2,7));x.fill();
+x.save();x.beginPath();x.roundRect(X,top,bw,bh,Math.min(bw/2,7));x.clip();x.fillStyle=HCOL(i);x.fillRect(X,bot-v*bh,bw,v*bh);x.restore();
+x.fillStyle=i===hhov?'#fff':'#9db3a4';x.fillText(HK[i],X+bw/2,i%2?h-4:h-18)}}
 function hAt(e){const r=hgc.getBoundingClientRect();return{i:Math.max(0,Math.min(23,Math.floor((e.clientX-r.left)/hlay.st))),Y:e.clientY-r.top}}
-function hShow(i){$('hgene').textContent=i<0||!H?'Balken ziehen ändert ein Gen. Neue Gene ergeben neue Akkorde und Rhythmen.':HG[i][1]+': '+Math.round(H.genes[i]*100)+' %'}
-function hSet(e){const{i,Y}=hAt(e);hhov=i;const v=Math.max(0,Math.min(1,1-(Y-hlay.top)/hlay.bh));H.genes[i]=v;tq('g','h.gene',{i,v});hShow(i)}
+function hShow(i){const t=$('hgene');if(!t)return;if(i<0||!H){t.textContent='Balken ziehen ändert ein Gen.';return}const v=H.genes[i];
+tq('gt','h.geneText',{i,v},r=>{if(r&&$('hgene'))$('hgene').textContent=(info?info.genes[i]:'')+': '+r})}
+function hSet(e){const{i,Y}=hAt(e);const g=hdrag===true?i:hdrag-1;hdrag=g+1;hhov=g;const v=Math.max(0,Math.min(1,1-(Y-hlay.top)/hlay.bh));H.genes[g]=v;sendG(g,v);hShow(g)}
 hgc.addEventListener('pointerdown',e=>{if(!H||!hlay)return;hgc.setPointerCapture(e.pointerId);hdrag=true;hSet(e)});
-hgc.addEventListener('pointermove',e=>{if(!H||!hlay)return;if(hdrag)hSet(e);else{hhov=hAt(e).i;hShow(hhov)}});
-const hup=()=>{if(!hdrag)return;hdrag=false;const p=hpend;hpend=null;if(p)applyH(p)};
+hgc.addEventListener('pointermove',e=>{if(!H||!hlay)return;if(hdrag)hSet(e);else{const i=hAt(e).i;if(i!==hhov){hhov=i;hShow(i)}}});
+const hup=()=>{if(!hdrag)return;hdrag=false;endG();const p=hpend;hpend=null;if(p)applyH(p)};
 hgc.addEventListener('pointerup',hup);hgc.addEventListener('pointercancel',hup);
 hgc.addEventListener('pointerleave',()=>{if(!hdrag){hhov=-1;hShow(-1)}});
-/* Ansicht */
-let mode='akk';
-function setMode(m){mode=m;document.body.classList.toggle('akk',m==='akk');[...$('mode').children].forEach(b=>b.classList.toggle('on',b.dataset.m===m))}
+
+/* ---------- Ansicht ---------- */
+function setMode(m){mode=m;closePop();document.body.className=m;[...$('mode').children].forEach(b=>b.classList.toggle('on',b.dataset.m===m));head()}
 $('mode').onclick=e=>{const b=e.target.closest('[data-m]');if(b)setMode(b.dataset.m)};
-setMode('akk');
 
 /* ---------- Start ---------- */
 function connect(){const b=B();if(!b){setTimeout(connect,50);return}
@@ -426,11 +648,12 @@ b.addEventListener('__juce__complete',({promiseId,result})=>{const r=pend.get(pr
 b.addEventListener('state',x=>apply(unpack(x)));
 b.addEventListener('harmony',x=>applyH(unpack(x)));
 b.addEventListener('pos',x=>onPos(typeof x==='string'?unpack(x):x));
-call('defs').then(d=>{if(Array.isArray(d))defs=d;return call('state')}).then(apply).then(()=>call('h.state')).then(applyH)}
+Promise.all([call('defs'),call('presets'),call('h.info')]).then(([d,p,i])=>{if(Array.isArray(d))defs=d;if(Array.isArray(p))presets=p;info=i;
+if(i)$('prog').append(...i.progs.map((n,k)=>el('option',{value:k,textContent:n})));buildG();buildL();return Promise.all([call('state'),call('h.state')])}).then(([s,h])=>{apply(s);applyH(h)})}
 buildKb();connect();
 setTimeout(()=>{if(!S){const d=$('err');d.style.display='block';d.textContent+='Keine Verbindung zum Plugin.\n'}},5000);
 let lastT=performance.now();
-function frame(now){const dt=now-lastT;lastT=now;grow=Math.min(1,grow+dt/700);pulse=Math.max(0,pulse-dt/400);if(mode==='akk'){drawLoop($('loopc'),true);drawHG()}else{drawGarden();drawDNA()}drawLoop($('mini'),false);requestAnimationFrame(frame)}
+function frame(now){const dt=now-lastT;lastT=now;grow=Math.min(1,grow+dt/700);pulse=Math.max(0,pulse-dt/400);if(mode==='akk'){drawRoll();if(gt===5)drawHG()}else{drawGarden();drawDNA()}requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 }
 </script>

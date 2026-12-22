@@ -1,0 +1,396 @@
+// Test des Keimling-Instruments ohne Oberfläche: Parameter <-> Gene, Slots mit eigenem Klang,
+// Phasen nach Songposition, Akkorde wählen und festhalten, Tasten-Akkorde, Undo, Zustand.
+#include "Factory.h"
+#include "PluginProcessor.h"
+#include <cstdio>
+#include <map>
+
+juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
+static int fails = 0;
+#define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER (Zeile %d): %s\n", __LINE__, msg); ++fails; } else std::printf ("ok: %s\n", msg); } while (0)
+
+using juce::var;
+static var args (std::initializer_list<std::pair<const char*, var>> kv)
+{
+    auto* o = new juce::DynamicObject();
+    for (auto& x : kv) o->setProperty (x.first, x.second);
+    return var (o);
+}
+
+struct Head : juce::AudioPlayHead
+{
+    double beat = 0; bool playing = false; double bpm = 120;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p; p.setBpm (bpm); p.setIsPlaying (playing); p.setPpqPosition (beat); return p;
+    }
+};
+
+struct Result { double rms = 0; float peak = 0, step = 0; bool finite = true; std::vector<juce::MidiMessage> midi; };
+
+static Result render (KeimlingProcessor& p, Head& h, double beats, juce::MidiBuffer first = {}, int block = 256)
+{
+    Result r; double sum = 0; long count = 0; float prev = 0;
+    juce::AudioBuffer<float> buf (2, block);
+    const double per = h.bpm / 60.0 / 48000.0;
+    for (double done = 0; done < beats - 1e-9; done += block * per)
+    {
+        juce::MidiBuffer m; m.swapWith (first); first.clear();
+        p.processBlock (buf, m);
+        for (const auto e : m) r.midi.push_back (e.getMessage());
+        for (int i = 0; i < block; ++i)
+            for (int c = 0; c < 2; ++c)
+            {
+                const float x = buf.getSample (c, i);
+                if (! std::isfinite (x)) r.finite = false;
+                r.peak = std::max (r.peak, std::abs (x)); sum += x * x; ++count;
+                if (c == 0) { r.step = std::max (r.step, std::abs (x - prev)); prev = x; }
+            }
+        if (h.playing) h.beat += block * per;
+        p.syncNow();
+    }
+    r.rms = std::sqrt (sum / (double) std::max (1L, count));
+    return r;
+}
+
+static juce::String chordNames (KeimlingProcessor& p, int stage = 0)
+{
+    juce::String s;
+    const auto v = p.command ("h.chords", args ({ { "s", stage } }));
+    for (auto& c : *v["chords"].getArray()) s << c[2].toString() << (((int) c[5]) ? "* " : " ");
+    return s.trim();
+}
+
+static int balance (const Result& r)    // Note-Ons minus Note-Offs
+{
+    int n = 0; for (auto& m : r.midi) n += m.isNoteOn() ? 1 : m.isNoteOff() ? -1 : 0; return n;
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };
+    auto host = [] (KeimlingProcessor& p, const char* id, float v01) { p.params.getParameter (id)->setValueNotifyingHost (v01); };
+
+    KeimlingProcessor p; Head head;
+    p.setPlayHead (&head);
+    p.setPlayConfigDetails (0, 2, 48000, 256);
+    p.prepareToPlay (48000, 256);
+
+    // ---------- Parameter ----------
+    {
+        CHECK (p.getParameters().size() < 256, "alle Parameter passen in die Liste des Arrangements");
+        CHECK (p.getParameters()[0]->getName (40) == "Ast" && p.getParameters()[7]->getName (40) == "Arpeggio", "alte Parameter behalten ihren Platz");
+        p.command ("setGene", args ({ { "i", (int) km::F1C }, { "v", 0.31 } }));
+        CHECK (std::abs (value (p, "g_f1c") - 0.31f) < 1e-6f, "Gen in der Oberfläche bewegt den Host-Parameter");
+        host (p, "g_f1c", 0.62f); p.syncNow();
+        CHECK (std::abs ((double) p.stateVar()["genes"][(int) km::F1C] - 0.62) < 1e-4, "Automation ändert das Gen");
+        host (p, "h0", (7 + 0.5f) / 12); p.syncNow();
+        CHECK ((int) p.harmonyVar()["key"] == 7, "Automation ändert die Tonart");
+        p.command ("h.set", args ({ { "k", "key" }, { "v", 2 } }));
+        CHECK (std::abs (value (p, "h0") - 2.5f / 12) < 1e-6f, "Tonart in der Oberfläche bewegt den Parameter");
+        CHECK (p.params.getParameter ("h0")->getCurrentValueAsText() == "D", "Tonart als Text");
+        std::printf ("   Filter-Text: %s\n", p.params.getParameter ("g_f1c")->getCurrentValueAsText().toRawUTF8());
+        p.command ("undo", {});
+    }
+
+    // ---------- Akkorde ----------
+    {
+        p.command ("h.set", args ({ { "k", "progression" }, { "v", 1 } }));
+        p.command ("h.set", args ({ { "k", "scale" }, { "v", 0 } }));
+        std::printf ("   Akkorde: %s\n", chordNames (p).toRawUTF8());
+        const auto before = chordNames (p);
+        p.command ("h.gene", args ({ { "i", 12 }, { "v", 0.9 } }));
+        CHECK (chordNames (p) == before, "Dynamik würfelt die Akkorde nicht neu");
+        const auto list = p.command ("h.choices", args ({ { "s", 0 }, { "bar", 2 }, { "half", 0 } }));
+        CHECK (list.size() > 10, "Auswahl spielbarer Akkorde");
+        const auto pick = list[4];
+        p.command ("h.fix", args ({ { "bar", 2 }, { "half", 0 }, { "d", pick["d"] }, { "t", pick["t"] } }));
+        const auto want = pick["n"].toString() + "*";
+        CHECK (juce::StringArray::fromTokens (chordNames (p), " ", "")[2] == want, "gewählter Akkord steht im Takt");
+        p.command ("h.set", args ({ { "k", "progression" }, { "v", 0 } }));
+        const auto a = chordNames (p);
+        p.command ("h.variation", {});
+        const auto b = chordNames (p);
+        CHECK (a != b && juce::StringArray::fromTokens (b, " ", "")[2] == want, "neue Variation behält den festen Akkord");
+        p.command ("h.undo", {});
+        CHECK (chordNames (p) == a, "Undo");
+        p.command ("h.redo", {});
+        CHECK (chordNames (p) == b, "Redo");
+        p.command ("h.reroll", args ({ { "s", 0 }, { "bar", 1 }, { "half", 0 } }));
+        const auto c = juce::StringArray::fromTokens (chordNames (p), " ", "");
+        CHECK (c[1].endsWith ("*") && c[1] != juce::StringArray::fromTokens (b, " ", "")[1] + "*", "einzelner Akkord neu gewürfelt");
+        p.command ("h.unlockAll", {});
+        CHECK (! chordNames (p).contains ("*"), "alle Akkorde gelöst");
+        const auto file = p.command ("h.midi", args ({ { "s", 1 } })).toString();
+        juce::MidiFile mf; juce::FileInputStream in ((juce::File (file)));
+        CHECK (in.openedOk() && mf.readFrom (in) && mf.getNumTracks() == 3 && mf.getTrack (0)->getNumEvents() > 4, "MIDI-Export mit 3 Spuren");
+        juce::File (file).deleteFile();
+    }
+
+    // ---------- Phasen folgen der Songposition ----------
+    {
+        // Grundwerte: Keimen 8, Wachsen 16, Blühen 16 Takte
+        head.playing = true;
+        const std::pair<int, int> at[] = { { 0, 0 }, { 7, 0 }, { 8, 1 }, { 23, 1 }, { 24, 2 }, { 39, 2 }, { 40, 0 }, { 48, 1 } };
+        bool ok = true;
+        for (auto [bar, stage] : at)
+        {
+            head.beat = bar * 4.0 + 1;
+            render (p, head, 0.1);
+            if ((int) p.positionVar()["s"] != stage) { ok = false; std::printf ("   Takt %d: Phase %d\n", bar, (int) p.positionVar()["s"]); }
+        }
+        CHECK (ok, "jede Songposition hat ihre feste Phase");
+        host (p, "phase", 1.0f); p.syncNow(); head.beat = 0; render (p, head, 0.1);
+        CHECK ((int) p.positionVar()["s"] == 2 && ! (bool) p.harmonyVar()["autoAdvance"], "Phase automatisierbar");
+        host (p, "phase", 0.0f); p.syncNow();
+        CHECK ((bool) p.harmonyVar()["autoAdvance"], "zurück auf automatisch");
+
+        // Blockgröße ändert nichts am Gespielten
+        p.command ("h.stageSet", args ({ { "s", 0 }, { "k", "mutationRate" }, { "v", 0 } }));
+        p.command ("h.stageSet", args ({ { "s", 1 }, { "k", "mutationRate" }, { "v", 0 } }));
+        p.command ("h.stageSet", args ({ { "s", 2 }, { "k", "mutationRate" }, { "v", 0 } }));
+        p.command ("h.gene", args ({ { "i", 9 }, { "v", 1 } }));       // genug Noten, egal welche Variation
+        for (int k = 0; k < 2; ++k) p.command ("h.stageSet", args ({ { "s", k }, { "k", "density" }, { "v", 1 } }));
+        std::vector<int> played[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            head.playing = false; render (p, head, 1); head.playing = true; head.beat = 6 * 4.0;
+            for (auto& m : render (p, head, 16, {}, k ? 1024 : 64).midi) if (m.isNoteOn()) played[k].push_back (m.getNoteNumber() * 1000 + m.getChannel());
+        }
+        for (size_t i = 0; i < std::min (played[0].size(), played[1].size()); ++i)
+            if (played[0][i] != played[1][i]) { std::printf ("   Unterschied bei Note %d von %d: %d / %d\n", (int) i, (int) played[0].size(), played[0][i], played[1][i]); break; }
+        // am Ende darf ein Block Unterschied sein
+        const size_t n = std::min (played[0].size(), played[1].size());
+        CHECK (n > 20 && std::equal (played[0].begin(), played[0].begin() + (long) n - 8, played[1].begin()), "Phasenwechsel unabhängig von der Blockgröße");
+        head.playing = false;
+        render (p, head, 1);
+    }
+
+    // ---------- Slots mit eigenem Klang ----------
+    {
+        p.command ("h.slot", args ({ { "i", 0 } }));
+        p.command ("preset", args ({ { "name", "Supersaw" } }));
+        const auto genesA = juce::JSON::toString (p.stateVar()["genes"]);
+        host (p, "slot", 1.0f / 7); p.syncNow();
+        p.command ("preset", args ({ { "name", "Marimba" } }));
+        const auto genesB = juce::JSON::toString (p.stateVar()["genes"]);
+        host (p, "slot", 0.0f); p.syncNow();
+        CHECK (juce::JSON::toString (p.stateVar()["genes"]) == genesA && genesA != genesB, "Slot 1 behält seinen Klang");
+        host (p, "slot", 1.0f / 7); p.syncNow();
+        CHECK (juce::JSON::toString (p.stateVar()["genes"]) == genesB && p.stateVar()["name"].toString() == "Marimba", "Slot 2 behält seinen Klang");
+        host (p, "slot", 0.0f); p.syncNow();
+    }
+
+    // ---------- Transponieren, während Noten klingen ----------
+    {
+        head.playing = true; head.beat = 0;
+        auto r = render (p, head, 6.3);
+        host (p, "transpose", 1.0f);
+        auto r2 = render (p, head, 8);
+        head.playing = false;
+        auto r3 = render (p, head, 0.5);
+        std::map<int, int> open;
+        for (auto* q : { &r, &r2, &r3 }) for (auto& m : q->midi) { const int key = m.getChannel() * 128 + m.getNoteNumber(); if (m.isNoteOn()) open[key] = 1; else if (m.isNoteOff()) open[key] = 0; }
+        int hanging = 0; for (auto& o : open) hanging += o.second;
+        CHECK (hanging == 0, "keine hängenden Noten beim Transponieren");
+        host (p, "transpose", 0.5f);
+        CHECK ((int) value (p, "transpose") == 0, "Transponieren zurück");
+    }
+
+    // ---------- Tasten-Akkorde ----------
+    {
+        render (p, head, 40);
+        host (p, "keys", 1.0f);
+        p.command ("h.set", args ({ { "k", "key" }, { "v", 0 } })); p.command ("h.set", args ({ { "k", "scale" }, { "v", 0 } }));
+        juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+        auto r = render (p, head, 1, m);
+        std::printf ("   Taste C4:"); for (auto& x : r.midi) if (x.isNoteOn()) std::printf (" %s", juce::MidiMessage::getMidiNoteName (x.getNoteNumber(), true, true, 4).toRawUTF8()); std::printf ("\n");
+        CHECK (balance (r) >= 3 && r.rms > 0.005, "eine Taste spielt einen Akkord");
+        juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+        CHECK (balance (render (p, head, 1, off)) == -balance (r), "Loslassen beendet den ganzen Akkord");
+        host (p, "keys", 0.0f);
+    }
+
+    // ---------- Makros ----------
+    {
+        p.command ("preset", args ({ { "name", "Orgel" } }));
+        juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.8f), 0);
+        render (p, head, 1, m);
+        const auto open = render (p, head, 2);
+        host (p, "macro1", 0.0f);
+        render (p, head, 1);
+        const auto closed = render (p, head, 2);
+        std::printf ("   Makro Helligkeit: RMS %.4f -> %.4f, Sprung %.4f -> %.4f\n", open.rms, closed.rms, open.step, closed.step);
+        CHECK (closed.rms < open.rms && closed.step < open.step * 0.5, "Makro wirkt in der klingenden Note");
+        const float before = value (p, "g_f1c");
+        CHECK (std::abs ((double) p.stateVar()["genes"][(int) km::F1C] - before) < 1e-4, "Makro verändert das Gen selbst nicht");
+        host (p, "macro1", 0.5f);
+        p.command ("h.macro", args ({ { "m", 7 }, { "clear", true }, { "name", "Mein Knopf" }, { "gene", (int) km::O2L }, { "depth", 0.5 } }));
+        CHECK (p.harmonyVar()["macros"][7]["name"].toString() == "Mein Knopf", "Makro neu belegt");
+        juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, 48), 0); render (p, head, 1, off);
+    }
+
+    // ---------- Werks-Keimlinge ----------
+    {
+        int bad = 0;
+        for (int i = 0; i < (int) km::factorySeeds().size(); ++i)
+        {
+            if (! p.command ("h.factory", args ({ { "i", i } })).isObject()) { ++bad; continue; }
+            float lv[3]; const char* ids[3] = { "lvlBass", "lvlPad", "lvlArp" };
+            for (int k = 0; k < 3; ++k) lv[k] = value (p, ids[k]);
+            double part[3];
+            head.playing = true;
+            for (int k = 0; k < 3; ++k)     // jede Ebene allein, 8 Takte in Phase Blühen
+            {
+                for (int j = 0; j < 3; ++j) host (p, ids[j], j == k ? lv[j] : 0.0f);
+                head.beat = 24 * 4.0; part[k] = render (p, head, 32, {}, 512).rms;
+                head.playing = false; render (p, head, 8, {}, 512); head.playing = true;
+            }
+            for (int j = 0; j < 3; ++j) host (p, ids[j], lv[j]);
+            head.beat = 24 * 4.0;
+            const auto r = render (p, head, 32, {}, 512);
+            head.playing = false; render (p, head, 8, {}, 512);
+            std::printf ("   %-18s RMS %.3f Spitze %.2f  Bass %.3f Pad %.3f Arp %.3f  %s\n", km::factorySeeds()[(size_t) i].name, r.rms, r.peak, part[0], part[1], part[2], chordNames (p, 2).substring (0, 50).toRawUTF8());
+            if (! r.finite || r.rms < 0.02 || r.peak > 1.0f) ++bad;
+            if (p.harmonyVar()["layers"][0].toString().isEmpty()) ++bad;
+        }
+        CHECK (bad == 0, "alle Werks-Keimlinge klingen ohne Clipping");
+        p.command ("h.undo", {});
+        CHECK (p.harmonyVar()["name"].toString() == juce::String::fromUTF8 (km::factorySeeds()[km::factorySeeds().size() - 2].name), "Undo holt den vorigen Keimling zurück");
+    }
+
+    // ---------- Zustand ----------
+    {
+        p.command ("h.lockAll", args ({ { "s", 1 } }));
+        host (p, "macro3", 0.8f); host (p, "g_f1r", 0.77f); host (p, "h12", 0.21f);   // noch nicht vom Timer übernommen
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        KeimlingProcessor q; q.prepareToPlay (48000, 256);
+        q.setStateInformation (mb.getData(), (int) mb.getSize());
+        for (int i = 0; i < 3; ++i) { p.syncNow(); q.syncNow(); }
+        int diff = 0;
+        for (int i = 0; i < p.getParameters().size(); ++i)
+            if (std::abs (p.getParameters()[i]->getValue() - q.getParameters()[i]->getValue()) > 1e-4f) { ++diff; std::printf ("   anders: %s\n", p.getParameters()[i]->getName (40).toRawUTF8()); }
+        CHECK (diff == 0, "alle Parameter wiederhergestellt");
+        CHECK (chordNames (p, 1) == chordNames (q, 1), "Akkorde und feste Akkorde wiederhergestellt");
+        CHECK (q.harmonyVar()["macros"][7]["name"].toString() == "Mein Knopf", "Makro-Belegung wiederhergestellt");
+        CHECK (q.stateVar()["name"] == p.stateVar()["name"], "Klang wiederhergestellt");
+    }
+
+    // ---------- Auf einer Spur des Arrangements ----------
+    {
+        KeimlingProcessor q, other; Head h;
+        q.setPlayHead (&h); q.prepareToPlay (48000, 256);
+        for (auto* x : { &q, &other }) { x->command ("h.factory", args ({ { "i", 6 } })); x->syncNow(); }
+        for (int i = 0; i < 3; ++i) q.command ("h.stageSet", args ({ { "s", i }, { "k", "mutationRate" }, { "v", 0 } }));   // sonst ändert der Zufall mitten im Vergleich ein Gen
+        const auto otherBefore = other.trackNotes (other.naturalBeats());
+
+        // trackNotes = das, was die eigene Schleife spielt
+        const double len = q.naturalBeats();
+        const auto notes = q.trackNotes (len);
+        h.playing = true; h.beat = 0;
+        int ons = 0; std::map<int, int> want, got;
+        for (const auto& m : render (q, h, len).midi) if (m.isNoteOn()) { ++ons; ++got[(m.getChannel() - 1) * 1000 + m.getNoteNumber()]; }
+        for (const auto& t : notes) ++want[t.part * 1000 + t.pitch];
+        CHECK (len > 0 && ons > 50 && std::abs (ons - (int) notes.size()) <= 6, "trackNotes liefert die Noten der eigenen Schleife");
+        int off = 0; for (auto& [k, n] : want) off += std::abs (n - got[k]);
+        CHECK (off <= 6, "trackNotes: gleiche Tonhöhen je Ebene");
+        const auto part2 = q.trackNotes (8, 8);
+        CHECK (! part2.empty() && part2.front().start < 8 && part2.back().start < 8, "trackNotes ab einer Stelle im Song");
+        h.playing = false; render (q, h, 16);
+
+        // Spurmodus: ohne Noten Stille, sonst nur die Noten der Spur
+        q.setTrackMode (true);
+        h.playing = true; h.beat = 0;
+        auto r = render (q, h, 32);
+        CHECK (r.midi.empty() && r.peak < 1e-4f, "Spurmodus: eigene Schleife schweigt");
+        for (int ch = 1; ch <= 4; ++ch)
+        {
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (ch, 60, 0.8f), 0);
+            r = render (q, h, 1, on);
+            const bool fwd = r.midi.size() == 1 && r.midi[0].isNoteOn() && r.midi[0].getChannel() == ch && r.midi[0].getNoteNumber() == 60;
+            juce::MidiBuffer end; end.addEvent (juce::MidiMessage::noteOff (ch, 60), 0);
+            const auto e = render (q, h, 32, end);
+            CHECK (fwd && r.rms > 1e-4 && e.midi.size() == 1 && e.midi[0].isNoteOff(), "Spurmodus: Note klingt, endet und geht an den MIDI-Ausgang");
+        }
+        {
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (2, 60, 0.8f), 0);
+            render (q, h, 1, on);
+            q.setTrackMode (false); h.playing = false;
+            const auto e = render (q, h, 1);
+            CHECK (e.midi.size() == 1 && e.midi[0].isNoteOff(), "Ende des Spurmodus lässt keine Note hängen");
+            q.setTrackMode (true);
+        }
+        host (q, "play", 1); r = render (q, h, 16);
+        CHECK (! r.midi.empty(), "Vorhören, solange das Arrangement steht");
+        h.playing = true; h.beat = 0; render (q, h, 1);
+        CHECK (value (q, "play") < 0.5f, "Das Vorhören endet, wenn das Arrangement startet");
+        h.playing = false; render (q, h, 1);
+
+        // Neue Akkorde melden: einmal je Bewegung, nicht bei Klang oder Name
+        int calls = 0; q.onChordsEdited = [&calls] { ++calls; };
+        auto settle = [&q] { q.syncNow(); juce::Thread::sleep (180); q.syncNow(); };
+        settle(); calls = 0;
+        q.command ("h.variation", {}); q.syncNow();
+        CHECK (calls == 0, "Meldung wartet, bis die Bewegung ruht");
+        settle(); CHECK (calls == 1, "Neue Variation wird gemeldet");
+        for (int i = 0; i < 5; ++i) q.command ("h.gene", args ({ { "i", 4 }, { "v", 0.1 * i } }));
+        settle(); CHECK (calls == 2, "Eine Reglerbewegung ist eine Meldung");
+        q.command ("h.set", args ({ { "k", "name" }, { "v", "Anders" } }));
+        q.command ("h.layer", args ({ { "i", 1 }, { "name", "ast:3:0.8" } }));
+        settle(); CHECK (calls == 2, "Name und Klang ändern keine Noten");
+        q.command ("h.undo", {}); q.command ("h.undo", {}); q.command ("h.undo", {});
+        settle(); CHECK (calls == 3, "Undo wird gemeldet");
+
+        // Zweite Instanz bleibt unberührt
+        const auto now = other.trackNotes (other.naturalBeats());
+        bool same = now.size() == otherBefore.size();
+        for (size_t i = 0; same && i < now.size(); ++i) same = now[i].pitch == otherBefore[i].pitch && now[i].start == otherBefore[i].start;
+        CHECK (same, "Eine Instanz ändert die andere nicht");
+
+        // Der Spurmodus steht nicht im gespeicherten Zustand
+        juce::MemoryBlock mb; q.getStateInformation (mb);
+        KeimlingProcessor c; c.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (! c.trackMode(), "Spurmodus wird nicht gespeichert");
+    }
+
+    // ---------- Ebene auf einem Ast ----------
+    {
+        KeimlingProcessor q; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256); q.setTrackMode (true);
+        auto hit = [&] (int ch)
+        {
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (ch, 60, 0.8f), 0);
+            const double v = render (q, h, 1, on).step;
+            juce::MidiBuffer end; end.addEvent (juce::MidiMessage::noteOff (ch, 60), 0);
+            render (q, h, 24, end); return v;
+        };
+        const double pad = hit (2), arp = hit (3);
+        double moved = 0;
+        for (int b = 1; b <= 7; ++b)
+        {
+            q.command ("h.layer", args ({ { "i", 1 }, { "name", "ast:" + juce::String (b) + ":0.9" } }));
+            moved = std::max (moved, std::abs (hit (2) - pad) / pad);
+        }
+        CHECK (moved > 0.1, "Pad auf einem Ast klingt anders als der Samen");
+        CHECK (std::abs (hit (3) - arp) < 0.05 * arp, "Die anderen Ebenen bleiben");
+        const auto st = q.command ("h.scatter", {});
+        CHECK (st["layers"][0].toString().startsWith ("ast:") && st["layers"][0] != st["layers"][1], "Ebenen verteilen: jede auf ihren Ast");
+    }
+
+    // ---------- Rechenzeit ----------
+    {
+        p.command ("h.factory", args ({ { "i", 6 } }));
+        head.playing = true; head.beat = 24 * 4.0;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        render (p, head, 64, {}, 128);
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("   dichtester Keimling, 32 s Musik in Blöcken zu 128: %.0f ms (%.1f %% eines Kerns)\n", ms, ms / 320.0);
+        head.playing = false; render (p, head, 60);
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
+        render (p, head, 64, {}, 128);
+        std::printf ("   Stille: %.1f ms\n", juce::Time::getMillisecondCounterHiRes() - t1);
+    }
+
+    std::printf (fails ? "\n%d Fehler\n" : "\nAlle Tests bestanden\n", fails);
+    return fails ? 1 : 0;
+}
