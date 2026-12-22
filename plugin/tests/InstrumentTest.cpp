@@ -532,6 +532,21 @@ int main (int argc, char** argv)
         }
         std::printf ("   Zufallsklang: %d von 30 verstimmt\n", wrong);
         CHECK (wrong <= 3, "Zufallsklänge spielen die gespielte Note");
+        // Gesperrte Gene bleiben, auch wenn sie den Klang verstimmen oder leise machen
+        const int locked[] = { km::F1C, km::O1L, km::O2S, km::AA, km::NL };
+        const float odd[] = { 0.05f, 0.1f, 0.9f, 0.9f, 0.9f };
+        for (int k = 0; k < 5; ++k)
+        {
+            q.command ("setGene", args ({ { "i", locked[k] }, { "v", odd[k] } }));
+            if (! (bool) q.command ("state", {})["locks"][locked[k]]) q.command ("lock", args ({ { "i", locked[k] } }));
+        }
+        bool kept = true;
+        for (int n = 0; n < 10; ++n)
+        {
+            const auto s = q.command ("random", {});
+            for (int k = 0; k < 5; ++k) kept = kept && std::abs ((float) s["genes"][locked[k]] - odd[k]) < 0.001f;
+        }
+        CHECK (kept, "Gesperrte Gene bleiben beim Zufallsklang stehen");
         CHECK (! km::parseGrown ("dna:zz").on && ! km::parseGrown ("").on && km::parseGrown ("dna:80").on, "Kaputte Klangtexte werden erkannt");
     }
 

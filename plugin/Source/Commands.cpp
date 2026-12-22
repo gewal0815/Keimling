@@ -179,7 +179,7 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
             Genome g = seed.genes;
             for (int i = 0; i < NG; ++i)
                 if (!seed.locks[size_t(i)] && geneDefs()[size_t(i)].mutates) g[size_t(i)] = r.nextFloat();
-            g = inTune(seed.genes, g);
+            g = inTune(seed.genes, g, seed.locks);
             if (!seed.locks[AS]) g[AS] = std::max(g[AS], 0.3f);
             if (!seed.locks[O1L]) g[O1L] = std::max(g[O1L], 0.4f);
             if (const float db = soundLevel(g, 62); db > bestDb) { best = g; bestDb = db; }
