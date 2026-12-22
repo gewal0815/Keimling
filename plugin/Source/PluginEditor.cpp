@@ -68,6 +68,11 @@ void KeimlingEditor::resized() { web.setBounds (getLocalBounds()); }
 void KeimlingEditor::timerCallback()
 {
     // Änderungen von außen (Automation, Laden eines Projekts) an die Oberfläche melden
+    // Ein verdecktes Fenster bekommt nichts; beim Wiederzeigen alles neu schicken.
+    const bool showing = isShowing();
+    if (showing && ! wasShowing) lastSent = lastHarmony = -1;
+    wasShowing = showing;
+    if (! showing) return;
     const int v = proc.stateVersion();
     if (v != lastSent)
     {

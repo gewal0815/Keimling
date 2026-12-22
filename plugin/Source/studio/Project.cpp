@@ -112,7 +112,7 @@ var clipToVar (const Clip& c)
     set (co, "id", juce::String (c.id)); set (co, "name", juce::String (c.name));
     set (co, "start", r6 (c.start)); set (co, "len", r6 (c.len)); set (co, "colour", c.colour); set (co, "mute", c.mute);
     juce::Array<var> notes;   // kompakt: [t, len, pitch, vel]
-    for (auto& n : c.notes) { juce::Array<var> a { r4 (n.t), r4 (n.len), n.pitch, r4 (n.vel) }; notes.add (a); }
+    for (auto& n : c.notes) { juce::Array<var> a { r4 (n.t), r4 (n.len), n.pitch, r4 (n.vel) }; if (n.ch > 0) a.add (n.ch); notes.add (a); }
     set (co, "notes", notes);
     if (! c.ctl.empty())
     {
@@ -120,6 +120,7 @@ var clipToVar (const Clip& c)
         for (auto& e : c.ctl) { juce::Array<var> a { r4 (e.t), e.num, r4 (e.val) }; ctl.add (a); }
         set (co, "ctl", ctl);
     }
+    if (c.gen) { set (co, "gen", true); set (co, "genPos", r6 (c.genPos)); set (co, "genLen", r6 (c.genLen)); }
     if (c.isAudio())
     {
         set (co, "file", juce::String (c.file)); set (co, "offset", r6 (c.offset)); set (co, "fileLen", r6 (c.fileLen));
@@ -139,13 +140,14 @@ bool clipFromVar (const var& cv, Clip& out)
             if (auto* q = nv.getArray(); q && q->size() >= 4)
             {
                 Note n { (double) (*q)[0], std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
-                         juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]) };
+                         juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]), q->size() > 4 ? juce::jlimit (0, 16, (int) (*q)[4]) : 0 };
                 c.notes.push_back (n);
             }
     if (auto* cs = cv["ctl"].getArray())
         for (auto& ev : *cs)
             if (auto* q = ev.getArray(); q && q->size() >= 3)
                 c.ctl.push_back ({ (double) (*q)[0], juce::jlimit (0, 129, (int) (*q)[1]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[2]) });
+    c.gen = flag (cv, "gen"); c.genPos = num (cv, "genPos", 0); c.genLen = std::max (0.0, num (cv, "genLen", 0));
     c.file = str (cv, "file");
     if (c.isAudio())
     {
@@ -210,7 +212,7 @@ bool trackFromVar (const var& v, Track& t)
 var toVar (const Project& p, bool withStates)
 {
     auto o = obj();
-    set (o, "format", "keimling-studio"); set (o, "version", 1);
+    set (o, "format", "keimling-studio"); set (o, "version", 2);
     set (o, "uuid", juce::String (p.uuid)); set (o, "name", juce::String (p.name));
     set (o, "bpm", r4 (p.bpm)); set (o, "loopStart", r4 (p.loopStart)); set (o, "loopEnd", r4 (p.loopEnd));
     set (o, "loop", p.loop); set (o, "metronome", p.metronome); set (o, "bars", p.bars); set (o, "snap", r4 (p.snap));
@@ -258,6 +260,16 @@ bool fromVar (const var& v, Project& out)
         }
     if (auto* a = v["macros"].getArray())
         for (int i = 0; i < a->size() && i < numMacros; ++i) p.macros[(size_t) i] = (*a)[i].toString().toStdString();
+    // Bis Version 1 spielte eine Keimling-Spur ohne Clips von selbst mit. Jetzt stehen ihre Noten in einem Clip
+    if (num (v, "version", 1) < 2)
+        for (auto& t : p.tracks)
+            if (t.inst == Inst::Keimling && t.clips.empty())
+            {
+                double end = p.loopEnd;
+                for (auto& o : p.tracks) for (auto& c : o.clips) end = std::max (end, c.start + c.len);
+                Clip c; c.id = newId().toStdString(); c.name = t.name; c.gen = true; c.len = std::min (end, 512.0);
+                t.clips.push_back (std::move (c));
+            }
     p.sel = juce::jlimit (0, std::max (0, (int) p.tracks.size() - 1), p.sel);
     out = std::move (p);
     return true;

@@ -12,7 +12,17 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
 - Stage in automatic mode = `stageAtBar(song bar)`. No clock state, so any song position always sounds the same.
 - Four synths: bass, pad, arp and live notes. A silent synth costs nothing.
 - Order of the sound: genes, garden branch, stage brightness (generated layers only), macros.
+- A layer takes its sound from the seed, from a branch of the plant (`layerSounds` = `ast:<branch>:<growth>`,
+  follows the genes live) or from a factory sound (its name).
 - MIDI out: ch 1 bass, 2 pad, 3 arp, 4 one-finger chords.
+
+## On a track of the arrangement
+- `setTrackMode(true)` (never saved): the own loop is silent while the song plays, only incoming notes sound.
+  Channel 1 bass, 2 pad, 3 arpeggio, others the live sound. All of them go to MIDI out. The page's play button
+  previews the loop while the song stands still. No mutation in this mode.
+- `trackNotes(beats, from)` = the notes the own loop would play there, `naturalBeats()` = one full pass.
+- `onChordsEdited` comes once, 150 ms after an edit in the UI came to rest, and only if the notes changed.
+- Notes from the page's keyboard use channel 15, chord previews channel 16.
 
 ## Parameters (`Params.h`)
 - The arrangement stores automation **by parameter index: only append, never reorder**.

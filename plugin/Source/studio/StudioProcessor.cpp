@@ -25,6 +25,8 @@ float lerpParam (const FxParam& p, float v)
 const int kColours = 12;
 } // namespace
 
+static Clip cutClip (Clip& c, double beat, double bpm);
+
 static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout l;
@@ -62,6 +64,7 @@ bool StudioProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 void StudioProcessor::prepareToPlay (double sr, int block)
 {
     const juce::ScopedLock l (prepareLock);
+    if (sr != lastSr && ! recorders.empty()) { eng.recording.store (false); eng.playing.store (false); }      // Aufnahme behält ihre Samplerate: hier endet sie
     lastSr = sr; lastBlock = block; prepared = true;
     uiMidi.reset (sr);
     // In einer DAW verteilt die DAW selbst auf die Kerne; eigene Threads nur in der App
@@ -170,7 +173,7 @@ size_t clipSig (const Track& t)
     for (auto& c : t.clips)
     {
         mix (c.start); mix (c.len); mix (c.mute ? 1 : 0);
-        for (auto& n : c.notes) { mix (n.t); mix (n.len); mix (n.pitch); mix (n.vel); }
+        for (auto& n : c.notes) { mix (n.t); mix (n.len); mix (n.pitch); mix (n.vel); mix (n.ch); }
         for (auto& x : c.ctl) { mix (x.t); mix (x.num); mix (x.val); }
         if (c.isAudio()) { h ^= std::hash<std::string>{} (c.file) + (h << 6); for (double x : { c.offset, c.fadeIn, c.fadeOut, (double) c.gain }) mix (x); }
     }
@@ -219,6 +222,14 @@ void StudioProcessor::sync()
                     juce::MemoryBlock mb;
                     if (mb.fromBase64Encoding (t.keimState.str())) k->setStateInformation (mb.getData(), (int) mb.getSize());
                 }
+                else
+                {
+                    auto nm = obj(); set (nm, "k", "name"); set (nm, "v", juce::String (t.name)); k->command ("h.set", nm);     // im Fenster steht, zu welcher Spur er gehört
+                    if (std::any_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return &o != &t && o.inst == Inst::Keimling; }))
+                        k->command ("h.variation", {});              // jeder weitere Keimling bekommt eigene Akkorde
+                }
+                k->setTrackMode (true);                              // es klingt nur, was in den Clips der Spur steht
+                k->onChordsEdited = [this, id = juce::String (t.id)] { chordsEdited (id); };
                 r->sub = std::move (k);
             }
             r->prepare (sr, block);
@@ -229,6 +240,13 @@ void StudioProcessor::sync()
     FxPlan pa = planFx (eng.busA, proj.busA.fx, host, &eng.playHead, sr, block, err);
     FxPlan pb = planFx (eng.busB, proj.busB.fx, host, &eng.playHead, sr, block, err);
     FxPlan pm = planFx (eng.master, proj.master.fx, host, &eng.playHead, sr, block, err);
+
+    for (size_t i = 0; i < next.size(); ++i)
+        if (auto* k = dynamic_cast<KeimlingProcessor*> (next[i]->sub.get()))
+        {
+            fillKeimling (proj.tracks[i], *k);
+            if (proj.tracks[i].keimState.empty()) captureKeimling (proj.tracks[i], *k);
+        }
 
     std::vector<std::shared_ptr<const EventList>> events;
     std::vector<bool> evChanged;
@@ -302,6 +320,101 @@ void StudioProcessor::sync()
     if (err.isNotEmpty()) lastError = err;
 }
 
+// ======================================================================
+// Keimling und seine Clips
+// ======================================================================
+KeimlingProcessor* StudioProcessor::keimling (const juce::String& id)
+{
+    auto* r = rtFor (id);
+    return r ? dynamic_cast<KeimlingProcessor*> (r->sub.get()) : nullptr;
+}
+
+// Keimling-Clips, die noch nicht (oder nach dem Verlängern nicht ganz) gefüllt sind, aus dem Instrument füllen
+void StudioProcessor::fillKeimling (Track& t, KeimlingProcessor& k)
+{
+    for (auto& c : t.clips)
+    {
+        if (! c.gen) continue;
+        if (c.len <= 0) c.len = juce::jlimit (4.0, 512.0, k.naturalBeats());
+        if (c.genLen >= c.len - 1e-6) continue;
+        for (auto& n : k.trackNotes (c.genPos + c.len))
+        {
+            const double at = n.start - c.genPos;
+            if (at < c.genLen - 1e-6 || at < 0 || at >= c.len - 1e-6) continue;
+            c.notes.push_back ({ at, std::max (0.01, n.length), n.pitch, (float) n.velocity / 127.0f, n.part + 1 });
+        }
+        c.genLen = c.len;
+        keimLen[juce::String (t.id)] = k.naturalBeats();
+    }
+}
+
+// In einer Keimling-Ansicht wurden Akkorde geändert: die Noten dieser Spur (und nur dieser) neu schreiben
+static size_t noteSum (const KeimlingProcessor& k)
+{
+    size_t h = 17;
+    auto mix = [&h] (double v) { h = h * 1000003u ^ std::hash<double>{} (v); };
+    mix (k.naturalBeats());
+    for (auto& n : k.trackNotes (k.naturalBeats())) { mix (n.part * 128 + n.pitch); mix (n.start); mix (n.length); mix (n.velocity); }
+    return h;
+}
+
+// Den Stand des Keimlings zu den Noten der Spur merken: Undo stellt beides zusammen wieder her
+void StudioProcessor::captureKeimling (Track& t, KeimlingProcessor& k)
+{
+    juce::MemoryBlock mb; k.getStateInformation (mb);
+    t.keimState = mb.toBase64Encoding().toStdString();
+    const juce::String id (t.id);
+    keimNotes[id] = noteSum (k);
+    keimSeen[id] = { k.stateVersion(), k.harmonyVersion(), 0 };
+}
+
+// Klangänderungen im Keimling-Fenster nachführen, damit ein späteres Undo der Akkorde den Klang nicht mit zurückdreht
+void StudioProcessor::watchKeimlinge()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    for (auto& t : proj.tracks)
+    {
+        if (t.inst != Inst::Keimling) continue;
+        auto* k = keimling (juce::String (t.id)); if (! k) continue;
+        auto& s = keimSeen[juce::String (t.id)];
+        if (k->stateVersion() == s.sound && k->harmonyVersion() == s.harmony) { s.since = 0; continue; }
+        if (s.since == 0) { s.since = std::max (1u, now); continue; }
+        if (now - s.since < 1000) continue;
+        if (noteSum (*k) == keimNotes[juce::String (t.id)]) captureKeimling (t, *k);     // andere Noten meldet chordsEdited
+        else s.since = now;
+    }
+}
+
+void StudioProcessor::chordsEdited (const juce::String& id)
+{
+    auto* t = track (id); auto* k = keimling (id);
+    if (! t || ! k || exporting) return;
+    if (auto it = keimNotes.find (id); it != keimNotes.end() && it->second == noteSum (*k)) return;      // steht schon so in der Spur
+    const auto now = juce::Time::getMillisecondCounter();
+    if (editTag != id || now - editTime > 1000) edit();              // eine Reglerbewegung = ein Undo-Schritt
+    editTag = id; editTime = now;
+    const double len = juce::jlimit (4.0, 512.0, k->naturalBeats()), before = keimLen.count (id) ? keimLen[id] : len;
+    int gens = 0; for (auto& c : t->clips) gens += c.gen;
+    if (gens == 0)
+    {
+        double at = 0;
+        for (auto& c : t->clips) at = std::max (at, c.start + c.len);
+        Clip c; c.id = newId().toStdString(); c.name = t->name; c.gen = true; c.len = 0; c.start = at;
+        t->clips.push_back (std::move (c));
+    }
+    for (auto& c : t->clips)
+    {
+        if (! c.gen) continue;
+        // Ein unveränderter Clip über einen ganzen Durchgang wächst und schrumpft mit
+        if (gens == 1 && c.genPos == 0 && std::abs (c.len - before) < 1e-6) c.len = len;
+        c.notes.clear(); c.genLen = 0;
+    }
+    keimLen[id] = len;
+    captureKeimling (*t, *k);
+    t->keimRev = ++keimRevs;
+    changed();
+}
+
 void StudioProcessor::rebuildCcMap()
 {
     targetTable.clear();
@@ -373,6 +486,7 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
 
 void StudioProcessor::pushUndo()
 {
+    editTag = {};
     undoStack.push_back (proj);
     if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
     redoStack.clear();
@@ -729,6 +843,14 @@ void StudioProcessor::finishRecording()
 
 void StudioProcessor::finishExport()
 {
+    if (exportWait > 0)
+    {
+        if (++exportWait < 5 || (exportWait < 300 && ! pool.ready (exportFrom, std::max (1.0, eng.bpm.load())))) return;
+        exportWait = 0;
+        eng.capture.store (true);
+        eng.playing.store (true);
+        return;
+    }
     float l[8192], r[8192];
     for (int got; (got = eng.readExport (l, r, 8192)) > 0;)
         if (exportWriter) { const float* ch[2] = { l, r }; exportWriter->writeFromFloatArrays (ch, 2, got); }
@@ -753,6 +875,7 @@ void StudioProcessor::timerCallback()
         applyProjectVar (juce::JSON::parse (s));
     }
     host.scanStep();
+    watchKeimlinge();
     emptyTrash();
 
     Engine::Msg m;
@@ -932,6 +1055,71 @@ void StudioProcessor::generateChords (const juce::var& a)
     }
 }
 
+// Akkorde als einen Clip in eine Spur schreiben. {track, parts: "all"|"chords"|"bass"|"arp", key, scale, bars, ...}
+// Eine Keimling-Spur würfelt in ihrem eigenen Instrument, damit Ansicht und Clip dasselbe zeigen.
+juce::var StudioProcessor::trackChords (const juce::var& a)
+{
+    const auto id = S (a["track"]);
+    auto* t = track (id);
+    if (! t || t->inst == Inst::Drums || t->inst == Inst::Audio) return false;
+    if (auto* k = keimling (id))
+    {
+        captureTrack ((size_t) trackIndex (id));
+        edit(); editTag = id; editTime = juce::Time::getMillisecondCounter();     // alles Folgende ist ein Undo-Schritt
+        auto h = [k] (const char* key, const var& v) { auto o = obj(); set (o, "k", key); set (o, "v", v); k->command ("h.set", o); };
+        if (! a["key"].isVoid()) h ("key", a["key"]);
+        if (! a["scale"].isVoid()) h ("scale", a["scale"]);
+        if (! a["bars"].isVoid()) h ("loopBars", a["bars"]);
+        k->command ("h.variation", {});
+        chordsEdited (id);
+        auto o = obj(); set (o, "v", ver.load()); return o;
+    }
+    keimling::Genome g {};
+    juce::Random r;
+    for (auto& x : g) x = r.nextFloat();
+    auto mid = [] (int i, int n) { return ((float) i + 0.5f) / (float) n; };
+    g[keimling::gene::Key] = mid (juce::jlimit (0, 11, (int) D (a["key"], 9)), 12);
+    g[keimling::gene::Scale] = mid (juce::jlimit (0, 6, (int) D (a["scale"], 1)), 7);
+    if (! a["complexity"].isVoid()) g[keimling::gene::Complexity] = (float) D (a["complexity"]);
+    if (! a["energy"].isVoid()) g[keimling::gene::EnergyCurve] = (float) D (a["energy"]);
+    keimling::ArrangerSettings s;
+    s.bars = juce::jlimit (1, 128, (int) D (a["bars"], 8));
+    s.seed = (uint64_t) r.nextInt64();
+    const auto arr = keimling::Arranger::generate (g, s);
+    const auto parts = S (a["parts"]);
+    const int only = parts == "bass" ? 0 : parts == "chords" ? 1 : parts == "arp" ? 2 : -1;
+    Clip c; c.id = newId().toStdString(); c.start = std::max (0.0, D (a["start"], 0)); c.len = arr.loopLengthBeats();
+    c.name = arr.chords.empty() ? "Akkorde" : arr.chords.front().chord.name() + " …";
+    if (only != 1 && only >= 0)
+        for (auto& n : arr.notes) { if ((int) n.part == only) c.notes.push_back ({ n.startBeat, n.lengthBeats, n.pitch, n.velocity / 127.0f }); }
+    else
+    {
+        // Akkorde vollständig aushalten, nicht nur wo das Pad gerade spielt
+        for (size_t i = 0; i < arr.chords.size(); ++i)
+        {
+            const auto& ch = arr.chords[i];
+            const double end = i + 1 < arr.chords.size() ? arr.chords[i + 1].startBeat : c.len;
+            for (auto p : ch.chord.notes) c.notes.push_back ({ ch.startBeat, std::max (0.25, end - ch.startBeat), (int) p, 0.7f });
+        }
+        if (only < 0) for (auto& n : arr.notes) if ((int) n.part != 1) c.notes.push_back ({ n.startBeat, n.lengthBeats, n.pitch, n.velocity / 127.0f });
+    }
+    edit();
+    // Ersetzt, was im Bereich liegt; angeschnittene Clips behalten den Rest
+    const double end = c.start + c.len;
+    std::vector<Clip> keep;
+    for (auto& o : t->clips)
+    {
+        if (o.start >= end || o.start + o.len <= c.start) { keep.push_back (o); continue; }
+        Clip left = o;
+        if (left.start + left.len > end + 0.01) { auto right = cutClip (left, std::max (end, left.start), proj.bpm); if (right.len > 0.01) keep.push_back (std::move (right)); }
+        if (o.start < c.start - 0.01) { cutClip (left, c.start, proj.bpm); keep.push_back (std::move (left)); }
+    }
+    keep.push_back (std::move (c));
+    t->clips = std::move (keep);
+    changed();
+    auto o = obj(); set (o, "v", ver.load()); return o;
+}
+
 void StudioProcessor::addDemoContent()
 {
     proj.name = "Neues Projekt";
@@ -950,6 +1138,8 @@ void StudioProcessor::addDemoContent()
     drums.sendA = 0.1f;
     auto keim = makeTrack (Inst::Keimling, "Keimling", 4);
     keim.sendA = 0.25f;
+    Clip k; k.id = newId().toStdString(); k.name = "Keimling"; k.gen = true; k.len = 32;       // wird beim Laden des Instruments gefüllt
+    keim.clips.push_back (k);
     proj.tracks.push_back (keim);      // Keimling spielt im Takt des Arrangements
     proj.tracks.push_back (drums);
     proj.sel = 0;
@@ -964,10 +1154,11 @@ static Clip cutClip (Clip& c, double beat, double bpm)       // kürzt c und gib
     Clip b = c; b.id = newId().toStdString(); b.start = beat; b.len = c.len - at; b.notes.clear(); b.ctl.clear();
     std::vector<Note> keep; std::vector<CtlEv> keepCtl;
     for (auto& n : c.notes)
-        if (n.t < at) keep.push_back ({ n.t, std::min (n.len, at - n.t), n.pitch, n.vel });
-        else b.notes.push_back ({ n.t - at, n.len, n.pitch, n.vel });
+        if (n.t < at) keep.push_back ({ n.t, std::min (n.len, at - n.t), n.pitch, n.vel, n.ch });
+        else b.notes.push_back ({ n.t - at, n.len, n.pitch, n.vel, n.ch });
     for (auto& x : c.ctl) if (x.t < at) keepCtl.push_back (x); else b.ctl.push_back ({ x.t - at, x.num, x.val });
     c.notes = std::move (keep); c.ctl = std::move (keepCtl); c.len = at;
+    if (c.gen) { b.genPos += at; b.genLen = std::max (0.0, c.genLen - at); c.genLen = std::min (c.genLen, at); }
     if (c.isAudio()) { b.offset += at * 60 / bpm; c.fadeOut = 0; b.fadeIn = 0; }
     return b;
 }
@@ -1023,10 +1214,12 @@ juce::var StudioProcessor::clipOps (const juce::var& a)
             {
                 const double d = c.start - g.start;
                 // was in einem Teil verborgen war, bleibt weg, statt im verbundenen Clip hörbar zu werden
-                for (auto& n : c.notes) if (n.t >= 0 && n.t < c.len) g.notes.push_back ({ n.t + d, std::min (n.len, c.len - n.t), n.pitch, n.vel });
+                for (auto& n : c.notes) if (n.t >= 0 && n.t < c.len) g.notes.push_back ({ n.t + d, std::min (n.len, c.len - n.t), n.pitch, n.vel, n.ch });
                 for (auto& x : c.ctl) if (x.t >= 0 && x.t < c.len) g.ctl.push_back ({ x.t + d, x.num, x.val });
                 g.len = std::max (g.len, d + c.len);
+                g.gen = g.gen && c.gen && std::abs (c.genPos - g.genPos - d) < 1e-3;      // nur was zusammengehört, folgt weiter dem Keimling
             }
+            g.genLen = g.len;
             t->clips.erase (std::remove_if (t->clips.begin(), t->clips.end(), [&] (const Clip& c)
                             { return std::any_of (parts.begin(), parts.end(), [&] (const Clip& x) { return x.id == c.id; }); }), t->clips.end());
             add (*t, std::move (g));
@@ -1055,6 +1248,15 @@ juce::var StudioProcessor::clipOps (const juce::var& a)
                 if (c->isAudio()) c->offset = std::max (0.0, c->offset - d * 60 / proj.bpm);
                 for (auto& n : c->notes) n.t += d;
                 for (auto& x : c->ctl) x.t += d;
+                if (c->gen)
+                {
+                    // davor neu aufgedeckt: aus dem Keimling holen, soweit es dort etwas gibt
+                    if (d > 0 && c->genPos > 0 && c->notes.end() == std::find_if (c->notes.begin(), c->notes.end(), [] (const Note& n) { return n.t < 0; }))
+                        if (auto* k = keimling (juce::String (t->id)))
+                            for (auto& n : k->trackNotes (c->genPos))
+                                if (const double at = n.start - (c->genPos - d); at >= 0 && at < d - 1e-6) c->notes.push_back ({ at, n.length, n.pitch, (float) n.velocity / 127.0f, n.part + 1 });
+                    c->genPos -= d; c->genLen += d;
+                }
                 c->start = s; c->len += d;
             }
             if (! op["start"].isVoid()) c->start = std::max (0.0, D (op["start"]));
@@ -1071,6 +1273,7 @@ juce::var StudioProcessor::clipOps (const juce::var& a)
                 c->fadeIn = juce::jlimit (0.0, secs, c->fadeIn); c->fadeOut = juce::jlimit (0.0, secs - c->fadeIn, c->fadeOut);
             }
             if ((bool) op["top"]) { std::rotate (t->clips.begin() + (c - t->clips.data()), t->clips.begin() + (c - t->clips.data()) + 1, t->clips.end()); c = &t->clips.back(); }
+            if (dest != t && dest->inst != Inst::Keimling) c->gen = false;
             if (dest != t) { Clip moved = *c; t->clips.erase (t->clips.begin() + (c - t->clips.data())); dest->clips.push_back (std::move (moved)); }
         }
     }
@@ -1238,9 +1441,20 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         auto& from = name == "undo" ? undoStack : redoStack;
         auto& to = name == "undo" ? redoStack : undoStack;
         if (from.empty()) return okv();
+        std::map<std::string, int> revs;
+        for (size_t i = 0; i < proj.tracks.size(); ++i)
+            if (proj.tracks[i].inst == Inst::Keimling) { captureTrack (i); revs[proj.tracks[i].id] = proj.tracks[i].keimRev; }
         to.push_back (std::move (proj));
         proj = std::move (from.back());
         from.pop_back();
+        for (auto& t : proj.tracks)         // Akkorde geändert: der Keimling geht mit zurück, sonst zeigt sein Fenster etwas anderes als die Spur
+        {
+            auto it = revs.find (t.id);
+            auto* k = t.inst == Inst::Keimling && it != revs.end() && it->second != t.keimRev ? keimling (juce::String (t.id)) : nullptr;
+            juce::MemoryBlock mb;
+            if (k && mb.fromBase64Encoding (t.keimState.str())) { k->setStateInformation (mb.getData(), (int) mb.getSize()); captureKeimling (t, *k); }
+        }
+        editTag = {};
         return done();
     }
 
@@ -1310,6 +1524,13 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
             if (auto x = juce::parseXML (t.pluginXml)) { juce::PluginDescription d; d.loadFromXml (*x); t.pluginName = d.name.toStdString(); t.name = t.pluginName; }
         }
         if (inst == Inst::Audio) t.arm = (bool) a["arm"];
+        if (inst == Inst::Keimling) { Clip c; c.id = newId().toStdString(); c.gen = true; c.len = 0; t.clips.push_back (c); }
+        // gleiche Namen durchzählen: Keimling, Keimling 2, ...
+        {
+            const auto base = t.name;
+            for (int k = 2; std::any_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return o.name == t.name; }); ++k) t.name = base + " " + std::to_string (k);
+            for (auto& c : t.clips) c.name = t.name;
+        }
         const int at = a["at"].isVoid() ? (int) proj.tracks.size() : juce::jlimit (0, (int) proj.tracks.size(), (int) a["at"]);
         const auto id = t.id;
         proj.tracks.insert (proj.tracks.begin() + at, std::move (t));
@@ -1346,6 +1567,8 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         const bool autoName = t.name == t.pluginName || std::any_of (std::begin (defaults), std::end (defaults), [&] (const char* d) { return t.name == d; });
         t.inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : kind == "audio" ? Inst::Audio : Inst::Synth;
         t.pluginXml = xml; t.pluginName = plugName; t.pluginState = Blob(); t.keimState = Blob();
+        if (t.inst == Inst::Keimling && t.clips.empty()) { Clip c; c.id = newId().toStdString(); c.name = "Keimling"; c.gen = true; c.len = 0; t.clips.push_back (c); }
+        if (t.inst != Inst::Keimling) for (auto& c : t.clips) c.gen = false;
         if (autoName) t.name = kind == "plugin" ? plugName : defaults[(int) t.inst];
         const auto base = "t:" + S (a["id"]) + ".";
         for (auto* p : { "gene.", "drum.", "pp." }) dropTargets (base + p);
@@ -1591,7 +1814,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
             for (auto& nv : *ns) if (auto* q = nv.getArray(); q && q->size() >= 4)
                 c->notes.push_back ({ (double) (*q)[0],      // negativ: vor dem Clip-Anfang verborgen (linker Rand gekürzt)
                                        std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
-                                      juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]) });
+                                      juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]), q->size() > 4 ? juce::jlimit (0, 16, (int) (*q)[4]) : 0 });
         return done();
     }
     if (name == "quantize")
@@ -1603,9 +1826,19 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         for (auto& n : c->notes) { const double q = std::round (n.t / g) * g; n.t += (q - n.t) * str; }
         return done();
     }
+    if (name == "keimChords")     // Tonart, Skala und Takte, die in dieser Keimling-Spur gerade gelten
+    {
+        auto* k = keimling (S (a["id"])); if (! k) return false;
+        const auto h = k->command ("h.state", {});
+        const auto& ps = k->params;
+        auto gene = [&] (int i, int n) { auto* p = ps.getRawParameterValue (km::harmonyId (i)); return p ? juce::jlimit (0, n - 1, (int) (p->load() * (float) n)) : 0; };
+        auto o = obj(); set (o, "key", gene (keimling::gene::Key, 12)); set (o, "scale", gene (keimling::gene::Scale, 7)); set (o, "bars", h["loopBars"]);
+        return o;
+    }
     if (name == "chords")
     {
         if (! a["bars"].isVoid() && ((int) a["bars"] < 1 || (int) a["bars"] > 128)) return false;
+        if (S (a["track"]).isNotEmpty()) return trackChords (a);
         edit(); generateChords (a); return done();
     }
 
@@ -1775,9 +2008,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         eng.exportDone.store (false);
         eng.seekTo.store (exportFrom);
         eng.exportEnd.store (exportTo);
-        eng.capture.store (true);
-        eng.playing.store (true);
-        exporting = true;
+        exporting = true; exportWait = 1;            // startet, sobald die Audio-Dateien am Anfang geladen sind
         auto o = okv(); set (o, "file", exportFile.getFullPathName()); return o;
     }
     if (name == "exportCancel")

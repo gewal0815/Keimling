@@ -111,6 +111,8 @@ public:
     std::shared_ptr<Recorder> startRecording (const std::string& track, int channels, double rate);
     void finish (Recorder&);                              // der Audio-Thread benutzt ihn nicht mehr
 
+    bool ready (double beat, double bpm);                 // alles geladen, was ab hier zuerst erklingt
+
     size_t loadedBytes() const { return bytes.load(); }
 
 private:

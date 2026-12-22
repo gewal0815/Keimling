@@ -276,6 +276,105 @@ int main()
         CHECK (q.stateVar()["name"] == p.stateVar()["name"], "Klang wiederhergestellt");
     }
 
+    // ---------- Auf einer Spur des Arrangements ----------
+    {
+        KeimlingProcessor q, other; Head h;
+        q.setPlayHead (&h); q.prepareToPlay (48000, 256);
+        for (auto* x : { &q, &other }) { x->command ("h.factory", args ({ { "i", 6 } })); x->syncNow(); }
+        const auto otherBefore = other.trackNotes (other.naturalBeats());
+
+        // trackNotes = das, was die eigene Schleife spielt
+        const double len = q.naturalBeats();
+        const auto notes = q.trackNotes (len);
+        h.playing = true; h.beat = 0;
+        int ons = 0; std::map<int, int> want, got;
+        for (const auto& m : render (q, h, len).midi) if (m.isNoteOn()) { ++ons; ++got[(m.getChannel() - 1) * 1000 + m.getNoteNumber()]; }
+        for (const auto& t : notes) ++want[t.part * 1000 + t.pitch];
+        CHECK (len > 0 && ons > 50 && std::abs (ons - (int) notes.size()) <= 6, "trackNotes liefert die Noten der eigenen Schleife");
+        int off = 0; for (auto& [k, n] : want) off += std::abs (n - got[k]);
+        CHECK (off <= 6, "trackNotes: gleiche Tonhöhen je Ebene");
+        const auto part2 = q.trackNotes (8, 8);
+        CHECK (! part2.empty() && part2.front().start < 8 && part2.back().start < 8, "trackNotes ab einer Stelle im Song");
+        h.playing = false; render (q, h, 16);
+
+        // Spurmodus: ohne Noten Stille, sonst nur die Noten der Spur
+        q.setTrackMode (true);
+        h.playing = true; h.beat = 0;
+        auto r = render (q, h, 32);
+        CHECK (r.midi.empty() && r.peak < 1e-4f, "Spurmodus: eigene Schleife schweigt");
+        for (int ch = 1; ch <= 4; ++ch)
+        {
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (ch, 60, 0.8f), 0);
+            r = render (q, h, 1, on);
+            const bool fwd = r.midi.size() == 1 && r.midi[0].isNoteOn() && r.midi[0].getChannel() == ch && r.midi[0].getNoteNumber() == 60;
+            juce::MidiBuffer end; end.addEvent (juce::MidiMessage::noteOff (ch, 60), 0);
+            const auto e = render (q, h, 32, end);
+            CHECK (fwd && r.rms > 1e-4 && e.midi.size() == 1 && e.midi[0].isNoteOff(), "Spurmodus: Note klingt, endet und geht an den MIDI-Ausgang");
+        }
+        {
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (2, 60, 0.8f), 0);
+            render (q, h, 1, on);
+            q.setTrackMode (false); h.playing = false;
+            const auto e = render (q, h, 1);
+            CHECK (e.midi.size() == 1 && e.midi[0].isNoteOff(), "Ende des Spurmodus lässt keine Note hängen");
+            q.setTrackMode (true);
+        }
+        host (q, "play", 1); r = render (q, h, 16);
+        CHECK (! r.midi.empty(), "Vorhören, solange das Arrangement steht");
+        h.playing = true; h.beat = 0; render (q, h, 1);
+        CHECK (value (q, "play") < 0.5f, "Das Vorhören endet, wenn das Arrangement startet");
+        h.playing = false; render (q, h, 1);
+
+        // Neue Akkorde melden: einmal je Bewegung, nicht bei Klang oder Name
+        int calls = 0; q.onChordsEdited = [&calls] { ++calls; };
+        auto settle = [&q] { q.syncNow(); juce::Thread::sleep (180); q.syncNow(); };
+        settle(); calls = 0;
+        q.command ("h.variation", {}); q.syncNow();
+        CHECK (calls == 0, "Meldung wartet, bis die Bewegung ruht");
+        settle(); CHECK (calls == 1, "Neue Variation wird gemeldet");
+        for (int i = 0; i < 5; ++i) q.command ("h.gene", args ({ { "i", 4 }, { "v", 0.1 * i } }));
+        settle(); CHECK (calls == 2, "Eine Reglerbewegung ist eine Meldung");
+        q.command ("h.set", args ({ { "k", "name" }, { "v", "Anders" } }));
+        q.command ("h.layer", args ({ { "i", 1 }, { "name", "ast:3:0.8" } }));
+        settle(); CHECK (calls == 2, "Name und Klang ändern keine Noten");
+        q.command ("h.undo", {}); q.command ("h.undo", {}); q.command ("h.undo", {});
+        settle(); CHECK (calls == 3, "Undo wird gemeldet");
+
+        // Zweite Instanz bleibt unberührt
+        const auto now = other.trackNotes (other.naturalBeats());
+        bool same = now.size() == otherBefore.size();
+        for (size_t i = 0; same && i < now.size(); ++i) same = now[i].pitch == otherBefore[i].pitch && now[i].start == otherBefore[i].start;
+        CHECK (same, "Eine Instanz ändert die andere nicht");
+
+        // Der Spurmodus steht nicht im gespeicherten Zustand
+        juce::MemoryBlock mb; q.getStateInformation (mb);
+        KeimlingProcessor c; c.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (! c.trackMode(), "Spurmodus wird nicht gespeichert");
+    }
+
+    // ---------- Ebene auf einem Ast ----------
+    {
+        KeimlingProcessor q; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256); q.setTrackMode (true);
+        auto hit = [&] (int ch)
+        {
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (ch, 60, 0.8f), 0);
+            const double v = render (q, h, 1, on).step;
+            juce::MidiBuffer end; end.addEvent (juce::MidiMessage::noteOff (ch, 60), 0);
+            render (q, h, 24, end); return v;
+        };
+        const double pad = hit (2), arp = hit (3);
+        double moved = 0;
+        for (int b = 1; b <= 7; ++b)
+        {
+            q.command ("h.layer", args ({ { "i", 1 }, { "name", "ast:" + juce::String (b) + ":0.9" } }));
+            moved = std::max (moved, std::abs (hit (2) - pad) / pad);
+        }
+        CHECK (moved > 0.1, "Pad auf einem Ast klingt anders als der Samen");
+        CHECK (std::abs (hit (3) - arp) < 0.05 * arp, "Die anderen Ebenen bleiben");
+        const auto st = q.command ("h.scatter", {});
+        CHECK (st["layers"][0].toString().startsWith ("ast:") && st["layers"][0] != st["layers"][1], "Ebenen verteilen: jede auf ihren Ast");
+    }
+
     // ---------- Rechenzeit ----------
     {
         p.command ("h.factory", args ({ { "i", 6 } }));

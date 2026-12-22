@@ -336,6 +336,20 @@ void AudioPool::evict()
     old.erase (std::remove_if (old.begin(), old.end(), [this] (const Old& o) { return eng.released (o.stamp); }), old.end());
 }
 
+bool AudioPool::ready (double beat, double bpm)
+{
+    const std::lock_guard<std::mutex> l (lock);
+    const double perBeat = 60.0 / bpm;
+    for (auto& p : plans)
+        for (auto& r : p->regions)
+            if (r.start < beat + 1.0 / perBeat && r.end > beat)
+            {
+                const auto f = (juce::int64) ((r.anchorSec + (std::max (beat, r.start) - r.anchorBeat) * perBeat) * r.src->rate());
+                if (! r.src->has (f) || ! r.src->has (f + (juce::int64) (r.src->rate() * 0.5))) return false;
+            }
+    return true;
+}
+
 // ---------- Aufnahme ----------
 std::shared_ptr<Recorder> AudioPool::startRecording (const std::string& track, int channels, double r)
 {

@@ -14,7 +14,7 @@
 
 namespace st
 {
-struct Ev { double beat; uint8_t on, note, vel; };       // on: 0 aus, 1 an, 2 CC, 3 Pitchbend, 4 Aftertouch
+struct Ev { double beat; uint8_t on, note, vel, ch = 0; };       // on: 0 aus, 1 an, 2 CC, 3 Pitchbend, 4 Aftertouch
 struct EventList { std::vector<Ev> ev; };          // sortiert; bei gleicher Zeit Note-Off vor Note-On
 std::shared_ptr<const EventList> buildEvents (const Track&);
 
@@ -70,7 +70,8 @@ struct TrackRT : ChannelRT
     void setPatch (const km::Genome&);                  // Message-Thread; gilt ab dem nächsten Block
     void takePatch();                                   // Audio-Thread
     // nur Audio-Thread
-    std::bitset<128> sounding, sustained;
+    std::bitset<128 * 16> sounding;                     // Kanal * 128 + Note
+    std::bitset<128> sustained;
     bool sustain = false;
     struct BEv { int off; uint8_t st, d1, d2; };
     std::vector<BEv> bev;
@@ -198,7 +199,7 @@ private:
     void renderClick (int n);
     void notesOff (TrackRT&, int off);
     void routeMidi (const juce::MidiMessage&, int off, const Seg* segs, int nseg);
-    void deliver (int idx, const uint8_t* raw, int size, int off, const Seg* segs, int nseg);
+    void deliver (int idx, bool live, const uint8_t* raw, int size, int off, const Seg* segs, int nseg);
 
     double sr = 44100, beat = 0;
     int maxBlock = 512;

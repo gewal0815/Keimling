@@ -5,9 +5,9 @@ namespace st
 struct PluginHost::Window : public juce::DocumentWindow
 {
     Window (juce::AudioProcessor& p, const juce::String& title, std::function<void()> onClose)
-        : DocumentWindow (title, juce::Colour (0xff12221a), DocumentWindow::closeButton), closed (std::move (onClose))
+        : DocumentWindow (title, juce::Colour (0xff12221a), DocumentWindow::closeButton), proc (p), closed (std::move (onClose))
     {
-        juce::AudioProcessorEditor* ed = p.createEditorIfNeeded();
+        ed = p.createEditorIfNeeded();
         if (! ed) ed = new juce::GenericAudioProcessorEditor (p);
         // Erst alle Fenstereigenschaften, dann der Inhalt: sie legen das Systemfenster neu an,
         // und eingebettete Web-Ansichten (Keimling) überstehen das nicht überall
@@ -18,7 +18,14 @@ struct PluginHost::Window : public juce::DocumentWindow
         centreWithSize (getWidth(), getHeight());
         setVisible (true);
     }
+    ~Window() override
+    {
+        proc.editorBeingDeleted (ed);       // sonst gilt die Ansicht als weiter offen und "e" zeigt beim zweiten Mal nur eine Reglerliste
+        clearContentComponent();
+    }
     void closeButtonPressed() override { juce::MessageManager::callAsync ([c = closed] { c(); }); }
+    juce::AudioProcessor& proc;
+    juce::AudioProcessorEditor* ed = nullptr;
     std::function<void()> closed;
 };
 
@@ -150,16 +157,8 @@ void PluginHost::openEditor (juce::AudioProcessor* p, const juce::String& title)
 
 void PluginHost::closeEditor (juce::AudioProcessor* p)
 {
-    if (auto it = windows.find (p); it != windows.end())
-    {
-        it->second->clearContentComponent();
-        windows.erase (it);
-    }
+    if (auto it = windows.find (p); it != windows.end()) windows.erase (it);
 }
 
-void PluginHost::closeAll()
-{
-    for (auto& w : windows) w.second->clearContentComponent();
-    windows.clear();
-}
+void PluginHost::closeAll() { windows.clear(); }
 } // namespace st

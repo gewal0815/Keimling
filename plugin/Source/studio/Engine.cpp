@@ -9,6 +9,8 @@ static constexpr float kPi = 3.14159265358979f;
 std::shared_ptr<const EventList> buildEvents (const Track& t)
 {
     auto e = std::make_shared<EventList>();
+    // Nur Keimling unterscheidet Kanäle (Bass, Pad, Arpeggio; 4 = Klang der Tasten). Andere Instrumente bekommen alles auf Kanal 1
+    const bool keim = t.inst == Inst::Keimling;
     for (auto& c : t.clips)
     {
         if (c.mute) continue;
@@ -17,8 +19,9 @@ std::shared_ptr<const EventList> buildEvents (const Track& t)
             if (n.t >= c.len || n.t < 0) continue;
             const double on = c.start + n.t, off = c.start + std::min (n.t + n.len, c.len);
             const auto vel = (uint8_t) juce::jlimit (1, 127, (int) std::lround (n.vel * 127));
-            e->ev.push_back ({ on, 1, (uint8_t) n.pitch, vel });
-            e->ev.push_back ({ std::max (on + 0.001, off - 0.0005), 0, (uint8_t) n.pitch, 0 });
+            const auto ch = (uint8_t) (! keim ? 0 : n.ch > 0 ? n.ch - 1 : 3);
+            e->ev.push_back ({ on, 1, (uint8_t) n.pitch, vel, ch });
+            e->ev.push_back ({ std::max (on + 0.001, off - 0.0005), 0, (uint8_t) n.pitch, 0, ch });
         }
         for (auto& x : c.ctl)
         {
@@ -33,6 +36,7 @@ std::shared_ptr<const EventList> buildEvents (const Track& t)
             else e->ev.push_back ({ b, 2, (uint8_t) x.num, (uint8_t) juce::jlimit (0, 127, (int) std::lround (x.val * 127)) });
         }
     }
+    if (keim) for (auto& x : e->ev) if (x.on > 1) x.ch = 3;
     std::sort (e->ev.begin(), e->ev.end(), [] (const Ev& a, const Ev& b)
                { return a.beat != b.beat ? a.beat < b.beat : (a.on == 0 ? 0 : a.on == 1 ? 2 : 1) < (b.on == 0 ? 0 : b.on == 1 ? 2 : 1); });
     return e;
@@ -202,8 +206,9 @@ bool Engine::pop (Msg& m)
 
 void Engine::notesOff (TrackRT& t, int off)
 {
-    for (int k = 0; k < 128; ++k)
-        if (t.sounding[(size_t) k]) t.bev.push_back ({ off, 0x80, (uint8_t) k, 0 });
+    if (t.sounding.any())
+        for (int k = 0; k < 128 * 16; ++k)
+            if (t.sounding[(size_t) k]) t.bev.push_back ({ off, (uint8_t) (0x80 | (k >> 7)), (uint8_t) (k & 127), 0 });
     t.sounding.reset();
     if (t.sustain) { t.bev.push_back ({ off, 0xB0, 64, 0 }); }
 }
@@ -235,6 +240,7 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     hostDriving.store (host);
     const double s = seekTo.exchange (-1);
     if (s >= 0 && ! host) { beat = s; killNotes = true; }
+    position.store (beat);                 // schon jetzt: der Lader der Audio-Dateien richtet sich danach
     const bool play = host || playing.load();
     if (wasPlaying && ! play) killNotes = true;
     wasPlaying = play;
@@ -280,17 +286,19 @@ void Engine::routeMidi (const juce::MidiMessage& m, int off, const Seg* segs, in
     int hits = 0;
     const auto& nodes = cur->nodes;
     for (int i = 0; i < (int) nodes.size(); ++i)
-        if (nodes[(size_t) i].t->midiCh.load() == ch) { deliver (i, raw, size, off, segs, nseg); ++hits; }
+        if (nodes[(size_t) i].t->midiCh.load() == ch) { deliver (i, true, raw, size, off, segs, nseg); ++hits; }
     const int selIdx = sel.load();
     if (hits == 0 && selIdx >= 0 && selIdx < (int) nodes.size() && nodes[(size_t) selIdx].t->midiCh.load() == 0)
-        deliver (selIdx, raw, size, off, segs, nseg);
+        deliver (selIdx, true, raw, size, off, segs, nseg);
 }
 
-void Engine::deliver (int idx, const uint8_t* raw, int size, int off, const Seg* segs, int nseg)
+void Engine::deliver (int idx, bool live, const uint8_t* raw, int size, int off, const Seg* segs, int nseg)
 {
     auto& t = *cur->nodes[(size_t) idx].t;
     if (size < 1 || size > 3) return;
-    const uint8_t st = raw[0];
+    // Tasten spielen bei Keimling den Klang der Tasten (Kanal 4); Noten einer anderen Spur kommen auf Kanal 1 an
+    const bool keim = t.inst == Inst::Keimling;
+    const auto st = (uint8_t) (keim ? (live ? (raw[0] & 0xF0) | 3 : raw[0]) : live ? raw[0] : raw[0] & 0xF0);
     const int type = st & 0xF0;
     if (type == 0xC0) push ({ Program, idx, size > 1 ? raw[1] : 0 });
     t.bev.push_back ({ off, st, size > 1 ? raw[1] : (uint8_t) 0, size > 2 ? raw[2] : (uint8_t) 0 });
@@ -354,8 +362,8 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
                 {
                     const int off = juce::jlimit (segs[k].s0, segs[k].s1 - 1, segs[k].s0 + (int) ((it->beat - segs[k].b0) / bps));
                     static const uint8_t status[] = { 0x80, 0x90, 0xB0, 0xE0, 0xD0 };
-                    t->bev.push_back ({ off, status[std::min<int> (it->on, 4)], it->note, it->vel });
-                    if (it->on <= 1) t->sounding[it->note] = it->on != 0;
+                    t->bev.push_back ({ off, (uint8_t) (status[std::min<int> (it->on, 4)] | it->ch), it->note, it->vel });
+                    if (it->on <= 1) t->sounding[(size_t) it->ch * 128 + it->note] = it->on != 0;
                 }
             }
         }
@@ -409,7 +417,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
                 if (meta.numBytes > 3 || meta.numBytes < 1) continue;
                 for (int j = 0; j < nt; ++j)
                     if (nodes[(size_t) j].src == idx)
-                        deliver (j, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
+                        deliver (j, false, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
             }
         }
     }

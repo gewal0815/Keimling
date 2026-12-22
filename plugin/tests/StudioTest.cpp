@@ -179,12 +179,113 @@ static void audioClipTests()
         CHECK (p.command ("peaks", args ({ { "file", juce::String (files.back()) } }))["data"].toString().length() > 40000, "Wellenform vorhanden");
         CHECK ((bool) p.command ("peaks", args ({ { "file", "../geheim.wav" } }))["missing"], "nur Dateien aus dem Audio-Ordner");
     }
+    {
+        // Eine DAW rendert offline ab einer neuen Stelle: der erste Block darf weder warten noch still sein
+        struct Head : juce::AudioPlayHead { double beat = 200; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setIsPlaying (true); i.setPpqPosition (beat); i.setBpm (120.0); return i; } } head;
+        StudioProcessor p; fresh (p, 512);
+        importWav (p, makeWav (48000, 120, [] (juce::int64) { return 0.5f; }), 0);
+        files.push_back (p.project().tracks[0].clips[0].file);
+        juce::Thread::sleep (100); p.setPlayHead (&head);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto x = renderMono (p, 512, 512);
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("   erster Block: %.3f nach %.0f ms\n", x.back(), ms);
+        CHECK (x.back() > 0.1f && ms < 1000, "Offline-Rendern ab einer neuen Stelle");
+        p.setPlayHead (nullptr);
+    }
     for (auto& f : files) { audioFile (f).deleteFile(); audioFile (f).withFileExtension ("peaks").deleteFile(); }
+}
+
+// Mehrere Keimlinge im Arrangement: eigene Akkorde, Noten in der Spur, nur diese Noten klingen
+static void keimlingTests()
+{
+    StudioProcessor p; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    auto add = [&] { return p.command ("addTrack", args ({ { "inst", "keimling" } }))["id"].toString(); };
+    const auto a = add(), b = add();
+    auto trk = [&] (const juce::String& id) -> Track& { for (auto& t : p.project().tracks) if (juce::String (t.id) == id) return t; return p.project().tracks[0]; };
+    auto key = [&] (const juce::String& id) { std::string s; for (auto& c : trk (id).clips) for (auto& n : c.notes) s += std::to_string (n.pitch) + "@" + std::to_string (n.t) + " "; return s; };
+    auto inst = [&] (const juce::String& id) { return dynamic_cast<KeimlingProcessor*> (p.instrumentOf (id)); };
+    CHECK (trk (a).name == "Keimling" && trk (b).name == "Keimling 2", "Keimlinge bekommen eigene Namen");
+    CHECK (trk (a).clips.size() == 1 && trk (a).clips[0].notes.size() > 8 && trk (b).clips[0].notes.size() > 8, "neue Keimling-Spur hat ihre Noten als Clip");
+    CHECK (inst (a) != inst (b) && key (a) != key (b), "zwei Keimlinge sind getrennt und haben eigene Akkorde");
+
+    auto settle = [&] { juce::Thread::sleep (170); for (auto& t : p.project().tracks) if (auto* k = inst (t.id)) k->syncNow(); p.pumpMessages(); };      // Keimling meldet eine Änderung, sobald sie zur Ruhe kommt
+    auto matches = [&] (const juce::String& id) { const auto w = inst (id)->trackNotes (trk (id).clips[0].len); auto& n = trk (id).clips[0].notes; return w.size() == n.size() && std::all_of (w.begin(), w.end(), [&] (auto& x) { return std::any_of (n.begin(), n.end(), [&] (auto& y) { return x.pitch == y.pitch && std::abs (x.start - y.t) < 1e-6; }); }); };
+    settle();
+    const auto a0 = key (a), b0 = key (b); const auto n0 = p.project().tracks.size();
+    inst (b)->command ("h.variation", {}); settle();                              // Knopf in der Keimling-Ansicht
+    CHECK (key (a) == a0 && key (b) != b0 && trk (b).clips.size() == 1 && p.project().tracks.size() == n0, "neue Variation im zweiten Keimling ändert nur seine Spur");
+    const auto b1 = key (b);
+    p.command ("chords", args ({ { "track", a } }));                              // Würfeln im Arrangement
+    settle();
+    CHECK (key (a) != a0 && key (b) == b1 && trk (a).clips.size() == 1 && p.project().tracks.size() == n0, "Würfeln im Arrangement schreibt nur in die eigene Spur");
+    p.command ("undo", {});
+    settle();
+    CHECK (key (a) == a0 && key (b) == b1, "ein Undo bringt die alten Akkorde zurück");
+    CHECK (matches (a) && matches (b), "Keimling-Fenster und Spur zeigen danach dieselben Akkorde");
+
+    p.command ("redo", {}); settle();
+    CHECK (key (a) != a0 && matches (a), "Redo ebenso");
+    {
+        // Klang ändern, dann im Fenster neue Akkorde, dann Undo: der Klang bleibt
+        const auto a1 = key (a);
+        auto* gene = inst (a)->getParameters()[5]; gene->setValueNotifyingHost (gene->getValue() > 0.5f ? 0.2f : 0.8f);
+        const float want = gene->getValue();
+        settle(); p.pumpMessages(); juce::Thread::sleep (1050); p.pumpMessages();
+        inst (a)->command ("h.variation", {}); settle();
+        CHECK (key (a) != a1, "neue Akkorde nach der Klangänderung");
+        p.command ("undo", {}); settle();
+        CHECK (key (a) == a1 && std::abs (gene->getValue() - want) < 0.01f, "Undo der Akkorde lässt den Klang in Ruhe");
+        std::printf ("   geprüfter Regler: %s\n", gene->getName (40).toRawUTF8());
+    }
+
+    // Nur was im Clip steht, klingt
+    p.command ("transport", args ({ { "loop", false } }));
+    p.command ("track", args ({ { "id", b }, { "mute", true } }));
+    p.command ("delClip", args ({ { "track", a }, { "clip", juce::String (trk (a).clips[0].id) } }));
+    p.command ("play", {});
+    CHECK (render (p, 3).peak < 1e-4f, "Keimling-Spur ohne Clip bleibt still");
+    p.command ("stop", {}); render (p, 0.5); p.command ("undo", {}); p.command ("seek", args ({ { "beat", 0 } })); p.command ("play", {});
+    CHECK (render (p, 3).rms > 0.003, "mit ihrem Clip klingt sie wieder");
+    p.command ("stop", {}); render (p, 0.5);
+
+    // Teilen, verlängern, laden
+    {
+        auto op = [&] (std::initializer_list<std::pair<const char*, juce::var>> kv) { juce::Array<juce::var> l { args (kv) }; p.command ("clipOps", args ({ { "ops", l } })); };
+        const double len = trk (a).clips[0].len;
+        op ({ { "op", "split" }, { "track", a }, { "clip", juce::String (trk (a).clips[0].id) }, { "at", 8 } });
+        inst (a)->command ("h.variation", {}); settle();
+        auto& cs = trk (a).clips;
+        const auto whole = inst (a)->trackNotes (len);
+        bool same = cs.size() == 2; size_t n = 0;
+        for (auto& c : cs) for (auto& x : c.notes) { ++n; same &= std::any_of (whole.begin(), whole.end(), [&] (auto& w) { return w.pitch == x.pitch && w.part + 1 == x.ch && std::abs (w.start - c.start - x.t) < 1e-6; }); }
+        CHECK (same && n == whole.size(), "geteilter Clip folgt weiter seinem Keimling");
+        const auto before = cs.back().notes.size(); const double l1 = cs.back().len;
+        op ({ { "op", "set" }, { "track", a }, { "clip", juce::String (cs.back().id) }, { "len", l1 + 16 } });
+        CHECK (trk (a).clips.back().notes.size() > before, "am rechten Rand ziehen setzt die Akkorde fort");
+        StudioProcessor q; q.prepareToPlay (48000, 256); auto pv = p.projectVar(); q.applyProjectVar (pv);
+        std::string s; for (auto& c : q.project().tracks[0].clips) for (auto& x : c.notes) s += std::to_string (x.pitch) + "@" + std::to_string (x.ch) + " ";
+        std::string s2; for (auto& c : trk (a).clips) for (auto& x : c.notes) s2 += std::to_string (x.pitch) + "@" + std::to_string (x.ch) + " ";
+        CHECK (s == s2 && ! s.empty(), "Noten und Stimmen überstehen Speichern und Laden");
+        // altes Projekt: Keimling-Spur ohne Clips
+        for (auto& t : p.project().tracks) t.clips.clear();
+        auto v = p.projectVar(); v.getDynamicObject()->setProperty ("version", 1); q.applyProjectVar (v);
+        CHECK (q.project().tracks[0].clips.size() == 1 && ! q.project().tracks[0].clips[0].notes.empty(), "Projekt aus der letzten Version bekommt den Clip nachgetragen");
+    }
+    // Akkord-Tab auf einer Synth-Spur
+    {
+        const auto s = p.command ("addTrack", args ({ { "inst", "synth" } }))["id"].toString();
+        const auto n1 = p.project().tracks.size();
+        for (int i = 0; i < 2; ++i) p.command ("chords", args ({ { "track", s }, { "parts", "chords" }, { "bars", 4 }, { "start", 4 } }));
+        CHECK (p.project().tracks.size() == n1 && trk (s).clips.size() == 1 && trk (s).clips[0].start == 4 && trk (s).clips[0].len == 16 && trk (s).clips[0].notes.size() >= 12, "Akkord-Tab schreibt einen Clip in die gewählte Spur");
+    }
 }
 
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    keimlingTests();
     audioClipTests();
 
     // ---------- Presets ----------

@@ -9,6 +9,8 @@
 #include <map>
 #include <set>
 
+class KeimlingProcessor;
+
 class StudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
@@ -88,6 +90,12 @@ private:
     void finishExport();
     void rebuildCcMap();
     void finishRecording();
+    KeimlingProcessor* keimling (const juce::String& trackId);
+    void fillKeimling (st::Track&, KeimlingProcessor&);
+    void chordsEdited (const juce::String& trackId);
+    void captureKeimling (st::Track&, KeimlingProcessor&);
+    void watchKeimlinge();
+    juce::var trackChords (const juce::var& a);
     void startRecorders();
     void stopRecorders();
     void importAudio (const juce::File&, const juce::String& title, bool deleteAfter, const juce::String& trackId, double start);
@@ -130,6 +138,13 @@ private:
     std::map<juce::String, float> autoApplied;
     std::unique_ptr<juce::AudioFormatWriter> exportWriter;
     juce::File exportFile;
+    int exportWait = 0;                            // noch nicht gestartet: Audio-Dateien laden
+    std::map<juce::String, double> keimLen;        // Länge eines Durchgangs, als zuletzt Noten geschrieben wurden
+    std::map<juce::String, size_t> keimNotes;     // Prüfsumme der zuletzt geschriebenen Noten
+    struct KeimSeen { int sound = -1, harmony = -1; juce::uint32 since = 0; };
+    std::map<juce::String, KeimSeen> keimSeen;    // zuletzt gemerkter Stand je Keimling (watchKeimlinge)
+    int keimRevs = 0;
+    juce::String editTag; juce::uint32 editTime = 0;
     bool exporting = false, exportLoopWas = true;
     double exportFrom = 0, exportTo = 0;
     std::set<juce::String> heldParams;            // gerade in einer Plugin-Ansicht angefasst

@@ -31,7 +31,7 @@ private:
     std::shared_ptr<const std::string> p;
 };
 
-struct Note { double t = 0, len = 1; int pitch = 60; float vel = 0.8f; };     // t relativ zum Clip-Anfang, in Vierteln
+struct Note { double t = 0, len = 1; int pitch = 60; float vel = 0.8f; int ch = 0; };     // t relativ zum Clip-Anfang, in Vierteln; ch 1..3: Bass, Pad, Arpeggio von Keimling, 0: keine Angabe
 struct CtlEv { double t = 0; int num = 1; float val = 0; };                    // num 0..127 CC, 128 Pitchbend, 129 Aftertouch; val 0..1
 
 struct Clip
@@ -42,6 +42,10 @@ struct Clip
     bool mute = false;
     std::vector<Note> notes;
     std::vector<CtlEv> ctl;          // aufgenommene Controller, Pitchbend, Aftertouch
+    // Clip von Keimling: Noten stammen aus dem Instrument der Spur (ab genPos in dessen Ablauf) und werden neu
+    // geschrieben, wenn dort die Akkorde geändert werden. genLen: so weit ist er schon gefüllt; len 0 = ein ganzer Durchgang
+    bool gen = false;
+    double genPos = 0, genLen = 0;
     // Audio-Clip: Datei im Audio-Ordner (leer = MIDI-Clip); Zeiten der Datei in Sekunden
     std::string file;
     double offset = 0, fileLen = 0, fadeIn = 0, fadeOut = 0;
@@ -71,6 +75,7 @@ struct Track
     std::string pluginXml, pluginName;
     Blob pluginState;
     Blob keimState;           // Zustand des Keimling-Instruments (Base64)
+    int keimRev = 0;          // zählt Akkordänderungen dieser Sitzung (nicht gespeichert): daran erkennt Undo, ob der Keimling mit zurück muss
     std::string midiSrc;             // Spur-ID: deren erzeugte Noten spielen diese Spur (z. B. Keimling -> VST3)
     float vol = 0.7937f, pan = 0, sendA = 0, sendB = 0;   // vol: Faderstellung 0..1 (0.7937 = 0 dB)
     bool mute = false, solo = false, arm = false;

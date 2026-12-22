@@ -18,7 +18,7 @@ private:
     KeimlingProcessor& proc;
     juce::WebBrowserComponent web;
     int lastSent = -1, lastHarmony = -1, posTick = 0;
-    bool lastRunning = false;
+    bool lastRunning = false, wasShowing = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KeimlingEditor)
 };
