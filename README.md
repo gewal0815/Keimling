@@ -94,7 +94,11 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 - Synth-Spuren: **66 Gene als Drehregler**, **36 Werks-Presets** in 8 Kategorien.
 - Neu im Klang: Filter mit 24 dB, Analog-Drift, Anschlag → Filter.
 - **8 Inserts pro Spur** mit 12 eingebauten Effekten oder VST3-Effekten.
-- **Mixer** (F3) mit Fader, Pan, Mute/Solo, Pegel und Sends auf FX A (Hall) und FX B (Delay), dazu Master mit Limiter.
+- **Mixer** (F3) mit Fader, Pan, Mute/Solo, Pegel und Sends auf FX A (Hall) und FX B (Delay), dazu Master mit Limiter. Er lässt sich auch unten andocken (Reiter **Mixer**).
+- **Gruppen**: Spurköpfe mit Strg wählen, Rechtsklick, „Neue Gruppe“. Oder bei jeder Spur den **Ausgang** wählen (Inspektor, Mixer, Spurmenü).
+- **FX-Kanäle**: „+ Send“ bei einer Spur legt einen Kanal mit einem Effekt an, den viele Spuren gemeinsam nutzen.
+- **Sidechain**: Im Kompressor unter „Sidechain, hört auf“ eine andere Spur wählen, zum Beispiel die Drums, die den Bass drücken.
+- **Einfrieren** (Spurmenü ⋯): Die Spur wird zur Audiodatei, ihr Plugin wird entladen. Das spart Rechenzeit und Speicher. Nur während des Einfrierens ist das Plugin zweimal geladen. Gibt es in der App, nicht im Plugin (dort friert die DAW ein).
 
 **MIDI**
 - Noten spielen die gewählte Spur oder Spuren mit festem MIDI-Kanal.

@@ -81,6 +81,7 @@ private:
     st::Clip* clip (st::Track&, const juce::var& id);
     std::vector<st::FxSlot>* fxList (const juce::String& target);
     st::TrackRT* rtFor (const juce::String& id);
+    bool slotFor (const juce::String& kind, const juce::String& pluginId, st::FxSlot&);
     juce::AudioPluginInstance* fxPlugin (const juce::String& target, int slot);
     bool applyTarget (const juce::String& addr, float v, bool fromAuto = false);
     void recordAuto (const juce::String& addr, float v);
@@ -88,6 +89,18 @@ private:
     void readTaps();
     juce::AudioProcessor* paramOwner (const juce::var& a);
     void finishExport();
+    // Einfrieren (Freeze.cpp)
+    struct FreezeJob;
+    bool canFreezeHere() const { return wrapperType == wrapperType_Undefined || wrapperType == wrapperType_Standalone; }      // in einer DAW gilt deren Tempo, die Datei passte nicht dazu
+    bool freezable (const st::Track&) const;
+    bool frozenOrBusy (const juce::String& id) const;
+    bool freeze (const juce::String& id, bool on);
+    void startFreeze (const juce::String& id);
+    void freezeStep();
+    void cancelFreeze();
+    double freezeProgress() const;
+    juce::String freezeId() const;       // die Spur, die gerade gerechnet wird, sonst die nächste
+    bool blockedByFreeze (const juce::String& name, const juce::var& a) const;
     void rebuildCcMap();
     void finishRecording();
     KeimlingProcessor* keimling (const juce::String& trackId);
@@ -148,6 +161,8 @@ private:
     std::map<juce::String, std::pair<KeimlingProcessor*, size_t>> keimShown;     // welche Noten das Fenster schon kennt
     int keimShownVer = -1, keimRevs = 0;
     juce::String editTag; juce::uint32 editTime = 0;
+    std::shared_ptr<FreezeJob> freezing;
+    std::vector<juce::String> freezeQueue;
     bool exporting = false, exportLoopWas = true;
     double exportFrom = 0, exportTo = 0;
     std::set<juce::String> heldParams;            // gerade in einer Plugin-Ansicht angefasst

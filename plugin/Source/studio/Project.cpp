@@ -28,6 +28,49 @@ Track makeTrack (Inst inst, const std::string& name, int colour)
     return t;
 }
 
+Track Track::played (double bpm) const
+{
+    if (frozen.empty()) return *this;
+    Track t;
+    t.id = id; t.name = name; t.inst = Inst::Audio;
+    Clip c; c.id = "frozen"; c.file = frozen; c.fileLen = frozenLen; c.len = frozenLen * bpm / 60;
+    t.clips.push_back (std::move (c));
+    return t;
+}
+
+bool feeds (const Project& p, const std::string& from, const std::string& to)
+{
+    std::vector<std::string> todo { from }, seen;
+    while (! todo.empty())
+    {
+        const auto id = todo.back(); todo.pop_back();
+        if (id == to) return true;
+        if (std::find (seen.begin(), seen.end(), id) != seen.end()) continue;
+        seen.push_back (id);
+        for (auto& t : p.tracks)
+        {
+            if (t.id == id)
+            {
+                if (! t.out.empty()) todo.push_back (t.out);
+                for (auto& s : t.sends) todo.push_back (s.to);
+            }
+            if (t.midiSrc == id || std::any_of (t.fx.begin(), t.fx.end(), [&] (const FxSlot& f) { return f.key == id; })) todo.push_back (t.id);
+        }
+    }
+    return false;
+}
+
+void forgetTrack (Project& p, const std::string& id)
+{
+    auto keys = [&] (std::vector<FxSlot>& fx) { for (auto& f : fx) if (f.key == id) f.key.clear(); };
+    for (auto& t : p.tracks)
+    {
+        t.sends.erase (std::remove_if (t.sends.begin(), t.sends.end(), [&] (const Send& s) { return s.to == id; }), t.sends.end());
+        keys (t.fx);
+    }
+    for (auto* b : { &p.busA, &p.busB, &p.master }) keys (b->fx);
+}
+
 Project makeDefaultProject()
 {
     Project p;
@@ -86,6 +129,7 @@ var fxToVar (const FxSlot& f, bool withStates)
 {
     auto o = obj();
     set (o, "kind", juce::String (f.kind)); set (o, "bypass", f.bypass);
+    if (! f.key.empty()) set (o, "key", juce::String (f.key));
     juce::Array<var> p; for (auto x : f.params) p.add (r4 (x)); set (o, "params", p);
     if (f.kind == "plugin")
     {
@@ -172,6 +216,14 @@ var trackToVar (const Track& t, bool withStates)
     set (o, "pluginName", juce::String (t.pluginName));
     if (withStates && ! t.keimState.empty()) set (o, "keimState", juce::String (t.keimState.str()));
     if (t.inst == Inst::Audio) { set (o, "input", t.input); set (o, "inStereo", t.inStereo); set (o, "monitor", t.monitor); }
+    if (! t.out.empty()) set (o, "out", juce::String (t.out));
+    if (! t.sends.empty())
+    {
+        juce::Array<var> ss;
+        for (auto& s : t.sends) { auto x = obj(); set (x, "to", juce::String (s.to)); set (x, "level", r4 (s.level)); ss.add (x); }
+        set (o, "sends", ss);
+    }
+    if (! t.frozen.empty()) { set (o, "frozen", juce::String (t.frozen)); set (o, "frozenLen", r6 (t.frozenLen)); }
     if (! t.midiSrc.empty()) set (o, "midiSrc", juce::String (t.midiSrc));
     set (o, "vol", r4 (t.vol)); set (o, "pan", r4 (t.pan)); set (o, "sendA", r4 (t.sendA)); set (o, "sendB", r4 (t.sendB));
     set (o, "mute", t.mute); set (o, "solo", t.solo); set (o, "arm", t.arm); set (o, "midiCh", t.midiCh);
@@ -190,15 +242,18 @@ bool trackFromVar (const var& v, Track& t)
     if (! v.isObject()) return false;
     t = Track {};
     t.id = str (v, "id", newId().toStdString()); t.name = str (v, "name", "Spur"); t.colour = (int) num (v, "colour", 0);
-    t.inst = (Inst) juce::jlimit (0, 4, (int) num (v, "inst", 0));
+    t.inst = (Inst) juce::jlimit (0, 6, (int) num (v, "inst", 0));
     t.input = juce::jlimit (0, 255, (int) num (v, "input", 0)); t.inStereo = flag (v, "inStereo", true); t.monitor = flag (v, "monitor");
-    t.keimState = str (v, "keimState"); t.midiSrc = str (v, "midiSrc");
+    t.keimState = str (v, "keimState"); t.midiSrc = str (v, "midiSrc"); t.out = str (v, "out");
+    t.frozen = str (v, "frozen"); t.frozenLen = num (v, "frozenLen", 0);
     t.genes = genesFromVar (v["genes"]); t.preset = str (v, "preset", "Init");
     for (int i = 0; i < Drums::NumParams; ++i) t.drum[(size_t) i] = Drums::paramDefault (i);
     if (auto* a = v["drum"].getArray()) for (int i = 0; i < a->size() && i < Drums::NumParams; ++i) t.drum[(size_t) i] = (float) (double) (*a)[i];
     t.pluginXml = str (v, "pluginXml"); t.pluginState = str (v, "pluginState"); t.pluginName = str (v, "pluginName");
     t.vol = (float) num (v, "vol", t.vol); t.pan = (float) num (v, "pan", 0);
     t.sendA = (float) num (v, "sendA", 0); t.sendB = (float) num (v, "sendB", 0);
+    if (auto* a = v["sends"].getArray())
+        for (auto& s : *a) if (t.sends.size() < maxSends) t.sends.push_back ({ str (s, "to"), juce::jlimit (0.0f, 1.0f, (float) num (s, "level", 0)) });
     t.mute = flag (v, "mute"); t.solo = flag (v, "solo"); t.arm = flag (v, "arm");
     t.midiCh = juce::jlimit (0, 16, (int) num (v, "midiCh", 0));
     if (auto* a = v["fx"].getArray()) for (auto& f : *a) if (t.fx.size() < maxInserts) t.fx.push_back (fxFromVar (f));

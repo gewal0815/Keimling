@@ -57,10 +57,10 @@ void FxRT::prepare (double sr, int block)
     }
 }
 
-void FxRT::process (float* L, float* R, int n, double bpm)
+void FxRT::process (float* L, float* R, int n, double bpm, const float* key)
 {
     if (bypass.load (std::memory_order_relaxed)) return;
-    if (fx) { fx->bpm = bpm; fx->process (L, R, n); return; }
+    if (fx) { fx->bpm = bpm; fx->key = key; fx->process (L, R, n); return; }
     if (plug && n <= buf.getNumSamples())
     {
         const juce::ScopedTryLock tl (plug->getCallbackLock());
@@ -76,7 +76,10 @@ void FxRT::process (float* L, float* R, int n, double bpm)
     }
 }
 
-static void runFx (const std::vector<FxRT*>& fx, float* L, float* R, int n, double bpm) { for (auto* f : fx) f->process (L, R, n, bpm); }
+void Engine::runFx (const std::vector<Graph::Insert>& fx, float* L, float* R, int n)
+{
+    for (auto& x : fx) x.f->process (L, R, n, job.bpm, x.key >= 0 ? cur->nodes[(size_t) x.key].t->key.data() : nullptr);
+}
 
 void ChannelRT::meter (const float* L, const float* R, int n)
 {
@@ -92,7 +95,7 @@ void TrackRT::prepare (double sr, int block)
     if (inst == Inst::Drums) drums.prepare (sr);
     oL.assign ((size_t) block, 0.0f); oR.assign ((size_t) block, 0.0f);
     bev.reserve (4096);
-    for (auto* v : { &env, &wetL, &wetR }) v->assign ((size_t) block, 0.0f);
+    for (auto* v : { &env, &wetL, &wetR, &key }) v->assign ((size_t) block, 0.0f);
     voice = {}; lastL = lastR = fixL = fixR = 0;
     midi.ensureSize (8192);
     if (auto* p = proc())
@@ -123,16 +126,59 @@ void TrackRT::takePatch()
 
 void Graph::finish()
 {
-    for (auto& nd : nodes) nd.isSource = false;
+    const int n = std::min ((int) nodes.size(), maxTracks);
+    std::vector<std::vector<int>> next ((size_t) n);
+    // Verbindung eintragen, wenn sie gültig ist und keinen Kreis schließt
+    auto link = [&] (int from, int to)
+    {
+        if (from < 0 || to < 0 || from >= n || to >= n) return false;
+        std::vector<int> todo { to };
+        std::vector<bool> seen ((size_t) n, false);
+        while (! todo.empty())
+        {
+            const int k = todo.back(); todo.pop_back();
+            if (k == from) return false;
+            if (seen[(size_t) k]) continue;
+            seen[(size_t) k] = true;
+            for (int m : next[(size_t) k]) todo.push_back (m);
+        }
+        next[(size_t) from].push_back (to);
+        return true;
+    };
+    auto is = [&] (int k, Inst inst) { return k >= 0 && k < n && nodes[(size_t) k].t->inst == inst; };
+    for (auto& nd : nodes) nd.isSource = nd.isKey = false;
+    for (int i = 0; i < n; ++i)
+    {
+        auto& nd = nodes[(size_t) i];
+        if (! link (nd.src, i)) nd.src = -1;
+        if (! is (nd.out, Inst::Group) || ! link (i, nd.out)) nd.out = -1;
+        nd.sends.erase (std::remove_if (nd.sends.begin(), nd.sends.end(), [&] (const Send& s) { return ! is (s.to, Inst::Fx) || ! link (i, s.to); }), nd.sends.end());
+        for (auto& f : nd.fx) if (! link (f.key, i)) f.key = -1;
+        nd.canSleep = nd.t->inst != Inst::Plugin && nd.t->inst != Inst::Keimling;
+        for (auto& f : nd.fx) if (f.f->plug) nd.canSleep = false;
+    }
+    for (auto* v : { &fxA, &fxB, &fxM }) for (auto& f : *v) { if (f.key >= n) f.key = -1; if (f.key >= 0) nodes[(size_t) f.key].isKey = true; }
     for (auto& nd : nodes)
     {
-        if (nd.src < 0 || nd.src >= (int) nodes.size()) nd.src = -1;
-        else nodes[(size_t) nd.src].isSource = true;
-        nd.canSleep = nd.t->inst == Inst::Synth || nd.t->inst == Inst::Drums || nd.t->inst == Inst::Audio;
-        for (auto* f : nd.fx) if (f->plug) nd.canSleep = false;
+        if (nd.src >= 0) nodes[(size_t) nd.src].isSource = true;
+        for (auto& f : nd.fx) if (f.key >= 0) nodes[(size_t) f.key].isKey = true;
     }
-    chainedSources = false;
-    for (auto& nd : nodes) chainedSources |= nd.isSource && nd.src >= 0;
+
+    // Stufe = längster Weg bis zu dieser Spur
+    std::vector<int> stage ((size_t) n, 0);
+    for (bool again = true; again;)
+    {
+        again = false;
+        for (int i = 0; i < n; ++i)
+            for (int k : next[(size_t) i])
+                if (stage[(size_t) k] <= stage[(size_t) i]) { stage[(size_t) k] = stage[(size_t) i] + 1; again = true; }
+    }
+    stages.clear();
+    for (int i = 0; i < n; ++i)
+    {
+        if (stage[(size_t) i] >= (int) stages.size()) stages.resize ((size_t) stage[(size_t) i] + 1);
+        stages[(size_t) stage[(size_t) i]].push_back (i);
+    }
 }
 
 // ---------- Engine ----------
@@ -396,67 +442,73 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
     playHead.ppq = segs[0].b0; playHead.bpm = bpmNow; playHead.playing = play; playHead.sr = sr;
     playHead.looping = loop; playHead.loopA = ls; playHead.loopB = le;
 
-    // Spuren rechnen: MIDI-Quellen (z. B. Keimling) zuerst, damit ihre Noten im selben Block ankommen
     const int nt = std::min ((int) nodes.size(), maxTracks);
-    job.n = n; job.bpm = bpmNow; job.anySolo = false; job.play = play;
+    job.n = n; job.bpm = bpmNow; job.play = play;
     job.nseg = nseg; for (int k = 0; k < nseg; ++k) job.segs[k] = segs[k];
-    for (auto& nd : nodes) job.anySolo |= nd.t->solo.load();
-    int num = 0;
-    for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].isSource) order[(size_t) num++] = i;
-    if (num > 0)
-    {
-        if (! cur->chainedSources) renderList (order.data(), num);
-        for (int q = 0; q < num; ++q)
+    findAudible (nt);
+    for (int i = 0; i < nt; ++i)
+        if (auto& t = *nodes[(size_t) i].t; isBus (t.inst))
         {
-            const int idx = order[(size_t) q];
-            if (cur->chainedSources) renderNode (idx);
-            auto* t = nodes[(size_t) idx].t;
-            if (! t->proc()) continue;
-            for (const auto meta : t->midi)
+            std::fill (t.oL.begin(), t.oL.begin() + n, 0.0f); std::fill (t.oR.begin(), t.oR.begin() + n, 0.0f);
+            t.fed = false;
+        }
+
+    // Spuren rechnen und mischen, Stufe für Stufe: MIDI-Quellen (z. B. Keimling) vor den Spuren, die ihre Noten
+    // spielen, Spuren vor ihren Gruppen und FX-Kanälen. So kommt alles im selben Block an
+    for (auto& stage : cur->stages)
+    {
+        std::copy (stage.begin(), stage.end(), order.begin());
+        renderList (order.data(), (int) stage.size());
+        for (int k : stage)
+        {
+            const auto& nd = nodes[(size_t) k];
+            auto* t = nd.t;
+            if (nd.isSource && t->proc())
+                for (const auto meta : t->midi)
+                {
+                    if (meta.numBytes > 3 || meta.numBytes < 1) continue;
+                    for (int j = 0; j < nt; ++j)
+                        if (nodes[(size_t) j].src == k)
+                            deliver (j, false, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
+                }
+            if (t->asleep) continue;
+            const bool on = audible[(size_t) k];
+            const float* l = t->oL.data(); const float* r = t->oR.data();
+            auto send = [&] (Smooth& s, float level, float* x, float* y)
             {
-                if (meta.numBytes > 3 || meta.numBytes < 1) continue;
-                for (int j = 0; j < nt; ++j)
-                    if (nodes[(size_t) j].src == idx)
-                        deliver (j, false, meta.data, meta.numBytes, juce::jlimit (0, n - 1, meta.samplePosition), segs, nseg);
+                const float to = on ? faderGain (level) : 0.0f;
+                if (to == 0.0f && s.v < 1e-6f) { s.v = 0; return false; }
+                for (int i = 0; i < n; ++i) { const float q = s.next (to); x[i] += l[i] * q; y[i] += r[i] * q; }
+                return true;
+            };
+            auto* g = nd.out >= 0 ? nodes[(size_t) nd.out].t : nullptr;
+            if (g) g->fed = true;
+            juce::FloatVectorOperations::add (g ? g->oL.data() : mL.data(), l, n);
+            juce::FloatVectorOperations::add (g ? g->oR.data() : mR.data(), r, n);
+            send (t->sa, t->sendA.load(), aL.data(), aR.data());
+            send (t->sb, t->sendB.load(), bL.data(), bR.data());
+            for (auto& x : nd.sends)
+            {
+                auto* f = nodes[(size_t) x.to].t;
+                if (send (x.s->s, x.s->level.load(), f->oL.data(), f->oR.data())) f->fed = true;
             }
         }
     }
-    num = 0;
-    for (int i = 0; i < nt; ++i) if (! nodes[(size_t) i].isSource) order[(size_t) num++] = i;
-    renderList (order.data(), num);
 
-    // Mischen
-    for (int k = 0; k < nt; ++k)
-    {
-        auto* t = nodes[(size_t) k].t;
-        if (t->asleep) continue;
-        const bool audible = ! t->mute.load() && (! job.anySolo || t->solo.load());
-        const float sa = audible ? faderGain (t->sendA.load()) : 0.0f, sb = audible ? faderGain (t->sendB.load()) : 0.0f;
-        const float* l = t->oL.data(); const float* r = t->oR.data();
-        for (int i = 0; i < n; ++i)
-        {
-            const auto x = (size_t) i;
-            const float ga = t->sa.next (sa), gb = t->sb.next (sb);
-            mL[x] += l[i]; mR[x] += r[i];
-            aL[x] += l[i] * ga; aR[x] += r[i] * ga;
-            bL[x] += l[i] * gb; bR[x] += r[i] * gb;
-        }
-    }
-
-    // FX-Kanäle
+    // feste FX-Kanäle: Hall und Delay
     for (auto* b : { &busA, &busB })
     {
         const auto& fx = b == &busA ? cur->fxA : cur->fxB;
         float* x = b == &busA ? aL.data() : bL.data();
         float* y = b == &busA ? aR.data() : bR.data();
-        runFx (fx, x, y, n, bpmNow);
+        runFx (fx, x, y, n);
         const float g = b->mute.load() ? 0.0f : faderGain (b->vol.load());
         for (int i = 0; i < n; ++i) { const float q = b->gl.next (g); x[i] *= q; y[i] *= q; mL[(size_t) i] += x[i]; mR[(size_t) i] += y[i]; }
         b->meter (x, y, n);
     }
 
     // Master
-    runFx (cur->fxM, mL.data(), mR.data(), n, bpmNow);
+    runFx (cur->fxM, mL.data(), mR.data(), n);
     const float mg = faderGain (master.vol.load());
     for (int i = 0; i < n; ++i)
     {
@@ -484,6 +536,34 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
         playing.store (false); exportEnd.store (-1); killNotes = true;
         tailLeft = (long) (sr * 2.5);     // Ausklingen von Hall und Delay mitschneiden
     }
+}
+
+// Solo öffnet alles, was in die Spur fließt (die Spuren einer Gruppe), und alles, wohin ihr Signal weiter läuft
+void Engine::findAudible (int nt)
+{
+    const auto& nodes = cur->nodes;
+    bool any = false;
+    for (int i = 0; i < nt; ++i) any |= nodes[(size_t) i].t->solo.load();
+    for (int i = 0; i < nt; ++i) audible[(size_t) i] = ! any || nodes[(size_t) i].t->solo.load();
+    if (any)
+    {
+        for (auto st = cur->stages.rbegin(); st != cur->stages.rend(); ++st)
+            for (int i : *st)
+            {
+                const auto& nd = nodes[(size_t) i];
+                if (nd.out >= 0 && audible[(size_t) nd.out]) audible[(size_t) i] = true;
+                for (auto& s : nd.sends) if (audible[(size_t) s.to]) audible[(size_t) i] = true;
+            }
+        for (auto& stage : cur->stages)
+            for (int i : stage)
+            {
+                const auto& nd = nodes[(size_t) i];
+                if (! audible[(size_t) i]) continue;
+                if (nd.out >= 0) audible[(size_t) nd.out] = true;
+                for (auto& s : nd.sends) audible[(size_t) s.to] = true;
+            }
+    }
+    for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].t->mute.load()) audible[(size_t) i] = false;
 }
 
 // Klick des Metronoms ab clickPos (negativ: beginnt erst in diesem Block)
@@ -532,24 +612,27 @@ void Engine::renderNode (int idx)
     float* L = t.oL.data(); float* R = t.oR.data();
 
     // Schlafmodus: eingebaute Klänge, die seit 3 s ausgeklungen sind, kosten nichts
-    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && (t.monitor.load() || t.arm.load() || t.rec.load() != nullptr || clipsInBlock (nd))))
+    if (nd.canSleep && ! t.fed && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && (t.monitor.load() || t.arm.load() || t.rec.load() != nullptr || clipsInBlock (nd))))
     {
         if (! t.asleep) { std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f); }
+        if (nd.isKey) std::fill (t.key.begin(), t.key.begin() + n, 0.0f);
         t.asleep = true; t.costUs = 0;
         return;
     }
     t.asleep = false;
 
-    renderTrack (nd, L, R, n);
-    runFx (nd.fx, L, R, n, job.bpm);
+    if (isBus (t.inst)) t.bev.clear();            // das Signal der Spuren liegt schon im Puffer
+    else renderTrack (nd, L, R, n);
+    runFx (nd.fx, L, R, n);
 
-    const bool audible = ! t.mute.load() && (! job.anySolo || t.solo.load());
-    const float g = audible ? faderGain (t.vol.load()) : 0.0f, p = t.pan.load();
+    const float g = audible[(size_t) idx] ? faderGain (t.vol.load()) : 0.0f, p = t.pan.load();
     const float tgl = g * std::cos ((p + 1) * kPi / 4) * 1.41421f, tgr = g * std::sin ((p + 1) * kPi / 4) * 1.41421f;
     float pk = 0;
     for (int i = 0; i < n; ++i)
     {
-        pk = std::max (pk, std::max (std::abs (L[i]), std::abs (R[i])));
+        const float a = std::max (std::abs (L[i]), std::abs (R[i]));
+        pk = std::max (pk, a);
+        if (nd.isKey) t.key[(size_t) i] = a;
         L[i] *= t.gl.next (tgl); R[i] *= t.gr.next (tgr);
     }
     const bool voices = t.inst == Inst::Synth && t.synth.activeVoices() > 0;

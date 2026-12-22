@@ -42,6 +42,7 @@ public:
     const FxType* type = nullptr;
     std::array<std::atomic<float>, maxFxParams> p {};
     std::atomic<bool> bypass { false };
+    const float* key = nullptr;  // Sidechain: Pegel der anderen Spur (Betrag je Sample), pro Block gesetzt; nur der Kompressor hört darauf
     double bpm = 120.0;          // für tempo-synchrone Effekte, pro Block gesetzt
     float get (int i) const { return p[(size_t) i].load (std::memory_order_relaxed); }
 };
