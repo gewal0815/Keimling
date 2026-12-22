@@ -20,6 +20,16 @@ float softClip(float x) {
     const float a = std::abs(x);
     return a <= 0.8f ? x : std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), x);
 }
+
+// Layer sound "ast:<branch 1..7>:<growth 0..1>": the layer grows on that branch.
+bool parseBranch(const std::string& s, int& branch, float& growth) {
+    if (s.rfind("ast:", 0) != 0) return false;
+    const auto parts = juce::StringArray::fromTokens(juce::String(s), ":", "");
+    if (parts.size() != 3) return false;
+    branch = juce::jlimit(1, numBranches, parts[1].getIntValue()) - 1;
+    growth = juce::jlimit(0.0f, 1.0f, parts[2].getFloatValue());
+    return true;
+}
 }  // namespace
 
 KeimlingProcessor::KeimlingProcessor()
@@ -105,6 +115,7 @@ void KeimlingProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     held_.fill({});
     liveRef_.fill(0);
     for (auto& s : sounding_) s.fill(-1);
+    for (auto& s : trackOn_) s.fill(-1);
     for (size_t i = 0; i < level_.size(); ++i) level_[i] = pLevel[i]->load();
 }
 
@@ -138,12 +149,15 @@ void KeimlingProcessor::updatePatches(const LiveSlot& ls, int slot, int stage) {
 
     Genome own;
     std::copy_n(key.begin(), size_t(NG), own.begin());
+    const Genome base = own;
     const int branch = bound ? int(pBranch->load()) - 1 : -1;
     own = patchAt(own, audioCopy.locks, audioCopy.br, branch, pGrowth->load());
     // [ANNAHME] Stage brightness 0.5 = sound as designed; lower/higher moves filter 1 down/up.
     const float bright = (ls.stage[size_t(stage)].brightness - 0.5f) * 0.4f;
     for (size_t s = 0; s < size_t(kSynths); ++s) {
         Genome g = ls.hasSound[s] ? ls.sound[s] : own;
+        if (const auto& ob = ls.onBranch[s]; bound && ob.branch >= 0)
+            g = patchAt(base, audioCopy.locks, audioCopy.br, ob.branch, ob.growth);
         if (s < size_t(kLayers)) g[F1C] = juce::jlimit(0.0f, 1.0f, g[F1C] + bright);
         for (size_t m = 0; m < size_t(numMacros); ++m) {
             const float v = pMacro[m]->load();
@@ -162,12 +176,12 @@ void KeimlingProcessor::handleLive(const juce::MidiMessage& m, int at, const Liv
     if (m.isNoteOnOrOff()) {
         const auto n = size_t(m.getNoteNumber());
         auto release = [&] {
-            const bool chord = held_[n].notes[1] >= 0;
+            const bool out = held_[n].out;
             for (auto& x : held_[n].notes) {
                 if (x >= 0 && --liveRef_[size_t(x)] <= 0) {
                     liveRef_[size_t(x)] = 0;
                     syn.noteOff(x);
-                    if (chord) generated_.addEvent(juce::MidiMessage::noteOff(kLayers + 1, x), at);
+                    if (out) generated_.addEvent(juce::MidiMessage::noteOff(kLayers + 1, x), at);
                 }
                 x = -1;
             }
@@ -186,11 +200,13 @@ void KeimlingProcessor::handleLive(const juce::MidiMessage& m, int at, const Liv
             h[0] = int8_t(n);
         }
         const bool chord = h[1] >= 0;
+        // Other tracks may take their notes from this one, so a track passes single notes on too.
+        const bool out = held_[n].out = chord || (trackMode_.load() && m.getChannel() <= kLayers + 1);
         for (int8_t x : h) {
             if (x < 0) continue;
             ++liveRef_[size_t(x)];
             syn.noteOn(x, m.getFloatVelocity() * (chord ? 0.8f : 1.0f));
-            if (chord) generated_.addEvent(juce::MidiMessage::noteOn(kLayers + 1, x, m.getVelocity()), at);
+            if (out) generated_.addEvent(juce::MidiMessage::noteOn(kLayers + 1, x, m.getVelocity()), at);
         }
     } else if (m.isPitchWheel()) {
         syn.setBend(float(m.getPitchWheelValue() - 8192) / 8192.0f * pBend->load());
@@ -224,9 +240,35 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const LiveSlot* ls = livePtr.get();
 
     live_in_.clear();
-    for (const auto m : midi) live_in_.addEvent(m.getMessage(), m.samplePosition);
-    uiNotes.removeNextBlockOfMessages(live_in_, n);
     generated_.clear();
+    const bool track = trackMode_.load();
+    auto trackOff = [&](size_t part, size_t pitch, int at) {
+        auto& p = trackOn_[part][pitch];
+        if (p >= 0) generated_.addEvent(juce::MidiMessage::noteOff(int(part) + 1, p), at);
+        p = -1;
+    };
+    auto allTrackOff = [&](int at) {
+        for (size_t s = 0; s < trackOn_.size(); ++s)
+            for (size_t p = 0; p < 128; ++p) trackOff(s, p, at);
+    };
+    if (wasTrack_ && !track) allTrackOff(0);
+    wasTrack_ = track;
+    for (const auto meta : midi) {
+        const auto m = meta.getMessage();
+        const int at = meta.samplePosition;
+        if (track && m.isNoteOnOrOff() && m.getChannel() <= kLayers) {
+            const auto part = size_t(m.getChannel() - 1), pitch = size_t(m.getNoteNumber());
+            trackOff(part, pitch, at);
+            if (m.isNoteOn()) {
+                trackOn_[part][pitch] = int8_t(juce::jlimit(0, 127, int(pitch) + int(pTranspose->load())));
+                generated_.addEvent(juce::MidiMessage::noteOn(int(part) + 1, trackOn_[part][pitch], m.getVelocity()), at);
+            }
+            continue;
+        }
+        if (track && (m.isAllNotesOff() || m.isAllSoundOff())) allTrackOff(at);
+        live_in_.addEvent(m, at);
+    }
+    uiNotes.removeNextBlockOfMessages(live_in_, n);
 
     // Clock: DAW transport when it plays, otherwise the own clock if switched on.
     bool hostPlaying = false;
@@ -241,6 +283,8 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 }
         }
     const bool run = ls != nullptr && (hostPlaying || pPlay->load() > 0.5f);
+    const bool ownLoop = !(track && hostPlaying);  // on a track the button only previews while the song stands
+    hostPlaying_.store(hostPlaying);
     const double beatsPerSample = bpm / 60.0 / sampleRate_;
     double start = 0.0;
     const int transpose = int(pTranspose->load());
@@ -273,13 +317,14 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         if (!hostPlaying && !wasPlaying_) internalBeat_ = 0.0;
         start = hostPlaying ? hostBeat : internalBeat_;
         const double end = start + n * beatsPerSample;
+        if (!ownLoop && sequencer_.activeCount() > 0) sequencer_.allNotesOff(start, emit);
         const double bpb = ls->stage[0].beatsPerBar, loopLen = ls->stage[0].loopLengthBeats;
         stage = stageAt(int64_t(std::floor(start / bpb + 1e-9))).stage;
         for (double t = start; t < end - 1e-12;) {
             const double bar = std::floor(t / bpb + 1e-9);
             const double segEnd = std::min(end, (bar + 1.0) * bpb);
             const auto sp = stageAt(int64_t(bar));
-            sequencer_.process(t, segEnd, ls->stage[size_t(sp.stage)], emit);
+            if (ownLoop) sequencer_.process(t, segEnd, ls->stage[size_t(sp.stage)], emit);
             playStage_.store(sp.stage);
             playBar_.store(sp.bar);
             t = segEnd;
@@ -375,7 +420,7 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 // Message thread: slots, parameters, live data
 // ===========================================================================
 void KeimlingProcessor::timerCallback() {
-    if (int loops = pendingLoops_.exchange(0); loops > 0 && !isNonRealtime()) mutateOnLoop(loops);
+    if (int loops = pendingLoops_.exchange(0); loops > 0 && !isNonRealtime() && !trackMode()) mutateOnLoop(loops);
     if (const int slot = activeSlot(); slot != soundSlot_) switchSlot(slot);
     if (pullSoundGenes()) {
         dirty = true;
@@ -389,6 +434,17 @@ void KeimlingProcessor::timerCallback() {
             if (w.raw == pDensity) harmonyDirty_.store(true);
         }
     if (harmonyDirty_.exchange(false)) rebuildSlot(activeSlot());
+
+    if (trackMode() && hostPlaying_.load() && pPlay->load() > 0.5f) setParam("play", 0.0f);  // the preview ends with the song start
+
+    // Tell the arrangement about new notes once a movement has come to rest.
+    if (edited_ && juce::Time::getMillisecondCounter() - editTime_ >= 150) {
+        edited_ = false;
+        if (const auto f = noteFingerprint(); f != knownNotes_) {
+            knownNotes_ = f;
+            if (onChordsEdited) onChordsEdited();
+        }
+    }
 
     // End gestures the UI did not close itself (mouse released outside).
     const auto nowMs = juce::Time::getMillisecondCounter();
@@ -421,6 +477,10 @@ void KeimlingProcessor::rebuildSlot(int slot) {
         if (const auto* g = balancedSound(s.layerSounds[i], int(i))) {
             ls->hasSound[i] = true;
             ls->sound[i] = *g;
+        } else if (auto& ob = ls->onBranch[i]; parseBranch(s.layerSounds[i], ob.branch, ob.growth)) {
+            // For a slot the parameters do not stand for; the active one follows the genes live.
+            ls->hasSound[i] = true;
+            ls->sound[i] = patchAt(ls->genes, snd.locks, makeBranches(snd.branchSeed), ob.branch, ob.growth);
         }
     const auto kb = keimling::Arranger::keyboardChords(keimling::playGenome(s, s.currentStage));
     for (size_t k = 0; k < 12; ++k) {
@@ -429,8 +489,61 @@ void KeimlingProcessor::rebuildSlot(int slot) {
     }
     auto old = std::atomic_exchange(&live_[size_t(slot)], LivePtr(std::move(ls)));
     ++chordsVersion_;
+    if (!edited_ && !isNonRealtime() && slot == activeSlot()) knownNotes_ = noteFingerprint();
     std::lock_guard<std::mutex> lock(buildMutex_);
     if (old) retired_.push_back(std::move(old));
+}
+
+// ---------------------------------------------------------------------------
+// Keimling on a track of the arrangement
+// ---------------------------------------------------------------------------
+void KeimlingProcessor::setTrackMode(bool on) {
+    if (trackMode_.exchange(on) != on) ++harmonyVersion_;
+}
+
+double KeimlingProcessor::naturalBeats() const {
+    const auto ls = std::atomic_load(&live_[size_t(activeSlot())]);
+    if (!ls) return 0.0;
+    const int phase = int(phaseP_.raw->load());
+    if (phase > 0) return ls->stage[size_t(phase - 1)].loopLengthBeats;
+    int bars = 0;
+    for (int l : ls->lengths) bars += std::max(1, l);
+    return double(bars * ls->stage[0].beatsPerBar);
+}
+
+std::vector<KeimlingProcessor::TrackNote> KeimlingProcessor::trackNotes(double beats, double from) const {
+    std::vector<TrackNote> out;
+    const auto ls = std::atomic_load(&live_[size_t(activeSlot())]);
+    if (!ls || beats <= 0.0) return out;
+    const int phase = int(phaseP_.raw->load());
+    const double bpb = ls->stage[0].beatsPerBar, to = from + beats;
+    for (auto bar = int64_t(std::floor(std::max(0.0, from) / bpb)); double(bar) * bpb < to - 1e-9; ++bar) {
+        const int stage = phase > 0 ? phase - 1 : keimling::stageAtBar(ls->lengths, ls->loopStages, bar).stage;
+        const auto& snap = ls->stage[size_t(stage)];
+        const double barStart = double(bar) * bpb, inLoop = std::fmod(barStart, snap.loopLengthBeats);
+        auto it = std::lower_bound(snap.notes.begin(), snap.notes.end(), inLoop,
+                                   [](const keimling::PlayNote& x, double v) { return x.startBeat < v; });
+        for (; it != snap.notes.end() && it->startBeat < inLoop + bpb; ++it) {
+            const double at = barStart + it->startBeat - inLoop;
+            if (at < from || at >= to) continue;
+            out.push_back({int(it->part), it->pitch, at - from, std::min(it->lengthBeats, to - at), it->velocity});
+        }
+    }
+    return out;
+}
+
+uint64_t KeimlingProcessor::noteFingerprint() const {
+    const double len = naturalBeats();
+    uint64_t h = 1469598103934665603ull;
+    auto add = [&h](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    add(std::llround(len));
+    for (const auto& x : trackNotes(len)) {
+        add(x.part * 1000 + x.pitch);
+        add(std::llround(x.start * 960.0));
+        add(std::llround(x.length * 960.0));
+        add(x.velocity);
+    }
+    return h;
 }
 
 // [ANNAHME] mutationRate = chance per loop that one random harmony gene drifts

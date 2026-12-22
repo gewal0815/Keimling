@@ -25,9 +25,12 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 - **Harmonie, Bass, Pad, Arpeggio, Ausdruck** sind die 24 Harmonie-Gene als Regler, **DNA** zeigt sie als Strang.
   Bass, Pad und Arpeggio können eigene Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
 
-**Ansicht „Klang“** (Klang-DNA des aktiven Slots)
+**Ansicht „Pflanze“** (öffnet zuerst: Samen, Äste und Klang-DNA des aktiven Slots)
 - **Garten:** Vom Samen nach außen ziehen. Jeder der 7 Äste verändert das Erbgut in eine eigene Richtung.
   Doppelklick oder **Hier pflanzen** macht die Stelle zum neuen Samen.
+- **Bass, Pad, Arpeggio** sind Punkte im Garten. Auf einen Ast gezogen, klingt die Ebene wie diese Stelle.
+  Die Tabelle daneben zeigt Klang, Tiefe am Ast und Pegel. **Ebenen verteilen** würfelt die Äste.
+- **Akkordzeile:** Klick wechselt einen Akkord, **Neue Variation** würfelt neu.
 - **Erbgut:** 66 Gene in 5 Gruppen. Balken ziehen ändert den Wert, Doppelklick setzt den Grundwert,
   Klick auf das Kürzel sperrt ein Gen gegen Mutation.
 

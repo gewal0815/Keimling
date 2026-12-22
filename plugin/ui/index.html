@@ -33,7 +33,17 @@ main{padding:12px 14px 0;min-height:0;display:grid}
 .card{background:var(--bg2);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:9px;min-height:0}
 .vw{display:none;min-height:0;gap:12px}
 body.akk #vA{display:grid;grid-template-rows:minmax(0,1.05fr) minmax(0,1fr)}
-body.snd #vS{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
+body.plt #vS{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+.side{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:12px;min-height:0}
+/* Ebenen auf den Ästen */
+.ly{display:grid;grid-template-columns:22px 62px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:13px;min-height:30px}
+.ly select{min-height:28px}
+.ly.h{min-height:0;color:var(--mut);font-size:12px}
+.bdg{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#0b1610;font-weight:700;font-size:12px}
+.strip{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+#mini{position:relative;flex:1;height:50px;overflow-x:auto;overflow-y:hidden;border-radius:10px;background:#0f1f17;scrollbar-width:none}
+#mini>div{position:relative;height:50px}
+#trk{color:var(--c0);font-size:13px}#trk:empty{display:none}
 /* Akkordspur */
 .fld{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mut)}
 .fld select,.fld input{color:var(--ink);font-size:14px}
@@ -110,17 +120,18 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 #toast.show{opacity:1}
 #err{position:fixed;left:8px;top:8px;right:8px;background:#5a1d12;color:#fff;font:12px monospace;padding:6px;border-radius:8px;display:none;z-index:20;white-space:pre-wrap}
 @media(max-width:1000px){.opt,header b,#ol,#laneinfo+.sp~span{display:none!important}#transport{flex-wrap:nowrap;gap:6px 8px;white-space:nowrap}#now{min-width:0;overflow:hidden;text-overflow:ellipsis}#playb{min-width:0}#slots button{padding:0 7px!important}#scale{width:112px}#prog{width:130px!important}#gtabs button,#stages button{padding:0 8px;font-size:13px}#stages .dot{margin-left:3px}.low{gap:8px}.sl{grid-template-columns:104px minmax(0,1fr) 78px}.sl.ch{grid-template-columns:104px minmax(0,1fr)}}
-@media(max-height:700px){#kb{display:none}#transport{margin-bottom:0}#tiles{height:46px}#tiles .tile{height:44px}main{padding-top:8px}.card{padding:9px;gap:6px}.kn svg{width:36px;height:36px}}
+@media(max-width:1000px){#tabs button,#vS .card .row button{padding:0 7px;font-size:13px}#vS .card .row{flex-wrap:nowrap;gap:5px}#gene{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ly{gap:6px}}
+@media(max-height:700px){#kb{display:none}#transport{margin-bottom:0}#tiles{height:46px}#tiles .tile{height:44px}main{padding-top:8px}.card{padding:9px;gap:6px}#vS .note.tip{display:none}#mini,#mini>div{height:44px}#mini .tile{height:40px}.kn svg{width:36px;height:36px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
-<body class="akk">
+<body class="plt">
 <header>
 <b>Keimling</b>
-<span class="seg" id="mode"><button data-m="akk" class="on">Akkorde</button><button data-m="snd">Klang</button></span>
+<span class="seg" id="mode"><button data-m="plt" class="on">Pflanze</button><button data-m="akk">Akkorde</button></span>
 <input id="nm" spellcheck="false" aria-label="Name"><span id="dirty"></span>
-<span class="row" style="flex-wrap:nowrap"><button class="ic" id="prev" title="Voriger">‹</button><button id="browse">Bibliothek</button><button class="ic" id="next" title="Nächster">›</button></span>
-<button id="save" class="pri">Speichern</button>
+<span class="row" style="flex-wrap:nowrap"><button class="ic" id="prev" title="Voriger">‹</button><button id="browse">Keimlinge</button><button class="ic" id="next" title="Nächster">›</button></span>
+<button id="save" class="pri" title="Speichert den Keimling mit Akkorden, Phasen und Klang">Speichern</button>
 <span class="sp"></span>
 <button class="ic" id="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button><button class="ic" id="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button>
 <button id="more">Mehr</button>
@@ -154,13 +165,15 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 </div>
 <div class="vw" id="vS">
 <div id="garden"><canvas id="gc"></canvas><div id="ghint"></div></div>
-<section class="card">
-<div class="seg" id="tabs" style="align-self:start;max-width:100%"></div>
+<div class="side"><section class="card">
+<div class="row" style="flex-wrap:nowrap"><div class="seg" id="tabs" style="flex:0 1 auto"></div><span class="sp"></span><button id="sbrowse" title="Fertige und eigene Klänge für den Samen">Klänge</button></div>
 <div id="gene"></div>
 <div id="dnaBox"><canvas id="dna"></canvas></div>
-<div class="note">Basenpaar ziehen ändert das Gen, Doppelklick setzt den Grundwert, Klick auf das Kürzel sperrt es gegen Mutation.</div>
+<div class="note tip">Basenpaar ziehen ändert das Gen, Doppelklick setzt den Grundwert, Klick auf das Kürzel sperrt es gegen Mutation.</div>
 <div class="row"><button class="pri" id="plant">Hier pflanzen</button><button id="regrow">Neue Äste</button><button id="rand">Zufallsklang</button><button id="resetAll">Alles auf Grundwert</button></div>
 </section>
+<section class="card" style="gap:5px"><div id="layers"></div></section></div>
+<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button></div>
 </div>
 </main>
 <div id="knobs"></div>
@@ -168,7 +181,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <div id="transport">
 <button id="playb" title="Spielt ohne DAW. In der DAW folgt Keimling dem Transport.">▶ Abspielen</button>
 <label class="fld">Tempo <input id="tempo" type="number" min="40" max="240" style="width:68px"></label>
-<span id="now"><b>–</b></span>
+<span id="now"><b>–</b></span><span id="trk"></span>
 <span class="seg" id="slots"></span>
 <span class="sp"></span>
 <span class="fld">Tasten <span class="seg" id="keys"><button data-v="0">Noten</button><button data-v="1" title="Eine Taste spielt einen passenden Akkord der Tonart">Akkorde</button></span></span>
@@ -200,14 +213,16 @@ const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(t
 let pid=1;const pend=new Map();
 const B=()=>window.__JUCE__&&window.__JUCE__.backend;
 const unpack=x=>{if(typeof x!=='string')return x;try{return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(x),c=>c.charCodeAt(0))))}catch(e){return null}};
-function call(name,args={}){return new Promise(res=>{const b=B();if(!b){res(null);return}const id=pid++;pend.set(id,r=>res(unpack(r)));b.emitEvent('__juce__invoke',{name:'cmd',params:[name,args],resultId:id})})}
+function call(name,args={}){if(SCMD.has(name))last2='s';else if(name.startsWith('h.')&&!HSKIP.has(name))last2='h';return new Promise(res=>{const b=B();if(!b){res(null);return}const id=pid++;pend.set(id,r=>res(unpack(r)));b.emitEvent('__juce__invoke',{name:'cmd',params:[name,args],resultId:id})})}
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),1800)}
 /* Höchstens ein Aufruf je Schlüssel unterwegs, der letzte Wert gewinnt */
 const qs=new Map();
 function tq(key,cmd,args,done){const st=qs.get(key);if(st&&st.busy){st.next=[cmd,args,done];return}
 const s={busy:true,next:null};qs.set(key,s);
 const go=(c,a,d)=>call(c,a).then(r=>{if(s.next){const n=s.next;s.next=null;go(...n)}else{s.busy=false;if(d)d(r)}});go(cmd,args,done)}
-let mode='akk';
+let mode='plt';
+/* Rückgängig gilt für das, was zuletzt geändert wurde: Klang oder Harmonie */
+let last2='h';const SCMD=new Set(['gesture','lock','plant','regrow','random','resetGene','resetAll','new','preset','lib.load','import']),HSKIP=new Set(['h.state','h.chords','h.notes','h.choices','h.info','h.geneText','h.midi','h.reveal','h.param','h.macro','h.save','h.list','h.undo','h.redo','h.dup']);
 
 /* ---------- Klang-Zustand ---------- */
 let S=null,brSeed=null,defs=[],group=0,hov=-1,dragging=false,pendingState=null;
@@ -238,14 +253,14 @@ function patchAt(b,t){if(b<0||!S.branches||!S.branches[b])return S.genes;const k
 const cur=()=>S.sel?patchAt(S.sel.b,S.sel.t):S.genes;
 
 /* ---------- Garten ---------- */
-const gc=$('gc');let cx=0,cy=0,RR=1,grow=1,pulse=0;const ex=new Array(7).fill(.3);
+const gc=$('gc');let cx=0,cy=0,RR=1,grow=1,pulse=0;const ex=new Array(7).fill(.42);
 function fit(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1,w=Math.round(r.width*d),h=Math.round(r.height*d);if(c.width!==w||c.height!==h){c.width=w;c.height=h}const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);return[x,r.width,r.height]}
 const ang=(B,t)=>B.a0+B.curl*t+Math.sin(t*5+B.ph)*.08*t;
 const pt=(B,t)=>{const a=ang(B,t);return[cx+Math.cos(a)*t*RR,cy+Math.sin(a)*t*RR]};
 const col=(p,a=1)=>`hsla(${(p[0]*90+p[22]*170+p[20]*100+p[7]*40)%360},${55+p[23]*35}%,${50+p[33]*18}%,${a})`;
 function drawGarden(){const[x,w,h]=fit(gc);cx=w/2;cy=h/2-8;RR=Math.min(w,h)*.43;x.clearRect(0,0,w,h);if(!S||!S.branches||!defs.length)return;
 for(let k=1;k<=4;k++){x.strokeStyle='rgba(124,207,138,.07)';x.lineWidth=1;x.beginPath();x.arc(cx,cy,RR*k/4,0,7);x.stroke()}
-S.branches.forEach((B,i)=>{const L=Math.max(ex[i],.3)*grow;
+S.branches.forEach((B,i)=>{const L=Math.max(ex[i],.42)*grow;
 x.setLineDash([2,7]);x.strokeStyle='rgba(230,240,232,.1)';x.lineWidth=1;x.beginPath();for(let t=L;t<=1.001;t+=.02){const[a,b]=pt(B,t);t===L?x.moveTo(a,b):x.lineTo(a,b)}x.stroke();x.setLineDash([]);
 x.lineCap='round';const st=30;for(let s=0;s<st;s++){const t0=s/st*L,t1=(s+1)/st*L,[a,b]=pt(B,t0),[c,d]=pt(B,t1);x.lineWidth=7*(1-t0)+1.4;x.strokeStyle=`hsl(${B.hue},45%,${38+t0*25}%)`;x.beginPath();x.moveTo(a,b);x.lineTo(c,d);x.stroke()}
 let k=0;for(let t=.12;t<=L;t+=.11,k++){const p=patchAt(i,t),[a,b]=pt(B,t),an=ang(B,t)+(k%2?1.2:-1.2),sz=5+t*9;x.save();x.translate(a,b);x.rotate(an);x.fillStyle=col(p,.85);x.beginPath();x.ellipse(sz,0,sz,sz*.42,0,0,7);x.fill();x.restore()}
@@ -254,19 +269,29 @@ x.fillStyle='rgba(230,240,232,.55)';x.font='12px system-ui';x.textAlign='center'
 const g=S.genes,r=20+pulse*10,gr=x.createRadialGradient(cx,cy,2,cx,cy,r*1.8);gr.addColorStop(0,col(g));gr.addColorStop(.5,col(g,.45));gr.addColorStop(1,col(g,0));
 x.fillStyle=gr;x.beginPath();x.arc(cx,cy,r*1.8,0,7);x.fill();x.fillStyle='#f4e9c8';x.beginPath();x.ellipse(cx,cy,9,13,.5,0,7);x.fill();
 x.strokeStyle='#ff7a59';x.lineWidth=2.5;x.beginPath();const sb=S.sel?S.sel.b:-1;
-if(sb<0||!S.branches[sb])x.arc(cx,cy,26,0,7);else{const[a,b]=pt(S.branches[sb],S.sel.t);x.arc(a,b,12,0,7)}x.stroke()}
+if(sb<0||!S.branches[sb])x.arc(cx,cy,26,0,7);else{const[a,b]=pt(S.branches[sb],S.sel.t);x.arc(a,b,12,0,7)}x.stroke();
+badges().forEach(q=>{x.fillStyle=NC[q.i];x.strokeStyle='#0b1610';x.lineWidth=2;x.beginPath();x.arc(q.x,q.y,bdrag===q.i?14:11,0,7);x.fill();x.stroke();x.fillStyle='#0b1610';x.font='bold 13px system-ui';x.textBaseline='middle';x.fillText(LN[q.i][0],q.x,q.y+.5);x.textBaseline='alphabetic'})}
+/* Bass, Pad und Arpeggio als Punkte: auf ihrem Ast, sonst rund um den Samen */
+const NC=['#ffb35c','#7ccf8a','#7fb8ff'],LN=['Bass','Pad','Arpeggio'];let bdrag=-1;
+const onAst=n=>{const m=/^ast:(\d):([\d.]+)$/.exec(n||'');return m?{b:m[1]-1,t:+m[2]}:null};
+const astName=(b,t)=>`ast:${b+1}:${Math.max(.07,Math.min(1,t)).toFixed(2)}`;
+function badges(){if(!H||!S||!S.branches)return[];const at=[];return H.layers.map((n,i)=>{const o=onAst(n);if(!o){if(n)return null;const w=(i*120-90)*Math.PI/180;return{i,x:cx+Math.cos(w)*40,y:cy+Math.sin(w)*40}}
+let[x,y]=pt(S.branches[o.b],o.t);while(at.some(q=>Math.hypot(q[0]-x,q[1]-y)<16))x+=20;at.push([x,y]);return{i,x,y}}).filter(Boolean)}
+const setLayer=(i,n)=>{H.layers[i]=n;tq('ly'+i,'h.layer',{i,name:n},r=>{if(bdrag<0)applyH(r)})};
 function pick(e){const r=gc.getBoundingClientRect(),dx=e.clientX-r.left-cx,dy=e.clientY-r.top-cy,t=Math.min(1,Math.hypot(dx,dy)/RR);
 if(t<.07)return{b:-1,t:0};const th=Math.atan2(dy,dx);let bb=0,bd=9;
 (S.branches||[]).forEach((B,i)=>{const d=Math.abs(((th-ang(B,t))%(2*Math.PI)+3*Math.PI)%(2*Math.PI)-Math.PI);if(d<bd){bd=d;bb=i}});return{b:bb,t}}
-function hint(){const s=S&&S.sel;$('ghint').textContent=!s||s.b<0?'Samen ausgewählt. Vom Samen nach außen ziehen, um Mutationen zu hören.':`Ast ${s.b+1} · ${Math.round(s.t*100)} % Wachstum. Doppelklick oder „Hier pflanzen“ macht daraus den neuen Samen.`}
+function hint(){const s=S&&S.sel;if(bdrag>=0){const o=onAst(H.layers[bdrag]);$('ghint').textContent=LN[bdrag]+(o?` wächst auf Ast ${o.b+1} bei ${Math.round(o.t*100)} %`:' spielt den Klang des Samens');return}$('ghint').textContent=!s||s.b<0?'Samen ausgewählt. Vom Samen nach außen ziehen, um Mutationen zu hören. Die Punkte für Bass, Pad und Arpeggio lassen sich auf Äste ziehen.':`Ast ${s.b+1} · ${Math.round(s.t*100)} % Wachstum. Doppelklick oder „Hier pflanzen“ macht daraus den neuen Samen.`}
 let gdown=false,lt=-1,lb=-2,last=60;
 function choose(s){S.sel=s;if(s.b>=0)ex[s.b]=Math.max(ex[s.b],s.t);call('select',s);ui()}
 function preview(){call('noteOff',{n:last}).then(()=>call('noteOn',{n:last,v:.8}));pulse=1}
-gc.addEventListener('pointerdown',e=>{if(!S)return;gc.setPointerCapture(e.pointerId);gdown=true;const s=pick(e);choose(s);lt=s.t;lb=s.b;preview()});
-gc.addEventListener('pointermove',e=>{if(!gdown)return;const s=pick(e);choose(s);if(s.b!==lb||Math.abs(s.t-lt)>.06){lt=s.t;lb=s.b;preview()}});
-const gup=()=>{if(!gdown)return;gdown=false;call('noteOff',{n:last})};
+const bAt=e=>{const r=gc.getBoundingClientRect(),q=badges().find(q=>Math.hypot(e.clientX-r.left-q.x,e.clientY-r.top-q.y)<14);return q?q.i:-1};
+gc.addEventListener('pointerdown',e=>{if(!S)return;gc.setPointerCapture(e.pointerId);bdrag=bAt(e);if(bdrag>=0)return;gdown=true;const s=pick(e);choose(s);lt=s.t;lb=s.b;preview()});
+gc.addEventListener('pointermove',e=>{if(bdrag>=0){const s=pick(e),n=s.b<0?'':astName(s.b,s.t);if(s.b>=0)ex[s.b]=Math.max(ex[s.b],s.t);if(n!==H.layers[bdrag]){setLayer(bdrag,n);hint();uiL()}return}
+if(!gdown){gc.style.cursor=bAt(e)>=0?'grab':'';return}const s=pick(e);choose(s);if(s.b!==lb||Math.abs(s.t-lt)>.06){lt=s.t;lb=s.b;preview()}});
+const gup=()=>{if(bdrag>=0){bdrag=-1;hint();call('h.state').then(applyH);return}if(!gdown)return;gdown=false;call('noteOff',{n:last})};
 gc.addEventListener('pointerup',gup);gc.addEventListener('pointercancel',gup);
-gc.addEventListener('dblclick',()=>{if(S&&S.sel&&S.sel.b>=0)plant()});
+gc.addEventListener('dblclick',e=>{if(bAt(e)<0&&S&&S.sel&&S.sel.b>=0)plant()});
 
 /* ---------- DNA ---------- */
 $('tabs').innerHTML=GROUPS.map((g,i)=>`<button data-g="${i}" class="${i?'':'on'}">${g}</button>`).join('');
@@ -301,26 +326,24 @@ const dup=()=>{if(!dragging)return;dragging=false;call('gestureEnd');const p=pen
 dc.addEventListener('pointerup',dup);dc.addEventListener('pointercancel',dup);
 dc.addEventListener('pointerleave',()=>{if(!dragging){hov=-1;showGene(-1)}});
 
-/* ---------- Kopfzeile: gilt für die gezeigte Ansicht ---------- */
-const snd=()=>mode==='snd';
+/* ---------- Kopfzeile: gilt für den ganzen Keimling ---------- */
+let libS=false;const snd=()=>libS;
 function head(){
-const x=snd()?S:H;if(!x)return;
+const x=H;if(!x)return;
 if(document.activeElement!==$('nm'))$('nm').value=x.name||'';
-$('nm').title=(snd()?'Klang':'Keimling')+' · UUID '+(x.uuid||'');
-$('dirty').textContent=snd()&&S.dirty?'●':'';$('dirty').title='Ungespeicherte Änderungen';
-$('undo').disabled=!x.undo;$('redo').disabled=!x.redo;
-$('browse').textContent=snd()?'Klänge':'Keimlinge';
-$('save').title=snd()?'Speichert nur den Klang':'Speichert den Keimling mit Akkorden, Phasen und Klang'}
+$('nm').title='Keimling · UUID '+(x.uuid||'');
+$('sbrowse').title='Klang des Samens: '+(S?S.name:'');
+$('undo').disabled=!x.undo&&!(S&&S.undo);$('redo').disabled=!x.redo&&!(S&&S.redo)}
+const useS=k=>{const s=S&&S[k],h=H&&H[k];return s&&(last2==='s'||!h)};
 const run=(n,a)=>call(n,a).then(r=>{apply(r);return r});
 const hrun=(n,a)=>call(n,a).then(r=>{applyH(r);return r});
 const both=r=>{if(!r)return;applyH(r);call('state').then(apply);regrow()};
-const regrow=()=>{grow=0;ex.fill(.3)};
-$('nm').onchange=e=>snd()?run('rename',{name:e.target.value}):hrun('h.set',{k:'name',v:e.target.value});
+const regrow=()=>{grow=0;ex.fill(.42)};
+$('nm').onchange=e=>hrun('h.set',{k:'name',v:e.target.value});
 $('nm').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
-$('undo').onclick=()=>snd()?run('undo').then(regrow):hrun('h.undo').then(both);
-$('redo').onclick=()=>snd()?run('redo').then(regrow):hrun('h.redo').then(both);
-$('save').onclick=()=>{const done=r=>toast(r&&r.saved?(snd()?'Klang':'Keimling')+' gespeichert':'Speichern fehlgeschlagen'+(r&&r.error?': '+r.error:''));
-snd()?run('lib.save',{}).then(done):hrun('h.save').then(done)};
+$('undo').onclick=()=>useS('undo')?run('undo').then(regrow):hrun('h.undo').then(both);
+$('redo').onclick=()=>useS('redo')?run('redo').then(regrow):hrun('h.redo').then(both);
+$('save').onclick=()=>hrun('h.save').then(r=>toast(r&&r.saved?'Keimling gespeichert':'Speichern fehlgeschlagen'+(r&&r.error?': '+r.error:'')));
 function plant(){run('plant').then(()=>{regrow();toast('Neuer Samen gepflanzt')})}
 $('plant').onclick=plant;
 $('regrow').onclick=()=>run('regrow').then(regrow);
@@ -342,15 +365,15 @@ function closePop(){if(!popFor)return;$('pop').classList.remove('open');popFor=n
 addEventListener('pointerdown',e=>{if(popFor&&!$('pop').contains(e.target)&&!popFor.contains(e.target))closePop()},true);
 $('more').onclick=()=>{if(popFor===$('more')){closePop();return}openPop($('more'),p=>{p.style.width='300px';
 const add=(t,fn)=>p.append(el('button',{textContent:t,style:'text-align:left',onclick:()=>{closePop();fn()}}));
-if(snd()){add('Als neuen Klang speichern',()=>run('lib.save',{asNew:true,name:$('nm').value}).then(r=>toast(r&&r.saved?'Als neuer Klang gespeichert':'Speichern fehlgeschlagen')));
-add('Neuer Klang mit Grundwerten',()=>run('new').then(regrow));
+{add('Klang des Samens speichern',()=>run('lib.save',{asNew:true,name:$('nm').value}).then(r=>toast(r&&r.saved?'Als neuer Klang gespeichert':'Speichern fehlgeschlagen')));
+add('Klang auf Grundwerte',()=>run('new').then(regrow));
 add('Klang als Text (Export, Import)',()=>call('export').then(j=>{$('json').value=j||'';$('js').classList.add('open')}));
 p.append(el('label',{className:'fld'},'Undo-Stufen für den Klang ',el('input',{type:'number',min:3,max:100,value:S.histCap||3,style:'width:70px',onchange:e=>run('histCap',{n:+e.target.value})})))}
-else{add('Kopie mit neuer UUID',()=>hrun('h.dup').then(()=>toast('Kopie angelegt, noch nicht gespeichert')));
+{add('Kopie mit neuer UUID',()=>hrun('h.dup').then(()=>toast('Kopie angelegt, noch nicht gespeichert')));
 add('Slot auf Basiswerte',()=>hrun('h.reset').then(both));
 p.append(el('div',{className:'row'},el('span',{className:'note',textContent:'In Slot kopieren:'}),...[...Array(8)].map((_,i)=>el('button',{textContent:i+1,style:'padding:0 8px',disabled:i===H.slot,onclick:()=>{closePop();hrun('h.copyTo',{i}).then(()=>toast('In Slot '+(i+1)+' kopiert'))}}))));
 p.append(el('label',{className:'fld'},'Sorte ',el('input',{value:H.strain||'',onchange:e=>hrun('h.set',{k:'strain',v:e.target.value})})))}
-add('UUID kopieren',()=>copy((snd()?S:H).uuid,'UUID'));
+add('UUID kopieren',()=>copy(H.uuid,'UUID'));
 add('Makros auf Werksbelegung',()=>hrun('h.macroReset'));
 p.append(el('label',{className:'fld'},'Pitchbend-Bereich ',el('input',{type:'number',min:1,max:24,value:H.p.bend,style:'width:70px',onchange:e=>param('bend',+e.target.value,true)}),' Halbtöne'))})};
 $('jclose').onclick=()=>$('js').classList.remove('open');
@@ -363,7 +386,7 @@ const factory=()=>snd()?presets:(info?info.factory:[]);
 function loadFactory(i){const it=factory()[i];if(!it)return;
 (snd()?run('preset',{name:it.name}).then(regrow):hrun('h.factory',{i}).then(both)).then(()=>{if(!$('lib').classList.contains('open'))toast(it.name);else drawLib()})}
 function stepFactory(d){const f=factory(),n=(snd()?S:H).name,i=f.findIndex(x=>x.name===n);loadFactory(i<0?(d>0?0:f.length-1):(i+d+f.length)%f.length)}
-$('prev').onclick=()=>stepFactory(-1);$('next').onclick=()=>stepFactory(1);
+$('prev').onclick=()=>{libS=false;stepFactory(-1)};$('next').onclick=()=>{libS=false;stepFactory(1)};
 async function drawLib(){const L=$('llist'),q=$('lq').value.trim().toLowerCase(),s=snd();
 $('lt').textContent=s?'Klänge':'Keimlinge';[...$('lsrc').children].forEach((b,i)=>b.classList.toggle('on',i===own));
 $('luuid').style.display=$('lfolder').style.display=own?'':'none';$('lcat').style.display=own?'none':'';
@@ -379,7 +402,8 @@ $('uload').onclick=()=>load($('uu').value.trim()).then(r=>{toast(r?'Geladen':'Ni
 const items=l.filter(x=>(x.name+' '+(x.strain||'')).toLowerCase().includes(q)).map(x=>{const c=card(x.name+(x.strain?' · '+x.strain:''),x.uuid+' · '+new Date(+x.modified).toLocaleString('de-DE'),x.uuid===uuid,()=>load(x.uuid).then(r=>{toast(r?'Geladen: '+x.name:'Laden fehlgeschlagen');drawLib()}));
 const del=el('button',{textContent:'Löschen',onclick:async e=>{e.stopPropagation();if(del._c){await call(s?'lib.delete':'h.delete',{uuid:x.uuid});drawLib()}else{del._c=1;del.textContent='Wirklich löschen?'}}});c.append(del);return c});
 L.replaceChildren(...(items.length?items:[el('div',{className:'note',textContent:l.length?'Nichts gefunden.':'Noch nichts gespeichert. „Speichern“ oben legt den ersten Eintrag an.'})]))}
-$('browse').onclick=()=>{$('lib').classList.add('open');drawLib()};
+$('sbrowse').onclick=()=>{libS=true;cat='';$('lib').classList.add('open');drawLib()};
+$('browse').onclick=()=>{libS=false;cat='';$('lib').classList.add('open');drawLib()};
 $('lclose').onclick=()=>$('lib').classList.remove('open');
 $('lsrc').onclick=e=>{const b=e.target.closest('[data-v]');if(b){own=+b.dataset.v;drawLib()}};
 $('lq').oninput=()=>drawLib();
@@ -495,11 +519,25 @@ const sendG=(i,v)=>tq('g'+i,'h.gene',{i,v},applyH),endG=()=>call('gestureEnd');
 $('gtabs').append(...GTAB.map(([n],i)=>{const b=el('button',{textContent:n});b.dataset.i=i;return b}));
 $('gtabs').onclick=e=>{const b=e.target.closest('[data-i]');if(b){gt=+b.dataset.i;buildG()}};
 const LID=['lvlBass','lvlPad','lvlArp'];
+/* Woher eine Ebene ihren Klang nimmt: Samen, ein Ast der Pflanze oder ein fertiger Klang */
+function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
+[...new Set(presets.map(p=>p.cat))].forEach(c=>{const g=el('optgroup',{label:c});presets.filter(p=>p.cat===c&&p.cat!=='Init').forEach(p=>g.append(el('option',{value:p.name,textContent:p.name})));if(g.children.length)s.append(g)});
+s.onchange=()=>{const v=s.value,o=onAst(H.layers[i]);hrun('h.layer',{i,name:/^a\d$/.test(v)?astName(+v[1],o?o.t:.6):v})};
+s.up=()=>{const o=onAst(H.layers[i]);s.value=o?'a'+o.b:H.layers[i]};return s}
+let lCtl=[];
+function buildL(){const box=$('layers');lCtl=[];box.replaceChildren(el('div',{className:'ly h'},el('span'),el('span',{textContent:'Ebene'}),el('span',{textContent:'Klang'}),el('span',{textContent:'Tiefe am Ast'}),el('span',{textContent:'Pegel'})));
+LN.forEach((n,i)=>{const s=layerSel(i),t=el('input',{type:'range',min:.07,max:1,step:.01,ariaLabel:n+' Tiefe am Ast'}),l=el('input',{type:'range',min:0,max:1,step:.01,ariaLabel:n+' Pegel'});
+t.oninput=()=>{const o=onAst(H.layers[i]);if(o){ex[o.b]=Math.max(ex[o.b],+t.value);setLayer(i,astName(o.b,+t.value))}};
+l.oninput=()=>param(LID[i],+l.value);l.onchange=()=>param(LID[i],+l.value,true);
+const held={};[t,l].forEach(q=>{q.addEventListener('pointerdown',()=>held.q=q);q.addEventListener('pointerup',()=>held.q=null);q.addEventListener('pointercancel',()=>held.q=null)});
+lCtl.push(()=>{s.up();const o=onAst(H.layers[i]);t.disabled=!o;t.style.opacity=o?1:.25;if(held.q!==t)t.value=o?o.t:.07;if(held.q!==l)l.value=H.p[LID[i]];if(o)ex[o.b]=Math.max(ex[o.b],o.t)});
+box.append(el('div',{className:'ly'},el('span',{className:'bdg',textContent:n[0],style:'background:'+NC[i]}),el('span',{textContent:n}),s,t,l))})}
+const uiL=()=>{if(H)lCtl.forEach(f=>f())};
+$('var2').onclick=()=>$('var').click();
+$('scatter').onclick=()=>hrun('h.scatter').then(()=>toast('Bass, Pad und Arpeggio wachsen auf neuen Ästen'));
 function buildG(){const box=$('gset');box.replaceChildren();gCtl=[];[...$('gtabs').children].forEach((b,i)=>b.classList.toggle('on',i===gt));
 const[,genes,layer]=GTAB[gt];
-if(layer!=null){const s=el('select',{ariaLabel:'Klang der Ebene'},el('option',{value:'',textContent:'Klang des Keimlings (DNA)'}));
-[...new Set(presets.map(p=>p.cat))].forEach(c=>{const g=el('optgroup',{label:c});presets.filter(p=>p.cat===c&&p.cat!=='Init').forEach(p=>g.append(el('option',{value:p.name,textContent:p.name})));if(g.children.length)s.append(g)});
-s.onchange=()=>hrun('h.layer',{i:layer,name:s.value});box.append(el('div',{className:'sl ch'},el('span',{textContent:'Klang'}),s));gCtl.push(()=>s.value=H.layers[layer]);
+if(layer!=null){const s=layerSel(layer);box.append(el('div',{className:'sl ch'},el('span',{textContent:'Klang'}),s));gCtl.push(s.up);
 const l=slider(box,{name:'Pegel',min:0,max:1,fmt:pct,send:v=>param(LID[layer],v),end:v=>param(LID[layer],v,true)});gCtl.push(()=>l.set(H.p[LID[layer]]))}
 for(const g of genes){const name=info?info.genes[g]:'';
 if(CH[g]){const c=chooser(box,name,CH[g],i=>{sendG(g,chV(g,i));endG()},GTIP[g]);gCtl.push(()=>c.set(chI(g,H.genes[g])))}
@@ -516,9 +554,10 @@ const st=H.stages[ES];
 if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.scale;$('prog').value=H.prog;
 if(document.activeElement!==$('bars'))$('bars').value=H.loopBars;[...$('barq').children].forEach(b=>b.classList.toggle('on',+b.dataset.v===H.loopBars));
 $('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
-$('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());
+$('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiL();
+$('trk').textContent=H.track?(H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
 [...$('slots').children].forEach((b,i)=>{b.classList.toggle('on',i===H.slot);b.title=H.slots[i]});
-$('playb').classList.toggle('on',H.p.play>.5);$('playb').textContent=H.p.play>.5?'■ Stopp':'▶ Abspielen';
+$('playb').classList.toggle('on',H.p.play>.5);$('playb').textContent=H.p.play>.5?'■ Stopp':H.track?'▶ Vorhören':'▶ Abspielen';
 if(document.activeElement!==$('tempo'))$('tempo').value=Math.round(H.p.tempo);
 [...$('keys').children].forEach((b,i)=>b.classList.toggle('on',i===Math.round(H.p.keys)));
 knobs.forEach((k,i)=>{if(kdrag!==k){const q=qs.get('p'+k.o.id);if(!q||!q.busy)k.set(H.p[k.o.id])}if(i<8)k.nm.textContent=H.macros[i].name});
@@ -534,7 +573,7 @@ function uiPos(){if(!H)return;
 [...$('stages').children].forEach((b,i)=>{b.classList.toggle('on',i===ES);b.classList.toggle('live',P.r&&i===P.s)});
 const c=P.r&&C?C.chords.findIndex(x=>P.b>=x[0]&&P.b<x[0]+x[1]):-1;
 $('now').replaceChildren(el('b',{textContent:c>=0?C.chords[c][2]:'–'}),P.r?STG[P.s]+(H.autoAdvance?', Takt '+(P.bar+1)+' von '+H.stages[P.s].lengthBars:''):'');
-if(c!==lastPlay){const t=$('tiles').children;if(t[lastPlay])t[lastPlay].classList.remove('play');if(t[c]){t[c].classList.add('play');follow(t[c])}lastPlay=c}
+if(c!==lastPlay){for(const L of[$('lane'),$('mini')]){const t=L.firstElementChild.children;if(t[lastPlay])t[lastPlay].classList.remove('play');if(t[c]){t[c].classList.add('play');follow(L,t[c])}}lastPlay=c}
 $('laneinfo').textContent=C?`Phase ${STG[C.s]} · ${C.notes} Noten · Klick auf einen Akkord wechselt ihn`:''}
 
 /* ---------- Akkordspur ---------- */
@@ -542,17 +581,19 @@ let want='',notes=[],nKey='';
 function needChords(){if(!H)return;const s=shown(),k=H.slot+'/'+H.cv+'/'+s;if(k===want)return;want=k;
 call('h.chords',{s}).then(c=>{if(!c||!c.chords||want!==k)return;C=c;nKey='';drawTiles();uiPos()})}
 let PPB=20;/* Pixel pro Schlag */
-function drawTiles(){const L=$('lane'),w=L.clientWidth;if(!C||!w)return;const n=C.chords.length;PPB=Math.max(w/C.loopLen,72/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
-$('tiles').style.width=(C.loopLen*PPB)+'px';lastPlay=-1;
-$('tiles').replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
-b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(c[3]+1))+(c[5]?' fest':'')}));b.style.left=(c[0]*PPB+1)+'px';b.style.width=(c[1]*PPB-2)+'px';b.onclick=()=>chordPop(i);return b}))}
-new ResizeObserver(()=>drawTiles()).observe($('lane'));
-function follow(t){const L=$('lane');if(L.scrollWidth<=L.clientWidth+2||popFor)return;const x=t.offsetLeft;if(x<L.scrollLeft||x+t.offsetWidth>L.scrollLeft+L.clientWidth)L.scrollLeft=Math.max(0,x-8)}
+function tiles(box,ppb){box.style.width=(C.loopLen*ppb)+'px';
+box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
+b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(c[3]+1))+(c[5]?' fest':'')}));b.style.left=(c[0]*ppb+1)+'px';b.style.width=(c[1]*ppb-2)+'px';b.onclick=()=>chordPop(i);return b}))}
+function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,64/Math.min(...C.chords.map(c=>c[1]))));
+const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,72/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
+tiles($('tiles'),PPB)}
+const ro=new ResizeObserver(()=>drawTiles());ro.observe($('lane'));ro.observe($('mini'));
+function follow(L,t){if(L.scrollWidth<=L.clientWidth+2||popFor)return;const x=t.offsetLeft;if(x<L.scrollLeft||x+t.offsetWidth>L.scrollLeft+L.clientWidth)L.scrollLeft=Math.max(0,x-8)}
 async function listen(ns){if(P.r)return;clearTimeout(listen.t);(listen.on||[]).forEach(n=>call('noteOff',{n,raw:true}));listen.on=ns;ns.forEach(n=>call('noteOn',{n,v:.7,raw:true}));listen.t=setTimeout(()=>{ns.forEach(n=>call('noteOff',{n,raw:true}));listen.on=[]},900)}
 const ROM=['I','II','III','IV','V','VI','VII'];
 async function chordPop(i){const c=C.chords[i],s=C.s,at={s,bar:c[3],half:c[4]};selT=[c[3],c[4]];
 const list=await call('h.choices',at)||[];const cur=list.find(x=>x.cur);
-const tile=()=>$('tiles').children[i]||$('lane');
+const row=mode==='plt'?$('mini'):$('lane');const tile=()=>row.firstElementChild.children[i]||row;
 const again=r=>{applyH(r);selT=[c[3],c[4]];const wait=()=>want.endsWith('/'+s)&&C.cv>=H.cv?setTimeout(()=>chordPop(i)):setTimeout(wait,30);wait()};
 openPop(tile(),p=>{p.style.width='450px';tile().classList.add('sel');
 p.append(el('div',{className:'row'},el('h3',{textContent:'Takt '+(c[3]+1)+(c[4]?', zweite Hälfte':'')+': '+c[2]}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
@@ -563,7 +604,7 @@ const seen=new Set(),top=list.filter(x=>!x.cur&&!seen.has(x.d)&&seen.add(x.d)).s
 p.append(el('div',{className:'note',textContent:'Passt gut zu den Nachbarn'}),el('div',{className:'cg'},...top.map(btn)));
 p.append(el('div',{className:'note',textContent:'Alle spielbaren Akkorde der Tonart'}));
 for(let d=0;d<7;d++){const g=list.filter(x=>x.d===d).sort((a,b)=>a.t-b.t);if(g.length)p.append(el('div',{style:'display:grid;grid-template-columns:28px minmax(0,1fr);gap:6px;align-items:start'},el('span',{className:'note',style:'padding-top:6px',textContent:ROM[d]}),el('div',{className:'cg'},...g.map(btn))))}})}
-const roll=$('roll'),NC=['#ffb35c','#7ccf8a','#7fb8ff'];
+const roll=$('roll');
 function drawRoll(){const L=$('lane'),w=L.clientWidth,h=L.clientHeight-58;if(!C||w<10||h<10)return;
 roll.style.left=L.scrollLeft+'px';roll.style.width=w+'px';roll.style.height=h+'px';
 const[x]=fit(roll);x.clearRect(0,0,w,h);
@@ -608,7 +649,7 @@ b.addEventListener('state',x=>apply(unpack(x)));
 b.addEventListener('harmony',x=>applyH(unpack(x)));
 b.addEventListener('pos',x=>onPos(typeof x==='string'?unpack(x):x));
 Promise.all([call('defs'),call('presets'),call('h.info')]).then(([d,p,i])=>{if(Array.isArray(d))defs=d;if(Array.isArray(p))presets=p;info=i;
-if(i)$('prog').append(...i.progs.map((n,k)=>el('option',{value:k,textContent:n})));buildG();return Promise.all([call('state'),call('h.state')])}).then(([s,h])=>{apply(s);applyH(h)})}
+if(i)$('prog').append(...i.progs.map((n,k)=>el('option',{value:k,textContent:n})));buildG();buildL();return Promise.all([call('state'),call('h.state')])}).then(([s,h])=>{apply(s);applyH(h)})}
 buildKb();connect();
 setTimeout(()=>{if(!S){const d=$('err');d.style.display='block';d.textContent+='Keine Verbindung zum Plugin.\n'}},5000);
 let lastT=performance.now();

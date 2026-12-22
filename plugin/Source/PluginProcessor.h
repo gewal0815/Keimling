@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -69,6 +70,19 @@ public:
 
     juce::AudioProcessorValueTreeState params;
 
+    // ---- For the arrangement that hosts this Keimling on a track ----
+    // Track mode (not saved): while the song plays the own loop is silent, only incoming notes play. Channel 1 is
+    // the bass, 2 the pad, 3 the arpeggio, every other channel the live sound.
+    void setTrackMode(bool on);
+    bool trackMode() const { return trackMode_.load(); }
+    struct TrackNote { int part, pitch; double start, length; int velocity; };
+    // What the own loop plays in [from, from + beats) of the song, phases included.
+    // Starts count from `from`. Transpose is not included, it acts while playing.
+    std::vector<TrackNote> trackNotes(double beats, double from = 0.0) const;
+    double naturalBeats() const;         // one pass: all phases, or the loop of the chosen phase
+    // Message thread, shortly after an edit in the UI that changes the notes.
+    std::function<void()> onChordsEdited;
+
 private:
     using HSeed = keimling::Seed;
 
@@ -89,6 +103,8 @@ private:
     void timerCallback() override;
     void markHarmonyDirty() { ++harmonyVersion_; harmonyDirty_.store(true); }
     void rebuildSlot(int slot);
+    void edited() { edited_ = true; editTime_ = juce::Time::getMillisecondCounter(); }
+    uint64_t noteFingerprint() const;
     void mutateOnLoop(int loops);
     int activeSlot() const;
     void setActiveSlot(int slot);
@@ -145,6 +161,8 @@ private:
         km::Genome genes{};                          // own sound (the active slot uses the parameters)
         std::array<bool, kSynths> hasSound{};        // layer has its own sound ...
         std::array<km::Genome, kSynths> sound{};     // ... this one
+        struct OnBranch { int branch = -1; float growth = 0.0f; };
+        std::array<OnBranch, kSynths> onBranch{};    // ... or grows on a branch of the plant
         std::array<std::array<int8_t, 6>, 12> keyChord{};  // one-finger chords, -1 = unused
     };
     using LivePtr = std::shared_ptr<const LiveSlot>;
@@ -161,6 +179,10 @@ private:
     std::vector<LivePtr> retired_;
     std::atomic<bool> harmonyDirty_{true};
     std::atomic<int> harmonyVersion_{1}, chordsVersion_{1};
+    std::atomic<bool> trackMode_{false}, hostPlaying_{false};
+    bool edited_ = false;                // the UI changed something, onChordsEdited may be due
+    juce::uint32 editTime_ = 0;
+    uint64_t knownNotes_ = 0;            // fingerprint the host knows
 
     // ---- Parameters ----
     struct Bound { juce::RangedAudioParameter* p = nullptr; std::atomic<float>* raw = nullptr; float last = 0.0f; };
@@ -192,8 +214,10 @@ private:
     juce::MidiBuffer generated_, live_in_;
     keimling::Sequencer sequencer_;
     std::array<std::array<int8_t, 128>, kLayers> sounding_{};   // written pitch -> transposed pitch
-    struct Held { std::array<int8_t, 6> notes{-1, -1, -1, -1, -1, -1}; };
+    struct Held { std::array<int8_t, 6> notes{-1, -1, -1, -1, -1, -1}; bool out = false; };
     std::array<Held, 128> held_{};
+    std::array<std::array<int8_t, 128>, kLayers> trackOn_{};    // track notes: written pitch -> played pitch
+    bool wasTrack_ = false;
     std::array<int, 128> liveRef_{};
     double sampleRate_ = 44100.0;
     double internalBeat_ = 0.0;
