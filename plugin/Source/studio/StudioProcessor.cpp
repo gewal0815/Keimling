@@ -340,7 +340,7 @@ void StudioProcessor::fillKeimling (Track& t, KeimlingProcessor& k)
         for (auto& n : k.trackNotes (c.genPos + c.len))
         {
             const double at = n.start - c.genPos;
-            if (at < c.genLen - 1e-6 || at < 0 || at >= c.len - 1e-6) continue;
+            if (at < c.genLen - 1e-6 || at < 0 || at >= c.len - 1e-6 || c.isHand (at)) continue;
             c.notes.push_back ({ at, std::max (0.01, n.length), n.pitch, (float) n.velocity / 127.0f, n.part + 1 });
         }
         c.genLen = c.len;
@@ -385,11 +385,43 @@ void StudioProcessor::watchKeimlinge()
     }
 }
 
-void StudioProcessor::chordsEdited (const juce::String& id)
+// Nach einer Bearbeitung in der Spur: Takte, die nicht mehr dem Keimling entsprechen, gehören jetzt dem Benutzer.
+// Wer die alten Noten wiederherstellt, gibt den Takt an den Keimling zurück.
+void StudioProcessor::markHand (Track& t, Clip& c)
+{
+    auto* k = keimling (juce::String (t.id));
+    if (! c.gen || ! k) return;
+    struct N { double t, len; int pitch, ch; float vel; };
+    std::map<int, std::vector<N>> want, have;
+    auto cut = [&c] (double at, double len) { return std::min (len, c.len - at); };
+    for (auto& n : k->trackNotes (c.genPos + c.len))
+        if (const double at = n.start - c.genPos; at > -1e-6 && at < c.len - 1e-6) want[c.barOf (at)].push_back ({ at, cut (at, std::max (0.01, n.length)), n.pitch, n.part + 1, (float) n.velocity / 127.0f });
+    for (auto& n : c.notes)
+        if (n.t > -1e-6 && n.t < c.len - 1e-6) have[c.barOf (n.t)].push_back ({ n.t, cut (n.t, n.len), n.pitch, n.ch, n.vel });
+    auto same = [] (std::vector<N>& a, std::vector<N>& b)
+    {
+        if (a.size() != b.size()) return false;
+        std::vector<bool> used (b.size());
+        for (auto& x : a)
+        {
+            size_t i = 0;
+            for (; i < b.size(); ++i)
+                if (! used[i] && x.pitch == b[i].pitch && x.ch == b[i].ch && std::abs (x.t - b[i].t) < 1e-3 && std::abs (x.len - b[i].len) < 1e-3 && std::abs (x.vel - b[i].vel) < 0.005f) break;
+            if (i == b.size()) return false;
+            used[i] = true;
+        }
+        return true;
+    };
+    const int first = c.barOf (0), last = c.barOf (std::max (0.0, c.len - 1e-3));
+    c.hand.erase (std::remove_if (c.hand.begin(), c.hand.end(), [&] (int b) { return b >= first && b <= last; }), c.hand.end());
+    for (int b = first; b <= last; ++b) if (! same (want[b], have[b])) c.hand.push_back (b);
+}
+
+void StudioProcessor::chordsEdited (const juce::String& id, bool everything)
 {
     auto* t = track (id); auto* k = keimling (id);
     if (! t || ! k || exporting) return;
-    if (auto it = keimNotes.find (id); it != keimNotes.end() && it->second == noteSum (*k)) return;      // steht schon so in der Spur
+    if (auto it = keimNotes.find (id); ! everything && it != keimNotes.end() && it->second == noteSum (*k)) return;      // steht schon so in der Spur
     const auto now = juce::Time::getMillisecondCounter();
     if (editTag != id || now - editTime > 1000) edit();              // eine Reglerbewegung = ein Undo-Schritt
     editTag = id; editTime = now;
@@ -407,7 +439,9 @@ void StudioProcessor::chordsEdited (const juce::String& id)
         if (! c.gen) continue;
         // Ein unveränderter Clip über einen ganzen Durchgang wächst und schrumpft mit
         if (gens == 1 && c.genPos == 0 && std::abs (c.len - before) < 1e-6) c.len = len;
-        c.notes.clear(); c.genLen = 0;
+        if (everything) c.hand.clear();
+        c.notes.erase (std::remove_if (c.notes.begin(), c.notes.end(), [&c] (const Note& n) { return ! c.isHand (n.t); }), c.notes.end());
+        c.genLen = 0;
     }
     keimLen[id] = len;
     captureKeimling (*t, *k);
@@ -1217,6 +1251,7 @@ juce::var StudioProcessor::clipOps (const juce::var& a)
                 for (auto& n : c.notes) if (n.t >= 0 && n.t < c.len) g.notes.push_back ({ n.t + d, std::min (n.len, c.len - n.t), n.pitch, n.vel, n.ch });
                 for (auto& x : c.ctl) if (x.t >= 0 && x.t < c.len) g.ctl.push_back ({ x.t + d, x.num, x.val });
                 g.len = std::max (g.len, d + c.len);
+                for (int b : c.hand) if (std::find (g.hand.begin(), g.hand.end(), b) == g.hand.end()) g.hand.push_back (b);
                 g.gen = g.gen && c.gen && std::abs (c.genPos - g.genPos - d) < 1e-3;      // nur was zusammengehört, folgt weiter dem Keimling
             }
             g.genLen = g.len;
@@ -1815,6 +1850,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
                 c->notes.push_back ({ (double) (*q)[0],      // negativ: vor dem Clip-Anfang verborgen (linker Rand gekürzt)
                                        std::max (0.01, (double) (*q)[1]), juce::jlimit (0, 127, (int) (*q)[2]),
                                       juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[3]), q->size() > 4 ? juce::jlimit (0, 16, (int) (*q)[4]) : 0 });
+        markHand (*t, *c);
         return done();
     }
     if (name == "quantize")
@@ -1824,7 +1860,24 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         const double g = juce::jlimit (0.0625, 4.0, D (a["grid"], 0.25)), str = juce::jlimit (0.0, 1.0, D (a["strength"], 1));
         edit();
         for (auto& n : c->notes) { const double q = std::round (n.t / g) * g; n.t += (q - n.t) * str; }
+        markHand (*t, *c);
         return done();
+    }
+    if (name == "keimWrite")      // alle Takte wieder vom Keimling, auch von Hand bearbeitete
+    {
+        if (! keimling (S (a["id"]))) return false;
+        editTag = {}; chordsEdited (S (a["id"]), true); return okv();
+    }
+    if (name == "keimParts")      // Bass, Pad, Arpeggio stumm oder solo: {id[, part, solo, on]}; Antwort: 3x stumm, 3x solo
+    {
+        auto* k = keimling (S (a["id"])); if (! k) return false;
+        static const char* const ids[] = { "muteBass", "mutePad", "muteArp", "soloBass", "soloPad", "soloArp" };
+        if (! a["part"].isVoid())
+            if (auto* p = k->params.getParameter (ids[juce::jlimit (0, 2, (int) a["part"]) + ((bool) a["solo"] ? 3 : 0)]))
+            { p->beginChangeGesture(); p->setValueNotifyingHost ((bool) a["on"] ? 1.0f : 0.0f); p->endChangeGesture(); }
+        juce::Array<var> r;
+        for (auto* i : ids) { auto* p = k->params.getParameter (i); if (! p) return false; r.add (p->getValue() > 0.5f); }
+        return r;
     }
     if (name == "keimChords")     // Tonart, Skala und Takte, die in dieser Keimling-Spur gerade gelten
     {

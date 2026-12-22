@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+#include <algorithm>
 #include "../Genes.h"
 #include "Drums.h"
 #include <juce_core/juce_core.h>
@@ -46,6 +48,9 @@ struct Clip
     // geschrieben, wenn dort die Akkorde geändert werden. genLen: so weit ist er schon gefüllt; len 0 = ein ganzer Durchgang
     bool gen = false;
     double genPos = 0, genLen = 0;
+    std::vector<int> hand;           // von Hand bearbeitete Takte (gezählt ab Anfang des Keimling-Ablaufs): sie bleiben, wenn sich die Akkorde ändern
+    int barOf (double t) const { return (int) std::floor ((genPos + t) / 4 + 1e-6); }
+    bool isHand (double t) const { return std::find (hand.begin(), hand.end(), barOf (t)) != hand.end(); }
     // Audio-Clip: Datei im Audio-Ordner (leer = MIDI-Clip); Zeiten der Datei in Sekunden
     std::string file;
     double offset = 0, fileLen = 0, fadeIn = 0, fadeOut = 0;

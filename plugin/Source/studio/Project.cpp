@@ -120,7 +120,8 @@ var clipToVar (const Clip& c)
         for (auto& e : c.ctl) { juce::Array<var> a { r4 (e.t), e.num, r4 (e.val) }; ctl.add (a); }
         set (co, "ctl", ctl);
     }
-    if (c.gen) { set (co, "gen", true); set (co, "genPos", r6 (c.genPos)); set (co, "genLen", r6 (c.genLen)); }
+    if (c.gen) { set (co, "gen", true); set (co, "genPos", r6 (c.genPos)); set (co, "genLen", r6 (c.genLen));
+                 if (! c.hand.empty()) { juce::Array<juce::var> h; for (int b : c.hand) h.add (b); set (co, "hand", h); } }
     if (c.isAudio())
     {
         set (co, "file", juce::String (c.file)); set (co, "offset", r6 (c.offset)); set (co, "fileLen", r6 (c.fileLen));
@@ -148,6 +149,7 @@ bool clipFromVar (const var& cv, Clip& out)
             if (auto* q = ev.getArray(); q && q->size() >= 3)
                 c.ctl.push_back ({ (double) (*q)[0], juce::jlimit (0, 129, (int) (*q)[1]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[2]) });
     c.gen = flag (cv, "gen"); c.genPos = num (cv, "genPos", 0); c.genLen = std::max (0.0, num (cv, "genLen", 0));
+    if (auto* h = cv["hand"].getArray()) for (auto& b : *h) if (c.hand.size() < 512) c.hand.push_back ((int) b);
     c.file = str (cv, "file");
     if (c.isAudio())
     {

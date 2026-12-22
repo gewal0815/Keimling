@@ -137,7 +137,7 @@ textarea{width:100%;height:100px;padding:6px;font:11px ui-monospace,Consolas,mon
 .fader input{writing-mode:vertical-lr;direction:rtl;width:24px;height:100%;padding:0;accent-color:var(--moss);background:none;border:0}
 .fader canvas{width:14px;height:100%;background:#08100c;border-radius:3px}
 .strip .db{font:11px ui-monospace,Consolas,monospace;color:var(--mut)}
-.strip .ms,#insp .ms{display:flex;gap:3px}.strip .ms button{height:20px;padding:0 6px;font-size:11px}
+.strip .ms,#insp .ms{display:flex;gap:3px}.parts .ms{align-items:center;margin-bottom:3px}.parts .ms span{flex:1;font-size:12px}.strip .ms button{height:20px;padding:0 6px;font-size:11px}
 #menu{position:fixed;z-index:40;background:#1b2a21;border:1px solid var(--line);border-radius:9px;padding:4px;display:none;min-width:190px;box-shadow:0 10px 30px #000a}
 #menu div{padding:5px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
 #menu div:hover{background:var(--bg4)}
@@ -356,6 +356,11 @@ for(let i=list.length;i<Math.min(8,list.length+empty);i++){const r=el('div','sl'
 return box}
 
 /* ================= Inspektor ================= */
+// Bass, Pad und Arpeggio eines Keimlings stumm oder solo; das Keimling-Fenster zeigt denselben Stand
+function partBox(id){const box=el('div','parts'),set=async a=>{const r=await call('keimParts',Object.assign({id},a));if(!Array.isArray(r)){box.style.display='none';return}
+box.querySelectorAll('button').forEach((b,i)=>{const p=i>>1,s=i&1;b.classList.toggle('on',!!r[p+3*s]);b.setAttribute('aria-pressed',!!r[p+3*s])})};
+['Bass','Pad','Arpeggio'].forEach((n,p)=>{const row=el('div','ms');row.append(el('span','',n));['m','s'].forEach((k,s)=>{const b=el('button',k,k.toUpperCase());b.title=n+(s?' solo':' stumm');b.onclick=()=>set({part:p,solo:!!s,on:!b.classList.contains('on')});row.append(b)});box.append(row)});
+set({});clearInterval(partBox.t);partBox.t=setInterval(()=>{if(!box.isConnected)clearInterval(partBox.t);else set({})},500);return box}
 function renderInspector(){const I=$('insp');if(dragging||I.contains(document.activeElement)&&document.activeElement.tagName==='INPUT'&&document.activeElement.type==='text')return;const st=I.scrollTop;I.innerHTML='';const t=selTrack();
 if(!t){I.append(el('div','mut','Keine Spur gewählt.'));const b=el('button','pri','Spur hinzufügen');b.onclick=addTrackDialog;I.append(b);return}
 const sec=(h,...c)=>{const s=el('section');if(h)s.append(el('h5','',h));s.append(...c);I.append(s);return s};
@@ -366,6 +371,7 @@ const slide=(label,val,def,min,fmt,key)=>{const l=el('label','lv');const i=el('i
 i.oninput=()=>{t[key]=+i.value;v.textContent=fmt(+i.value);live('track',{id:t.id,[key]:+i.value},t.id+key)};const end=()=>{if(dragging){dragging=false;setTimeout(pull,80)}};i.onpointerup=end;i.onpointercancel=end;i.ondblclick=()=>cmd('track',{id:t.id,[key]:def});
 i.oncontextmenu=e=>{e.preventDefault();learnMenu(`t:${t.id}.${key}`,e.clientX,e.clientY)};
 knobs.push({k:Object.assign(l,{setValue:x=>{i.value=x;v.textContent=fmt(x)}}),o:{target:`t:${t.id}.${key}`,fromReal:x=>x}});l.append(el('span','',label),i,v);return l};
+if(t.inst===3)sec('Stimmen',partBox(t.id));
 sec('Kanal',slide('Pegel',t.vol,.7937,0,dbText,'vol'),slide('Pan',t.pan,0,-1,panText,'pan'));
 sec('Inserts',slotList('t:'+t.id,2));
 sec('Sends',slide('Hall',t.sendA,0,0,dbText,'sendA'),slide('Delay',t.sendB,0,0,dbText,'sendB'));
@@ -566,7 +572,7 @@ if(!sel.has(h.c.id))sel=new Set([h.c.id]);selectTrack(h.t.id);drawLanes();const 
 const takes=c.file?t.clips.filter(k=>k!==c&&k.file===c.file&&k.start<c.start+c.len-.01&&k.start+k.len>c.start+.01):[];
 menu(e.clientX,e.clientY,[...(c.file?[['Lautstärke …',()=>promptBox('Clip-Lautstärke in dB',(20*Math.log10(Math.max(c.gain,.001))).toFixed(1),v=>{const d=parseFloat(String(v).replace(',','.'));if(isFinite(d))ops(selClips().filter(i=>i.c.file).map(i=>({op:'set',track:i.t.id,clip:i.c.id,gain:Math.pow(10,clamp(d,-60,12)/20)})))})],
 ['Blenden entfernen',()=>ops(selClips().filter(i=>i.c.file).map(i=>({op:'set',track:i.t.id,clip:i.c.id,fadeIn:0,fadeOut:0})))],
-...takes.map(k=>[(k.name||'Take')+' verwenden',()=>ops([c,...takes.filter(q=>q!==k)].map(q=>({op:'set',track:t.id,clip:q.id,mute:true})).concat({op:'set',track:t.id,clip:k.id,mute:false,top:true}))])]:[...(t.inst===3?[['Akkorde würfeln',()=>dice(t)],['Keimling öffnen (E)',()=>openTrackView(t,true)]]:[]),['Im Key-Editor öffnen (Enter)',()=>openEditor(t.id,c.id)]]),...(n===1?[['Umbenennen',()=>promptBox('Clipname',c.name,v=>cmd('clip',{track:t.id,clip:c.id,name:v}))]]:[]),
+...takes.map(k=>[(k.name||'Take')+' verwenden',()=>ops([c,...takes.filter(q=>q!==k)].map(q=>({op:'set',track:t.id,clip:q.id,mute:true})).concat({op:'set',track:t.id,clip:k.id,mute:false,top:true}))])]:[...(t.inst===3?[['Akkorde würfeln',()=>dice(t)],...(c.hand?[['Handbearbeitung verwerfen: alles vom Keimling',()=>cmd('keimWrite',{id:t.id})]]:[]),['Keimling öffnen (E)',()=>openTrackView(t,true)]]:[]),['Im Key-Editor öffnen (Enter)',()=>openEditor(t.id,c.id)]]),...(n===1?[['Umbenennen',()=>promptBox('Clipname',c.name,v=>cmd('clip',{track:t.id,clip:c.id,name:v}))]]:[]),
 ['Kopieren (Strg+C)',copySel],['Duplizieren (Strg+D)',dupSel],['Wiederholen … (Strg+K)',repeatSel],['Hier teilen',()=>ops([{op:'split',track:t.id,clip:c.id,at:snapB(h.b)}])],...(n>1?[['Verbinden',glueSel]]:[]),
 [c.mute?'Stumm aus':'Stumm',()=>ops(selClips().map(i=>({op:'set',track:i.t.id,clip:i.c.id,mute:!c.mute})))],['Farbe ▸',()=>setTimeout(()=>menu(e.clientX,e.clientY,[['Spurfarbe',()=>colourSel(-1)],...COLS.map((k,i)=>[`<span style="color:${k}">■</span> Farbe ${i+1}`,()=>colourSel(i),true])]),0)],
 ['Locatoren auf Auswahl (P)',locSel],['Löschen (Entf)',delSel]])});
@@ -635,6 +641,7 @@ x.fillStyle=blk?'#1b2820':'#dfe8e2';x.fillRect(0,r*rh,KW-2,rh-.5);if(p%12===0){x
 const g=edG();for(let b=0;b<=c.len;b+=g*ed.pxb>=6?g:1){const X=nx(b);if(X<KW)continue;x.fillStyle=b%4===0?'rgba(255,255,255,.18)':b%1===0?'rgba(255,255,255,.08)':'rgba(255,255,255,.03)';x.fillRect(X,0,1,gh)}
 x.fillStyle='rgba(0,0,0,.45)';x.fillRect(Math.max(KW,nx(c.len)),0,w,gh);
 x.save();x.beginPath();x.rect(KW,0,w-KW,h);x.clip();
+for(const b of c.hand||[]){const X0=nx(b*4-(c.genPos||0)),X1=nx(b*4+4-(c.genPos||0));if(X1<KW||X0>nx(c.len))continue;x.fillStyle='rgba(255,209,102,.07)';x.fillRect(X0,0,X1-X0,gh);x.fillStyle='#ffd166';x.font='10px system-ui';x.fillText('von Hand',Math.max(KW,X0)+4,11)}
 const tk=trackById(editClip.t),base=COLS[tk.colour%12],colN=n=>tk.inst===3&&n[4]?['#f0a04b','#7ccf8a','#6fa8ff'][n[4]-1]||base:base;
 c.notes.forEach((n,i)=>{const r=ed.lo+ed.rows-1-n[2];if(n[0]<0||r<0||r>=ed.rows)return;const X=nx(n[0]),W=Math.max(3,n[1]*ed.pxb-1),Y=r*rh+1;if(X>w||X+W<KW)return;
 x.fillStyle=ed.sel.has(i)?'#ffd166':colN(n);x.globalAlpha=.45+.55*n[3];x.fillRect(X,Y,W,rh-2);x.globalAlpha=1;x.strokeStyle='#0d1511';x.strokeRect(X+.5,Y+.5,W-1,rh-3)});

@@ -240,6 +240,31 @@ static void keimlingTests()
         std::printf ("   geprüfter Regler: %s\n", gene->getName (40).toRawUTF8());
     }
 
+    // Von Hand bearbeitete Takte bleiben, die anderen folgen dem Keimling
+    {
+        auto& c = trk (a).clips[0];
+        auto bar = [&] (int b) { std::string s; for (auto& n : trk (a).clips[0].notes) if ((int) std::floor (n.t / 4 + 1e-6) == b) s += std::to_string (n.pitch) + "@" + std::to_string (n.t) + " "; return s; };
+        auto send = [&] (auto change) { juce::Array<juce::var> ns; for (auto& n : trk (a).clips[0].notes) { Note m = n; change (m); juce::Array<juce::var> q { m.t, m.len, m.pitch, m.vel, m.ch }; ns.add (q); }
+                                        p.command ("notes", args ({ { "track", a }, { "clip", juce::String (trk (a).clips[0].id) }, { "notes", ns } })); };
+        send ([] (Note&) {});
+        CHECK (c.hand.empty(), "unveränderte Noten gelten nicht als Handarbeit");
+        const auto old1 = bar (1);
+        send ([] (Note& n) { if (n.t >= 4 && n.t < 8) n.pitch += 1; });
+        CHECK (trk (a).clips[0].hand == std::vector<int> { 1 }, "nur der bearbeitete Takt ist als Handarbeit markiert");
+        const auto mine = bar (1), all = key (a);
+        inst (a)->command ("h.variation", {}); settle();
+        CHECK (bar (1) == mine && key (a) != all, "neue Akkorde lassen den bearbeiteten Takt stehen");
+        p.command ("undo", {}); settle();
+        send ([] (Note& n) { if (n.t >= 4 && n.t < 8) n.pitch -= 1; });
+        CHECK (trk (a).clips[0].hand.empty() && bar (1) == old1, "zurückgestellte Noten folgen wieder dem Keimling");
+        send ([] (Note& n) { if (n.t >= 4 && n.t < 8) n.pitch += 1; });
+        p.command ("keimWrite", args ({ { "id", a } })); settle();
+        CHECK (trk (a).clips[0].hand.empty() && matches (a), "auf Wunsch schreibt der Keimling alle Takte");
+        p.command ("undo", {}); settle();
+        CHECK (bar (1) == mine, "auch das nimmt ein Undo zurück");
+        p.command ("keimWrite", args ({ { "id", a } })); settle();
+    }
+
     // Nur was im Clip steht, klingt
     p.command ("transport", args ({ { "loop", false } }));
     p.command ("track", args ({ { "id", b }, { "mute", true } }));

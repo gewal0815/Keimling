@@ -92,7 +92,8 @@ private:
     void finishRecording();
     KeimlingProcessor* keimling (const juce::String& trackId);
     void fillKeimling (st::Track&, KeimlingProcessor&);
-    void chordsEdited (const juce::String& trackId);
+    void chordsEdited (const juce::String& trackId, bool everything = false);     // everything: auch von Hand bearbeitete Takte
+    void markHand (st::Track&, st::Clip&);
     void captureKeimling (st::Track&, KeimlingProcessor&);
     void watchKeimlinge();
     juce::var trackChords (const juce::var& a);
