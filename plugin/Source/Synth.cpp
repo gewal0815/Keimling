@@ -411,6 +411,7 @@ void Synth::renderFx (float* L, float* R, int n)
                 chBuf[c][(size_t) chPos] = x[c];
                 const float d = (0.012f + 0.005f * std::sin (k2Pi * chPh + (float) c * kPi * 0.5f)) * (float) sr;
                 float rp = (float) chPos - d; while (rp < 0) rp += (float) chN;
+                if (rp >= (float) chN) rp = 0;      // knapp unter 0 rundet auf genau chN
                 const int i0 = (int) rp; const float fr = rp - (float) i0;
                 const float del = chBuf[c][(size_t) i0] + (chBuf[c][(size_t) ((i0 + 1) % chN)] - chBuf[c][(size_t) i0]) * fr;
                 x[c] = x[c] * (1.0f - chMix * 0.4f) + del * chMix * 0.7f;
@@ -419,6 +420,7 @@ void Synth::renderFx (float* L, float* R, int n)
         }
         echoTime += (targetEcho - echoTime) * 0.0005f;
         float rp = (float) echoPos - echoTime; while (rp < 0) rp += (float) eN;
+        if (rp >= (float) eN) rp = 0;
         const int i0 = (int) rp; const float fr = rp - (float) i0;
         float out[2];
         for (int c = 0; c < 2; ++c)
