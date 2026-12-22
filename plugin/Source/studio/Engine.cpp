@@ -6,6 +6,12 @@ namespace st
 {
 static constexpr float kPi = 3.14159265358979f;
 
+static void applyEvent (const Ev& e, std::array<uint8_t, 16 * 128>& vel, std::array<int, 130>* ctl, int& ctlCh)
+{
+    if (e.on <= 1) vel[(size_t) (e.ch * 128 + e.note)] = e.on ? e.vel : (uint8_t) 0;
+    else if (ctl) { (*ctl)[e.on == 2 ? e.note : e.on == 3 ? 128 : 129] = e.on == 3 ? e.note | (e.vel << 7) : e.on == 2 ? e.vel : e.note; ctlCh = e.ch; }
+}
+
 std::shared_ptr<const EventList> buildEvents (const Track& t)
 {
     auto e = std::make_shared<EventList>();
@@ -39,6 +45,17 @@ std::shared_ptr<const EventList> buildEvents (const Track& t)
     if (keim) for (auto& x : e->ev) if (x.on > 1) x.ch = 3;
     std::sort (e->ev.begin(), e->ev.end(), [] (const Ev& a, const Ev& b)
                { return a.beat != b.beat ? a.beat < b.beat : (a.on == 0 ? 0 : a.on == 1 ? 2 : 1) < (b.on == 0 ? 0 : b.on == 1 ? 2 : 1); });
+    std::array<uint8_t, 16 * 128> vel {}; std::array<int, 130> ctl; ctl.fill (-1); int ch = 0;
+    for (size_t i = 0; i < e->ev.size(); ++i)
+    {
+        if (i > 0 && i % EventList::step == 0)
+        {
+            EventList::Mark m { {}, ctl, ch };
+            for (size_t k = 0; k < vel.size(); ++k) if (vel[k]) m.notes.push_back ({ (uint16_t) k, vel[k] });
+            e->marks.push_back (std::move (m));
+        }
+        applyEvent (e->ev[i], vel, &ctl, ch);
+    }
     return e;
 }
 
@@ -264,27 +281,30 @@ static void stateAt (const EventList& list, double beat, std::array<uint8_t, 16 
 {
     vel.fill (0);
     if (ctl) ctl->fill (-1);
-    for (auto& e : list.ev)
+    const auto end = (size_t) (std::lower_bound (list.ev.begin(), list.ev.end(), beat, [] (const Ev& e, double b) { return e.beat < b; }) - list.ev.begin());
+    const auto m = std::min (end / EventList::step, list.marks.size());
+    if (m > 0)
     {
-        if (e.beat >= beat) break;
-        if (e.on <= 1) vel[(size_t) (e.ch * 128 + e.note)] = e.on ? e.vel : (uint8_t) 0;
-        else if (ctl) { (*ctl)[e.on == 2 ? e.note : e.on == 3 ? 128 : 129] = e.on == 3 ? e.note | (e.vel << 7) : e.on == 2 ? e.vel : e.note; ctlCh = e.ch; }
+        auto& k = list.marks[m - 1];
+        for (auto& [note, v] : k.notes) vel[note] = v;
+        if (ctl) { *ctl = k.ctl; ctlCh = k.ctlCh; }
     }
+    for (size_t i = m * EventList::step; i < end; ++i) applyEvent (list.ev[i], vel, ctl, ctlCh);
 }
 
-void Engine::chase (const Graph::Node& nd, double at, int off)
+void Engine::chase (const Graph::Node& nd, double at, int off, bool notesOnly)
 {
     auto& t = *nd.t;
     if (! nd.events || nd.events->ev.empty()) return;
     std::array<uint8_t, 16 * 128> vel; std::array<int, 130> ctl; int ch = 0;
     stateAt (*nd.events, at, vel, &ctl, ch);
-    for (int k = 0; k < 130; ++k)
+    for (int k = 0; k < 130 && ! notesOnly; ++k)
         if (const int v = ctl[(size_t) k]; v >= 0)
             t.bev.push_back (k == 128 ? TrackRT::BEv { off, (uint8_t) (0xE0 | ch), (uint8_t) (v & 127), (uint8_t) (v >> 7) }
                            : k == 129 ? TrackRT::BEv { off, (uint8_t) (0xD0 | ch), (uint8_t) v, 0 } : TrackRT::BEv { off, (uint8_t) (0xB0 | ch), (uint8_t) k, (uint8_t) v });
     if (t.inst == Inst::Drums) return;                       // Schläge klingen nicht nach
     for (int k = 0; k < 16 * 128; ++k)
-        if (vel[(size_t) k])
+        if (vel[(size_t) k] && ! t.sounding[(size_t) k])
         {
             t.bev.push_back ({ off, (uint8_t) (0x90 | (k >> 7)), (uint8_t) (k & 127), vel[(size_t) k] });
             t.sounding[(size_t) k] = true;
@@ -321,9 +341,13 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
         if (auto pos = head->getPosition(); pos && pos->getIsPlaying())
         {
             host = true;
+            double fastest = bpm.load();
+            if (auto b = pos->getBpm()) { bpm.store (*b); fastest = std::max (fastest, *b); }
             if (auto p = pos->getPpqPosition()) beat = *p;
-            if (wasPlaying && std::abs (beat - expected) > 0.01) killNotes = chaseNotes = true;      // Sprung oder Cycle der DAW
-            if (auto b = pos->getBpm()) bpm.store (*b);
+            // Ein Tempowechsel im Block verschiebt die Position nur um einen Teil des Blocks. Mehr ist ein Sprung oder der Cycle der DAW
+            const double off = wasPlaying ? std::abs (beat - expected) : 0;
+            if (off > std::max (0.01, 0.75 * n / sr * fastest / 60)) killNotes = chaseNotes = true;
+            else if (off > 1e-6) drift = true;
         }
     hostDriving.store (host);
     const double s = seekTo.exchange (-1);
@@ -332,7 +356,7 @@ void Engine::process (juce::AudioBuffer<float>& out, juce::MidiBuffer& midi, juc
     const bool play = host || playing.load();
     if (wasPlaying && ! play) killNotes = true;
     if (play && ! wasPlaying) chaseNotes = true;
-    if (before != cur) { if (play) for (auto& nd : cur->nodes) dropStale (nd); before = cur; }
+    if (before != cur || drift) { if (play) for (auto& nd : cur->nodes) dropStale (nd); before = cur; }
     wasPlaying = play;
 
     float* L = out.getWritePointer (0);
@@ -453,6 +477,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
             {
                 if (k == 1) notesOff (*t, segs[1].s0);
                 if (k == 1 || chaseNotes) chase (nd, segs[k].b0, segs[k].s0);
+                else if (drift) chase (nd, segs[k].b0, segs[k].s0, true);      // Noten, die genau in der Lücke beginnen
                 if (! ev) continue;
                 const auto& v = ev->ev;
                 auto it = std::lower_bound (v.begin(), v.end(), segs[k].b0, [] (const Ev& e, double b) { return e.beat < b; });
@@ -466,7 +491,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
             }
         }
 
-    if (play) chaseNotes = false;
+    if (play) chaseNotes = drift = false;
 
     // Live-MIDI dieses Abschnitts
     for (const auto meta : midi)
