@@ -150,7 +150,9 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   ok(await page.locator('.fw').count() === 1, 'das Fenster des Effekts ist offen'); await page.locator('.fw .bar button').click();
   await page.locator('#tabs [data-t=mix]').click(); await pause(300); ok(await page.locator('#dock .strip').count() === 7, 'Mixer unten angedockt');
   await page.locator('#dock .strip').nth(1).locator('.sends input').scrollIntoViewIfNeeded(); const sl = await page.locator('#dock .strip').nth(1).locator('.sends input').boundingBox(); await drag([sl.x + sl.width / 2, sl.y + sl.height / 2], [sl.x + sl.width * .8, sl.y + sl.height / 2]); await pause(250);
-  ok((await proj()).tracks[1].sends[0].level > .7, 'Send im Mixer aufgedreht'); await shot('11-mixer-unten');
+  ok((await proj()).tracks[1].sends[0].level > .7, 'Send im Mixer aufgedreht');
+  const fa = await page.locator('#dock .strip').nth(2).locator('.fader input').boundingBox(); await drag([fa.x + fa.width / 2, fa.y + fa.height * .22], [fa.x + fa.width / 2, fa.y + fa.height * .6]); await pause(250);
+  const gv = (await proj()).tracks[2].vol; ok(fa.height > 4 * fa.width && gv > .3 && gv < .5, 'Fader steht senkrecht und lässt sich ziehen (' + gv + ')'); await shot('11-mixer-unten');
   await call('addFx', { target: 't:' + p.tracks[0].id, kind: 'comp' }); await pause(200); await page.locator('.th').nth(0).locator('.no').click(); await page.locator('#tabs [data-t=ins]').click(); await pause(250);
   await page.locator('.side select').selectOption(p.tracks[1].id); await pause(250); ok((await proj()).tracks[0].fx[0].key === p.tracks[1].id, 'Sidechain gewählt'); await shot('12-sidechain');
   // Einfrieren und Auftauen über das Spurmenü

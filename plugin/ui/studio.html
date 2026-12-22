@@ -130,18 +130,21 @@ button.e.on{background:var(--sel);border-color:var(--sel);color:#221c05}
 textarea{width:100%;height:100px;padding:6px;font:11px ui-monospace,Consolas,monospace;user-select:text}
 #mixer .box{width:96vw;height:86vh;max-height:none;grid-template-rows:auto minmax(0,1fr)}
 #pane-mix{padding:6px;overflow:hidden}#dock{display:flex;gap:6px;overflow-x:auto;height:100%}
-#strips{display:flex;gap:6px;overflow-x:auto;min-height:0;padding-bottom:6px}
+/* gemeinsame Zeilen, damit alle Fader auf gleicher Höhe beginnen */
+#strips{display:grid;grid-auto-flow:column;grid-auto-columns:136px;justify-content:start;grid-template-rows:auto auto auto auto auto minmax(110px,1fr) auto auto;gap:4px 6px;overflow-x:auto;min-height:0;padding-bottom:6px}
 .inout{width:100%}.inout .out{width:100%;margin-top:4px;font-size:11px}.members{display:flex;flex-direction:column;gap:3px}.members .n{text-align:left}
 .strip{flex:none;width:136px;background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:6px;display:grid;grid-template-rows: auto auto auto auto auto minmax(110px,1fr) auto auto;gap:4px;justify-items:center}
 .strip .mid{display:contents}.sendBox,.sends{width:100%;display:grid;gap:3px}.sends .add{height:20px;font-size:11px;padding:0 6px;border-style:dashed;color:var(--mut);background:none;text-align:left}
 .strip .lv{grid-template-columns:minmax(0,1fr) auto;font-size:11px;gap:0 4px}.strip .lv input{grid-column:1/3;grid-row:2;width:100%;height:14px;padding:0;accent-color:var(--moss)}.lv span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #dock .strip{width:196px;height:100%;grid-template-columns:minmax(0,1fr) 46px;grid-template-rows:auto minmax(0,1fr) auto auto}#dock .nm{grid-column:1/3}
-#dock .mid{display:flex;flex-direction:column;gap:5px;align-items:center;overflow-y:auto;overflow-x:hidden;width:100%;grid-column:1;grid-row:2/5}#dock .mid>*{flex:none}#dock .mid{scrollbar-width:thin}#dock .knobs{flex-wrap:nowrap;gap:0}#dock .knob{width:44px}#dock .knob svg{width:28px;height:28px}#dock .knob .kl,#dock .knob .kv{max-width:44px;font-size:10px}#dock .fader{min-height:0;grid-column:2;grid-row:2}#dock .db{grid-column:2;grid-row:3}#dock .ms{grid-column:2;grid-row:4}
+#dock .mid{display:flex;flex-direction:column;gap:5px;align-items:center;overflow-y:auto;overflow-x:hidden;width:100%;grid-column:1;grid-row:2/5}#dock .mid>*{flex:none}#dock .mid{scrollbar-width:thin}#dock .knobs{flex-wrap:nowrap;gap:0}#dock .knob{width:44px}#dock .knob svg{width:28px;height:28px}#dock .knob .kl,#dock .knob .kv{max-width:44px;font-size:10px}#dock .fader{min-height:0;grid-column:2;grid-row:2}#dock .db{grid-column:2;grid-row:3;white-space:nowrap;font-size:10px}#dock .ms{grid-column:2;grid-row:4}
 .side{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12px;color:var(--mut)}
+#strips .strip{grid-row:1/-1;grid-template-rows:subgrid}
 .strip.sel{border-color:var(--moss)}
 .strip .nm{font-weight:600;width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:4px solid var(--c);padding-top:3px}
 .fader{display:flex;gap:4px;align-items:stretch;height:100%;min-height:120px}
-.fader input{writing-mode:vertical-lr;direction:rtl;width:24px;height:100%;padding:0;accent-color:var(--moss);background:none;border:0}
+/* gedreht statt writing-mode: das kennen die Web-Ansichten auf macOS und Linux bei Schiebereglern nicht überall */
+.fader .fs{position:relative;width:24px;container-type:size}.fader input{position:absolute;left:50%;top:50%;width:100cqh;height:24px;transform:translate(-50%,-50%) rotate(-90deg);margin:0;padding:0;accent-color:var(--moss);background:none;border:0}
 .fader canvas{width:14px;height:100%;background:#08100c;border-radius:3px}
 .strip .db{font:11px ui-monospace,Consolas,monospace;color:var(--mut)}
 .strip .ms,#insp .ms{display:flex;gap:3px}.parts .ms{align-items:center;margin-bottom:3px}.parts .ms span{flex:1;font-size:12px}.strip .ms button{height:20px;padding:0 6px;font-size:11px}
@@ -399,7 +402,7 @@ return box}
 
 /* ================= Inspektor ================= */
 // Bass, Pad und Arpeggio eines Keimlings stumm oder solo; das Keimling-Fenster zeigt denselben Stand
-function partBox(id){const box=el('div','parts'),set=async a=>{const r=await call('keimParts',Object.assign({id},a));if(!Array.isArray(r)){box.style.display='none';return}
+function partBox(id){const box=el('div','parts'),set=async a=>{const r=await call('keimParts',Object.assign({id},a));if(!Array.isArray(r)){if(box.parentElement)box.parentElement.style.display='none';return}
 box.querySelectorAll('button').forEach((b,i)=>{const p=i>>1,s=i&1;b.classList.toggle('on',!!r[p+3*s]);b.setAttribute('aria-pressed',!!r[p+3*s])})};
 ['Bass','Pad','Arpeggio'].forEach((n,p)=>{const row=el('div','ms');row.append(el('span','',n));['m','s'].forEach((k,s)=>{const b=el('button',k,k.toUpperCase());b.title=n+(s?' solo':' stumm');b.onclick=()=>set({part:p,solo:!!s,on:!b.classList.contains('on')});row.append(b)});box.append(row)});
 set({});clearInterval(partBox.t);partBox.t=setInterval(()=>{if(!box.isConnected)clearInterval(partBox.t);else set({})},500);return box}
@@ -416,7 +419,7 @@ const slide=(label,val,def,min,fmt,key)=>{const l=el('label','lv');const i=el('i
 i.oninput=()=>{t[key]=+i.value;v.textContent=fmt(+i.value);live('track',{id:t.id,[key]:+i.value},t.id+key)};const end=()=>{if(dragging){dragging=false;setTimeout(pull,80)}};i.onpointerup=end;i.onpointercancel=end;i.ondblclick=()=>cmd('track',{id:t.id,[key]:def});
 i.oncontextmenu=e=>{e.preventDefault();learnMenu(`t:${t.id}.${key}`,e.clientX,e.clientY)};
 knobs.push({k:Object.assign(l,{setValue:x=>{i.value=x;v.textContent=fmt(x)}}),o:{target:`t:${t.id}.${key}`,fromReal:x=>x}});l.append(el('span','',label),i,v);return l};
-if(t.inst===3)sec('Stimmen',partBox(t.id));
+if(t.inst===3&&!t.frozen)sec('Stimmen',partBox(t.id));
 sec('Kanal',slide('Pegel',t.vol,.7937,0,dbText,'vol'),slide('Pan',t.pan,0,-1,panText,'pan'));
 sec('Inserts',slotList('t:'+t.id,2));
 sec('Sends',slide('Hall',t.sendA,0,0,dbText,'sendA'),slide('Delay',t.sendB,0,0,dbText,'sendB'),sendList(t));
@@ -898,7 +901,7 @@ inp.onpointerdown=()=>{dragging=true;cmd('gesture',{},{pull:false})};inp.oninput
 if(o.volTarget)knobs.push({k:Object.assign(fd,{setValue:x=>{inp.value=x;showDb(x)}}),o:{target:o.volTarget,fromReal:x=>x}});
 inp.ondblclick=()=>{inp.value=.7937;showDb(.7937);o.setVol(.7937,false)};
 if(o.volTarget)inp.oncontextmenu=e=>{e.preventDefault();learnMenu(o.volTarget,e.clientX,e.clientY)};
-fd.append(inp,cv);s.append(fd,db);
+const fs=el('div','fs');fs.append(inp);fd.append(fs,cv);s.append(fd,db);
 const ms=el('div','ms');if(o.mute!=null){const m=el('button','m'+(o.mute?' on':''),'M');m.onclick=()=>o.setMute(!o.mute);const so=el('button','s'+(o.solo?' on':''),'S');so.onclick=()=>o.setSolo(!o.solo);ms.append(m,so)}s.append(ms);
 return s};
 P.tracks.forEach((t,i)=>{const sendK=(key,label)=>knob({label,norm:t[key],def:0,fmt:v=>{const g=v*v*v*2;return g<=0.0001?'-∞':(20*Math.log10(g)).toFixed(0)+' dB'},target:`t:${t.id}.${key}`,
