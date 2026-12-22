@@ -49,8 +49,8 @@ StudioProcessor::~StudioProcessor()
 {
     stopTimer();
     host.closeAll();
-    const juce::ScopedLock l (eng.lock);
-    eng.tracks.clear();
+    eng.publish (nullptr);         // danach läuft kein Audio mehr: der Host ruft processBlock nicht mehr auf
+    trashList.clear();
 }
 
 bool StudioProcessor::isBusesLayoutSupported (const BusesLayout& l) const
@@ -61,14 +61,20 @@ bool StudioProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 
 void StudioProcessor::prepareToPlay (double sr, int block)
 {
+    const juce::ScopedLock l (prepareLock);
     lastSr = sr; lastBlock = block; prepared = true;
     uiMidi.reset (sr);
+    // In einer DAW verteilt die DAW selbst auf die Kerne; eigene Threads nur in der App
+    if (wrapperType == wrapperType_Standalone) eng.setThreads (Engine::defaultThreads());
     eng.prepare (sr, block);
+    for (auto& r : rts) r->prepare (sr, eng.blockSize());
+    perf.load.store (0); perf.peak.store (0); perf.late.store (0);
     for (auto* c : { &eng.busA, &eng.busB, &eng.master }) for (auto& f : c->fx) f->prepare (sr, eng.blockSize());
 }
 
 void StudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    const auto t0 = juce::Time::getHighResolutionTicks();
     for (int i = 0; i < numMacros; ++i)
     {
         const float v = macroParams[(size_t) i]->load();
@@ -77,6 +83,25 @@ void StudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     uiMidi.removeNextBlockOfMessages (midi, buffer.getNumSamples());
     eng.process (buffer, midi, getPlayHead());
     midi.clear();
+
+    const double budget = buffer.getNumSamples() / std::max (1.0, getSampleRate());
+    const auto used = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) / std::max (1e-6, budget));
+    perf.load.store (perf.load.load() + (used - perf.load.load()) * 0.05f);
+    if (used > perf.peak.load()) perf.peak.store (used);
+    if (used > 1.0f) perf.late.fetch_add (1);
+}
+
+int StudioProcessor::pluginLatency() const
+{
+    auto chain = [] (const ChannelRT& c) { int n = 0; for (auto& f : c.fx) if (f->plug && ! f->bypass.load()) n += f->plug->getLatencySamples(); return n; };
+    int most = 0;
+    for (auto& r : rts) most = std::max (most, chain (*r) + (r->proc() ? r->proc()->getLatencySamples() : 0));
+    return most + chain (eng.master);
+}
+
+void StudioProcessor::emptyTrash()
+{
+    trashList.erase (std::remove_if (trashList.begin(), trashList.end(), [this] (const Trash& t) { return eng.released (t.old.stamp); }), trashList.end());
 }
 
 // ======================================================================
@@ -84,7 +109,7 @@ void StudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 // ======================================================================
 namespace
 {
-std::unique_ptr<FxRT> makeFxRT (const FxSlot& s, PluginHost& host, double sr, int block, juce::String& err)
+std::unique_ptr<FxRT> makeFxRT (const FxSlot& s, PluginHost& host, juce::AudioPlayHead* head, double sr, int block, juce::String& err)
 {
     auto r = std::make_unique<FxRT>();
     r->kind = s.kind;
@@ -92,7 +117,8 @@ std::unique_ptr<FxRT> makeFxRT (const FxSlot& s, PluginHost& host, double sr, in
     {
         r->pluginXml = s.pluginXml;
         r->plug = host.create (s.pluginXml, sr, block, err);
-        if (r->plug) PluginHost::restoreState (*r->plug, s.pluginState);
+        if (r->plug) PluginHost::restoreState (*r->plug, s.pluginState.str());
+        if (r->plug) r->plug->setPlayHead (head);       // Tempo und Position für Delays, LFOs, Sequenzer
     }
     else r->fx = createFx (s.kind);
     r->prepare (sr, block);
@@ -103,7 +129,7 @@ bool sameFx (const FxRT& r, const FxSlot& s) { return r.kind == s.kind && r.plug
 
 // Plan für eine Insert-Kette: vorhandene Effekte weiterverwenden, fehlende neu anlegen (ohne Sperre)
 struct FxPlan { std::vector<int> reuse; std::vector<std::unique_ptr<FxRT>> fresh; };
-FxPlan planFx (const ChannelRT& c, const std::vector<FxSlot>& want, PluginHost& host, double sr, int block, juce::String& err)
+FxPlan planFx (const ChannelRT& c, const std::vector<FxSlot>& want, PluginHost& host, juce::AudioPlayHead* head, double sr, int block, juce::String& err)
 {
     FxPlan p;
     std::vector<bool> used (c.fx.size(), false);
@@ -113,11 +139,11 @@ FxPlan planFx (const ChannelRT& c, const std::vector<FxSlot>& want, PluginHost& 
         for (size_t j = 0; j < c.fx.size(); ++j)
             if (! used[j] && sameFx (*c.fx[j], s)) { found = (int) j; used[j] = true; break; }
         p.reuse.push_back (found);
-        p.fresh.push_back (found < 0 ? makeFxRT (s, host, sr, block, err) : nullptr);
+        p.fresh.push_back (found < 0 ? makeFxRT (s, host, head, sr, block, err) : nullptr);
     }
     return p;
 }
-// unter Sperre: neue Kette zusammensetzen, Reste in den Abfall
+// neue Kette zusammensetzen, Reste in den Abfall
 void applyFx (ChannelRT& c, FxPlan& p, std::vector<std::unique_ptr<FxRT>>& trash)
 {
     std::vector<std::unique_ptr<FxRT>> next;
@@ -143,6 +169,7 @@ size_t clipSig (const Track& t)
     {
         mix (c.start); mix (c.len); mix (c.mute ? 1 : 0);
         for (auto& n : c.notes) { mix (n.t); mix (n.len); mix (n.pitch); mix (n.vel); }
+        for (auto& x : c.ctl) { mix (x.t); mix (x.num); mix (x.val); }
     }
     return h;
 }
@@ -150,11 +177,12 @@ size_t clipSig (const Track& t)
 
 void StudioProcessor::sync()
 {
+    const juce::ScopedLock guard (prepareLock);
     const double sr = eng.sampleRate();
     const int block = eng.blockSize();
     juce::String err;
 
-    // 1) ohne Sperre: Laufzeitobjekte zuordnen oder neu anlegen
+    // 1) Laufzeitobjekte zuordnen oder neu anlegen
     std::map<std::string, std::unique_ptr<TrackRT>> old;
     for (auto& r : rts) old[r->id] = std::move (r);
     rts.clear();
@@ -174,7 +202,8 @@ void StudioProcessor::sync()
             if (t.inst == Inst::Plugin && ! px.empty())
             {
                 r->plug = host.create (px, sr, block, err);
-                if (r->plug) PluginHost::restoreState (*r->plug, t.pluginState);
+                if (r->plug) PluginHost::restoreState (*r->plug, t.pluginState.str());
+                if (r->plug) r->plug->setPlayHead (&eng.playHead);
                 else if (err.isEmpty()) err = "Plugin konnte nicht geladen werden: " + juce::String (t.pluginName);
             }
             if (t.inst == Inst::Keimling)
@@ -185,19 +214,18 @@ void StudioProcessor::sync()
                 if (! t.keimState.empty())
                 {
                     juce::MemoryBlock mb;
-                    if (mb.fromBase64Encoding (t.keimState)) k->setStateInformation (mb.getData(), (int) mb.getSize());
+                    if (mb.fromBase64Encoding (t.keimState.str())) k->setStateInformation (mb.getData(), (int) mb.getSize());
                 }
                 r->sub = std::move (k);
             }
             r->prepare (sr, block);
-            r->synth.setPatch (t.genes);
         }
-        plans.push_back (planFx (*r, t.fx, host, sr, block, err));
+        plans.push_back (planFx (*r, t.fx, host, &eng.playHead, sr, block, err));
         next.push_back (std::move (r));
     }
-    FxPlan pa = planFx (eng.busA, proj.busA.fx, host, sr, block, err);
-    FxPlan pb = planFx (eng.busB, proj.busB.fx, host, sr, block, err);
-    FxPlan pm = planFx (eng.master, proj.master.fx, host, sr, block, err);
+    FxPlan pa = planFx (eng.busA, proj.busA.fx, host, &eng.playHead, sr, block, err);
+    FxPlan pb = planFx (eng.busB, proj.busB.fx, host, &eng.playHead, sr, block, err);
+    FxPlan pm = planFx (eng.master, proj.master.fx, host, &eng.playHead, sr, block, err);
 
     std::vector<std::shared_ptr<const EventList>> events;
     std::vector<bool> evChanged;
@@ -210,31 +238,43 @@ void StudioProcessor::sync()
         events.push_back (ch ? buildEvents (t) : nullptr);
     }
 
-    // 2) unter Sperre: austauschen
-    std::vector<std::unique_ptr<FxRT>> trash;
+    // 2) neuen Graph bauen und in einem Schritt einsetzen; der Audio-Thread läuft ungestört weiter
+    Trash trash;
+    auto g = std::make_unique<Graph>();
+    auto raw = [] (ChannelRT& c) { std::vector<FxRT*> v; for (auto& f : c.fx) v.push_back (f.get()); return v; };
+    for (size_t i = 0; i < next.size(); ++i)
     {
-        const juce::ScopedLock l (eng.lock);
-        for (size_t i = 0; i < next.size(); ++i)
-        {
-            auto& r = *next[i];
-            applyFx (r, plans[i], trash);
-            if (evChanged[i] || ! r.events) r.events = events[i] ? events[i] : buildEvents (proj.tracks[i]);
-            if (r.inst == Inst::Synth) r.synth.setPatch (proj.tracks[i].genes);
-        }
-        applyFx (eng.busA, pa, trash); applyFx (eng.busB, pb, trash); applyFx (eng.master, pm, trash);
-        eng.tracks.clear();
-        for (auto& r : next) eng.tracks.push_back (r.get());
+        auto& r = *next[i]; auto& t = proj.tracks[i];
+        applyFx (r, plans[i], trash.fx);
+        if (evChanged[i] || ! r.events) r.events = events[i] ? events[i] : buildEvents (t);
+        if (r.inst == Inst::Synth) r.setPatch (t.genes);
+        setFxValues (r, t.fx);
+        Graph::Node nd;
+        nd.t = &r; nd.fx = raw (r); nd.events = r.events;
+        nd.src = t.midiSrc.empty() || t.midiSrc == t.id ? -1 : trackIndex (juce::String (t.midiSrc));
+        g->nodes.push_back (std::move (nd));
     }
+    applyFx (eng.busA, pa, trash.fx); applyFx (eng.busB, pb, trash.fx); applyFx (eng.master, pm, trash.fx);
+    setFxValues (eng.busA, proj.busA.fx); setFxValues (eng.busB, proj.busB.fx); setFxValues (eng.master, proj.master.fx);
+    g->fxA = raw (eng.busA); g->fxB = raw (eng.busB); g->fxM = raw (eng.master);
+    g->finish();
     rts = std::move (next);
 
-    // 3) entfernte Plugins: Fenster schließen, dann freigeben (nach der Sperre)
-    for (auto& f : trash) if (f->plug) host.closeEditor (f->plug.get());
+    // 3) entfernte Plugins: Fenster schließen; freigegeben wird, sobald der Audio-Thread fertig ist
+    for (auto& f : trash.fx) if (f->plug) host.closeEditor (f->plug.get());
     for (auto& o : old)
     {
-        if (o.second && o.second->plug) host.closeEditor (o.second->plug.get());
-        if (o.second && o.second->sub && onSubRemoved) onSubRemoved (o.second->sub.get());
+        if (! o.second) continue;
+        if (o.second->plug) host.closeEditor (o.second->plug.get());
+        if (o.second->sub && onSubRemoved) onSubRemoved (o.second->sub.get());
+        trash.tracks.push_back (std::move (o.second));
     }
-    trash.clear(); old.clear();
+    if (eng.graph() == nullptr || ! eng.graph()->same (*g))
+    {
+        trash.old = eng.publish (std::move (g));
+        trashList.push_back (std::move (trash));
+    }
+    emptyTrash();
 
     // 4) Werte (atomar)
     for (size_t i = 0; i < rts.size(); ++i)
@@ -242,12 +282,10 @@ void StudioProcessor::sync()
         auto& t = proj.tracks[i]; auto& r = *rts[i];
         r.vol.store (t.vol); r.pan.store (t.pan); r.sendA.store (t.sendA); r.sendB.store (t.sendB);
         r.mute.store (t.mute); r.solo.store (t.solo); r.midiCh.store (t.midiCh); r.arm.store (t.arm);
-        r.srcIdx.store (t.midiSrc.empty() || t.midiSrc == t.id ? -1 : trackIndex (juce::String (t.midiSrc)));
+        r.input.store (t.input); r.inStereo.store (t.inStereo); r.monitor.store (t.monitor);
         for (int k = 0; k < Drums::NumParams; ++k) r.drums.p[(size_t) k].store (t.drum[(size_t) k]);
-        setFxValues (r, t.fx);
     }
     eng.busA.vol.store (proj.busA.vol); eng.busB.vol.store (proj.busB.vol); eng.master.vol.store (proj.master.vol);
-    setFxValues (eng.busA, proj.busA.fx); setFxValues (eng.busB, proj.busB.fx); setFxValues (eng.master, proj.master.fx);
     if (! eng.hostDriving.load()) eng.bpm.store (proj.bpm);
     eng.loopStart.store (proj.loopStart); eng.loopEnd.store (proj.loopEnd); eng.loopOn.store (proj.loop);
     eng.metronome.store (proj.metronome);
@@ -328,7 +366,7 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
 
 void StudioProcessor::pushUndo()
 {
-    undoStack.push_back (juce::JSON::toString (toVar (proj), true));
+    undoStack.push_back (proj);
     if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
     redoStack.clear();
 }
@@ -529,8 +567,7 @@ bool StudioProcessor::applyTarget (const juce::String& addr, float v, bool fromA
             {
                 t->genes[(size_t) i] = v;
                 auto* r = static_cast<TrackRT*> (ch);
-                const juce::ScopedLock l (eng.lock);
-                r->synth.setPatch (t->genes);
+                r->setPatch (t->genes);
                 note (v); return true;
             }
         return false;
@@ -637,6 +674,7 @@ void StudioProcessor::timerCallback()
         applyProjectVar (juce::JSON::parse (s));
     }
     host.scanStep();
+    emptyTrash();
 
     Engine::Msg m;
     int guard = 0;
@@ -671,8 +709,7 @@ void StudioProcessor::timerCallback()
                     if (t.inst == Inst::Synth && m.b < (int) ps.size())
                     {
                         t.genes = ps[(size_t) m.b].genes; t.preset = ps[(size_t) m.b].name;
-                        const juce::ScopedLock l (eng.lock);
-                        rts[(size_t) m.a]->synth.setPatch (t.genes);
+                        rts[(size_t) m.a]->setPatch (t.genes);
                         ++ver;
                     }
                 }
@@ -735,6 +772,7 @@ juce::var StudioProcessor::tickVar()
     set (o, "learn", learnTarget);
     auto sc = obj(); set (sc, "on", host.isScanning()); set (sc, "prog", host.scanProgress()); set (sc, "cur", host.scanCurrent());
     set (o, "scan", sc);
+    if (audioStatus) set (o, "au", audioStatus());
     if (! changedVals.empty())
     {
         auto cv = obj();
@@ -1000,7 +1038,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
 
     // ---- lesen ----
     if (name == "meta") return meta();
-    if (name == "project") { auto v = toVar (proj); set (v, "v", ver.load()); set (v, "undo", (int) undoStack.size()); set (v, "redo", (int) redoStack.size()); return v; }
+    if (name == "project") { auto v = toVar (proj, false); set (v, "v", ver.load()); set (v, "undo", (int) undoStack.size()); set (v, "redo", (int) redoStack.size()); return v; }
     if (name == "tick") return tickVar();
     if (name == "plugins") return host.listVar();
 
@@ -1057,9 +1095,8 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         auto& from = name == "undo" ? undoStack : redoStack;
         auto& to = name == "undo" ? redoStack : undoStack;
         if (from.empty()) return okv();
-        to.push_back (juce::JSON::toString (toVar (proj), true));
-        Project p;
-        if (fromVar (juce::JSON::parse (from.back()), p)) { proj = std::move (p); }
+        to.push_back (std::move (proj));
+        proj = std::move (from.back());
         from.pop_back();
         return done();
     }
@@ -1104,9 +1141,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if ((int) proj.tracks.size() >= maxTracks) return false;
         edit();
         const auto kind = S (a["inst"]);
-        const Inst inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : Inst::Synth;
+        const Inst inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : kind == "audio" ? Inst::Audio : Inst::Synth;
         auto t = makeTrack (inst, S (a["name"]).isNotEmpty() ? S (a["name"]).toStdString()
-                                  : (inst == Inst::Drums ? "Drums" : inst == Inst::Plugin ? "Plugin" : inst == Inst::Keimling ? "Keimling" : "Synth"),
+                                  : (inst == Inst::Drums ? "Drums" : inst == Inst::Plugin ? "Plugin" : inst == Inst::Keimling ? "Keimling" : inst == Inst::Audio ? "Audio-Eingang" : "Synth"),
                             (int) proj.tracks.size() % kColours);
         if (inst == Inst::Plugin)
         {
@@ -1146,9 +1183,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         captureTrack ((size_t) i);
         edit();
         auto& t = proj.tracks[(size_t) i];
-        static const char* defaults[] = { "Synth", "Drums", "Plugin", "Keimling" };
+        static const char* defaults[] = { "Synth", "Drums", "Plugin", "Keimling", "Audio-Eingang" };      // Reihenfolge wie Inst
         const bool autoName = t.name == t.pluginName || std::any_of (std::begin (defaults), std::end (defaults), [&] (const char* d) { return t.name == d; });
-        t.inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : Inst::Synth;
+        t.inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : kind == "audio" ? Inst::Audio : Inst::Synth;
         t.pluginXml = xml; t.pluginName = plugName; t.pluginState.clear(); t.keimState.clear();
         if (autoName) t.name = kind == "plugin" ? plugName : defaults[(int) t.inst];
         const auto base = "t:" + S (a["id"]) + ".";
@@ -1196,6 +1233,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if (! a["mute"].isVoid()) t->mute = (bool) a["mute"];
         if (! a["solo"].isVoid()) t->solo = (bool) a["solo"];
         if (! a["arm"].isVoid()) t->arm = (bool) a["arm"];
+        if (! a["input"].isVoid()) t->input = juce::jlimit (0, 255, (int) a["input"]);
+        if (! a["inStereo"].isVoid()) t->inStereo = (bool) a["inStereo"];
+        if (! a["monitor"].isVoid()) t->monitor = (bool) a["monitor"];
         if (! a["midiCh"].isVoid()) t->midiCh = juce::jlimit (0, 16, (int) a["midiCh"]);
         if (! a["midiSrc"].isVoid()) t->midiSrc = S (a["midiSrc"]) == juce::String (t->id) ? std::string() : S (a["midiSrc"]).toStdString();
         if (! a["drum"].isVoid()) { const int k = (int) a["drum"]["i"]; if (k >= 0 && k < Drums::NumParams) t->drum[(size_t) k] = (float) D (a["drum"]["v"]); }
@@ -1541,6 +1581,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         proj.loop = exportLoopWas; eng.loopOn.store (proj.loop);
         return okv();
     }
+    if (name == "audioSettings") { if (showAudioSettings) { showAudioSettings(); return true; } return false; }
     if (name == "reveal") { if (exportFile.existsAsFile()) exportFile.revealToUser(); return true; }
 
     // ---- Plugins ----

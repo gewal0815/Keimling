@@ -3,6 +3,7 @@
 #include "Drums.h"
 #include <juce_core/juce_core.h>
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,24 @@ namespace st
 inline constexpr int maxTracks = 64;
 inline constexpr int maxInserts = 8;
 inline constexpr int numMacros = 16;
+
+// Zustand eines Plugins (bei Omnisphere & Co. mehrere MB). Kopien teilen sich den Speicher,
+// deshalb kosten Undo-Schritte fast nichts.
+class Blob
+{
+public:
+    Blob() = default;
+    Blob (std::string s) { *this = std::move (s); }
+    Blob& operator= (std::string s)
+    {
+        if (s != str()) p = s.empty() ? nullptr : std::make_shared<const std::string> (std::move (s));
+        return *this;
+    }
+    bool empty() const { return p == nullptr; }
+    const std::string& str() const { static const std::string none; return p ? *p : none; }
+private:
+    std::shared_ptr<const std::string> p;
+};
 
 struct Note { double t = 0, len = 1; int pitch = 60; float vel = 0.8f; };     // t relativ zum Clip-Anfang, in Vierteln
 struct CtlEv { double t = 0; int num = 1; float val = 0; };                    // num 0..127 CC, 128 Pitchbend, 129 Aftertouch; val 0..1
@@ -30,10 +49,11 @@ struct FxSlot
     std::string kind;                // eingebaut: "eq", "reverb", ... · fremd: "plugin"
     std::vector<float> params;
     bool bypass = false;
-    std::string pluginXml, pluginState, pluginName;   // nur bei "plugin"
+    std::string pluginXml, pluginName;   // nur bei "plugin"
+    Blob pluginState;
 };
 
-enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3 };
+enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3, Audio = 4 };
 
 struct Track
 {
@@ -43,12 +63,15 @@ struct Track
     km::Genome genes = km::initGenome();
     std::string preset = "Init";
     std::array<float, Drums::NumParams> drum {};
-    std::string pluginXml, pluginState, pluginName;
-    std::string keimState;           // Zustand des Keimling-Instruments (Base64)
+    std::string pluginXml, pluginName;
+    Blob pluginState;
+    Blob keimState;           // Zustand des Keimling-Instruments (Base64)
     std::string midiSrc;             // Spur-ID: deren erzeugte Noten spielen diese Spur (z. B. Keimling -> VST3)
     float vol = 0.7937f, pan = 0, sendA = 0, sendB = 0;   // vol: Faderstellung 0..1 (0.7937 = 0 dB)
     bool mute = false, solo = false, arm = false;
     int midiCh = 0;                  // 0 = Omni (folgt der Auswahl), 1..16 fester Kanal
+    int input = 0;                   // Audio-Eingang: erster Kanal (ab 0)
+    bool inStereo = true, monitor = false;
     std::vector<FxSlot> fx;
     std::vector<Clip> clips;
 };
@@ -82,12 +105,13 @@ Project makeDefaultProject();             // leeres Projekt mit Hall/Delay auf d
 Track makeTrack (Inst inst, const std::string& name, int colour);
 FxSlot makeFx (const std::string& id);
 
-juce::var toVar (const Project&);
+// withStates = false: ohne Plugin-Zustände (für die Oberfläche, sonst Megabytes pro Änderung)
+juce::var toVar (const Project&, bool withStates = true);
 bool fromVar (const juce::var&, Project&);
 juce::var clipToVar (const Clip&);
 bool clipFromVar (const juce::var&, Clip&);
-juce::var trackToVar (const Track&);
+juce::var trackToVar (const Track&, bool withStates = true);
 bool trackFromVar (const juce::var&, Track&);
-juce::var fxToVar (const FxSlot&);
+juce::var fxToVar (const FxSlot&, bool withStates = true);
 FxSlot fxFromVar (const juce::var&);
 } // namespace st

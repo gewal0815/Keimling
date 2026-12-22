@@ -67,10 +67,10 @@ km::Genome genesFromVar (const var& v)
     }
     return g;
 }
-var busToVar (const Bus& b)
+var busToVar (const Bus& b, bool withStates)
 {
     auto o = obj(); set (o, "name", juce::String (b.name)); set (o, "vol", r4 (b.vol));
-    juce::Array<var> fx; for (auto& f : b.fx) fx.add (fxToVar (f)); set (o, "fx", fx);
+    juce::Array<var> fx; for (auto& f : b.fx) fx.add (fxToVar (f, withStates)); set (o, "fx", fx);
     return o;
 }
 void busFromVar (const var& v, Bus& b)
@@ -81,14 +81,15 @@ void busFromVar (const var& v, Bus& b)
 }
 } // namespace
 
-var fxToVar (const FxSlot& f)
+var fxToVar (const FxSlot& f, bool withStates)
 {
     auto o = obj();
     set (o, "kind", juce::String (f.kind)); set (o, "bypass", f.bypass);
     juce::Array<var> p; for (auto x : f.params) p.add (r4 (x)); set (o, "params", p);
     if (f.kind == "plugin")
     {
-        set (o, "pluginXml", juce::String (f.pluginXml)); set (o, "pluginState", juce::String (f.pluginState));
+        set (o, "pluginXml", juce::String (f.pluginXml));
+        if (withStates) set (o, "pluginState", juce::String (f.pluginState.str()));
         set (o, "pluginName", juce::String (f.pluginName));
     }
     return o;
@@ -143,19 +144,21 @@ bool clipFromVar (const var& cv, Clip& out)
     return true;
 }
 
-var trackToVar (const Track& t)
+var trackToVar (const Track& t, bool withStates)
 {
     auto o = obj();
     set (o, "id", juce::String (t.id)); set (o, "name", juce::String (t.name)); set (o, "colour", t.colour);
     set (o, "inst", (int) t.inst); set (o, "genes", genesToVar (t.genes)); set (o, "preset", juce::String (t.preset));
     juce::Array<var> dr; for (auto x : t.drum) dr.add (r4 (x)); set (o, "drum", dr);
-    set (o, "pluginXml", juce::String (t.pluginXml)); set (o, "pluginState", juce::String (t.pluginState));
+    set (o, "pluginXml", juce::String (t.pluginXml));
+    if (withStates) set (o, "pluginState", juce::String (t.pluginState.str()));
     set (o, "pluginName", juce::String (t.pluginName));
-    if (! t.keimState.empty()) set (o, "keimState", juce::String (t.keimState));
+    if (withStates && ! t.keimState.empty()) set (o, "keimState", juce::String (t.keimState.str()));
+    if (t.inst == Inst::Audio) { set (o, "input", t.input); set (o, "inStereo", t.inStereo); set (o, "monitor", t.monitor); }
     if (! t.midiSrc.empty()) set (o, "midiSrc", juce::String (t.midiSrc));
     set (o, "vol", r4 (t.vol)); set (o, "pan", r4 (t.pan)); set (o, "sendA", r4 (t.sendA)); set (o, "sendB", r4 (t.sendB));
     set (o, "mute", t.mute); set (o, "solo", t.solo); set (o, "arm", t.arm); set (o, "midiCh", t.midiCh);
-    juce::Array<var> fx; for (auto& f : t.fx) fx.add (fxToVar (f)); set (o, "fx", fx);
+    juce::Array<var> fx; for (auto& f : t.fx) fx.add (fxToVar (f, withStates)); set (o, "fx", fx);
     juce::Array<var> clips;
     for (auto& c : t.clips)
     {
@@ -170,7 +173,8 @@ bool trackFromVar (const var& v, Track& t)
     if (! v.isObject()) return false;
     t = Track {};
     t.id = str (v, "id", newId().toStdString()); t.name = str (v, "name", "Spur"); t.colour = (int) num (v, "colour", 0);
-    t.inst = (Inst) juce::jlimit (0, 3, (int) num (v, "inst", 0));
+    t.inst = (Inst) juce::jlimit (0, 4, (int) num (v, "inst", 0));
+    t.input = juce::jlimit (0, 255, (int) num (v, "input", 0)); t.inStereo = flag (v, "inStereo", true); t.monitor = flag (v, "monitor");
     t.keimState = str (v, "keimState"); t.midiSrc = str (v, "midiSrc");
     t.genes = genesFromVar (v["genes"]); t.preset = str (v, "preset", "Init");
     for (int i = 0; i < Drums::NumParams; ++i) t.drum[(size_t) i] = Drums::paramDefault (i);
@@ -190,7 +194,7 @@ bool trackFromVar (const var& v, Track& t)
     return true;
 }
 
-var toVar (const Project& p)
+var toVar (const Project& p, bool withStates)
 {
     auto o = obj();
     set (o, "format", "keimling-studio"); set (o, "version", 1);
@@ -198,8 +202,8 @@ var toVar (const Project& p)
     set (o, "bpm", r4 (p.bpm)); set (o, "loopStart", r4 (p.loopStart)); set (o, "loopEnd", r4 (p.loopEnd));
     set (o, "loop", p.loop); set (o, "metronome", p.metronome); set (o, "bars", p.bars); set (o, "snap", r4 (p.snap));
     set (o, "sel", p.sel);
-    juce::Array<var> tr; for (auto& t : p.tracks) tr.add (trackToVar (t)); set (o, "tracks", tr);
-    set (o, "busA", busToVar (p.busA)); set (o, "busB", busToVar (p.busB)); set (o, "master", busToVar (p.master));
+    juce::Array<var> tr; for (auto& t : p.tracks) tr.add (trackToVar (t, withStates)); set (o, "tracks", tr);
+    set (o, "busA", busToVar (p.busA, withStates)); set (o, "busB", busToVar (p.busB, withStates)); set (o, "master", busToVar (p.master, withStates));
     juce::Array<var> maps;
     for (auto& m : p.maps) { auto mo = obj(); set (mo, "ch", m.ch); set (mo, "cc", m.cc); set (mo, "target", juce::String (m.target)); maps.add (mo); }
     set (o, "maps", maps);

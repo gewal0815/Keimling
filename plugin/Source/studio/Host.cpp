@@ -116,7 +116,8 @@ std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::Strin
         layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
         if (inst->checkBusesLayoutSupported (layout)) inst->setBusesLayout (layout);
     }
-    inst->enableAllBuses();
+    // Nur der Hauptausgang wird benutzt: Einzelausgänge (Omnisphere, Kontakt ...) und Sidechains aus, das spart Rechenzeit und Speicher
+    inst->disableNonMainBuses();
     inst->setRateAndBufferSizeDetails (sr, block);
     inst->prepareToPlay (sr, block);
     return inst;

@@ -44,8 +44,12 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
 
 - **Modell** (Message-Thread): `Project` mit Spuren, Clips, Mixer, Inserts, MIDI-Zuordnungen. JSON mit Versionsnummer.
 - **Audio-Thread**: `Engine` spielt Clips im Takt (DAW-Transport oder eigener Takt), verteilt MIDI, rechnet Instrumente,
-  Inserts, Sends und Master. Strukturänderungen (Spur hinzufügen, Plugin laden) über eine kurze Sperre,
-  die der Audio-Thread nur per `try-lock` nimmt. Reglerwerte sind atomar.
+  Inserts, Sends und Master. Er nimmt keine Sperre und fordert keinen Speicher an. Strukturänderungen (Spur hinzufügen,
+  Plugin laden) baut der Message-Thread als neuen `Graph` und setzt ihn mit `Engine::publish` in einem Schritt ein.
+  Altes wird erst freigegeben, wenn der Audio-Thread es nicht mehr benutzt. Reglerwerte sind atomar.
+- **Mehrere Kerne**: `RtPool` verteilt die Spuren eines Blocks (nur in der App; im Plugin verteilt die DAW).
+- **Audiogerät**: `AudioApp` (ASIO, CoreAudio, Eingänge, Latenz, Aussetzer), Fenster in `StandaloneApp`.
+- **Messen**: `-DKEIMLING_BUILD_BENCH=ON` baut `AudioBench [Block] [Sekunden] [Spuren] [Helfer]`.
 - **MIDI-Lernen**: jedes Ziel hat eine Adresse wie `t3.vol`, `t3.fx1.p2`, `t3.gene.f1c`, `master.vol`, `transport.play`.
   CC-Werte gehen über eine lock-freie Warteschlange vom Audio-Thread an das Modell.
 - **Oberfläche**: Web-Oberfläche (JUCE WebView). Große Antworten werden in Teile zerlegt, weil manche Web-Views

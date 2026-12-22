@@ -178,6 +178,7 @@ table.maps td,table.maps th{padding:4px 6px;border-bottom:1px solid var(--line);
 <button id="bMix" title="F3">Mixer</button>
 <button id="bPlug">Plugins</button>
 <button id="bKeys" title="Computer-Tastatur spielt die gewählte Spur">Tastatur</button>
+<button id="bAudio" title="Audiogerät, Latenz, Ein- und Ausgänge, MIDI" style="display:none">Audiogerät</button>
 <button id="bInsp" class="on" title="Inspektor ein-/ausblenden">Inspektor</button><button id="bHelp" title="Tastenbefehle">?</button>
 </header>
 <section id="arr">
@@ -260,9 +261,12 @@ const selTrack=()=>P&&P.tracks[P.sel];
 const trackById=id=>P.tracks.find(t=>t.id===id);
 const fmtPos=b=>{const bar=Math.floor(b/4)+1,beat=Math.floor(b%4)+1,tk=Math.floor((b%1)*960);return `${bar}.${beat}.${String(tk).padStart(3,'0')}`};
 const snapV=()=>+$('snap').value;
+/* Audio-Eingang: Kanäle des Audiogeräts (nur in der App) */
+const audioIns=()=>(tickD.au&&tickD.au.in)||[];
+const audioLabel=t=>'Eingang '+(t.input+1)+(t.inStereo?'/'+(t.input+2):'')+(t.monitor?' · hörbar':'');
 const snapB=b=>snapOn?Math.round(b/snapV())*snapV():b;
 const INST={0:'Synth',1:'Drums',2:'VST3',3:'Keimling',4:'Audio'};
-const instName=t=>t.inst===2?(t.pluginName||'VST3'):t.inst===0?'Synth · '+t.preset:INST[t.inst]||'Spur';
+const instName=t=>t.inst===2?(t.pluginName||'VST3'):t.inst===0?'Synth · '+t.preset:t.inst===4?audioLabel(t):INST[t.inst]||'Spur';
 const instLabel=t=>instName(t)+(t.midiSrc&&trackById(t.midiSrc)?' ← '+trackById(t.midiSrc).name:'');
 const dbText=v=>{const g=v*v*v*2;const d=20*Math.log10(g);return g<=0.0001?'-∞':(Math.abs(d)<0.05?'0.0':d.toFixed(1))+' dB'};
 const panText=v=>{const p=Math.round(v*100);return p===0?'Mitte':p<0?'L'+(-p):'R'+p};
@@ -301,9 +305,8 @@ function eBtn(key,title,fn){const b=el('button','e'+(isOpen(key)?' on':''),'e');
 function markOpen(){document.querySelectorAll('[data-ekey]').forEach(b=>b.classList.toggle('on',isOpen(b.dataset.ekey)))}
 async function openTrackView(t,keep){selectTrack(t.id);
 if(t.inst===2||t.inst===3){const r=await call('openView',{id:t.id,keep:!!keep});if(!r)toast('„'+instName(t)+'“ ist nicht geladen. Über den Instrument-Namen neu wählen.');return}
-if(t.inst>3){showTab('ins');return}
 if(keep&&wins.has(t.id))return;
-toggleWin(t.id,()=>{const x=trackById(t.id);return x&&x.inst<2?x.name+' · '+INST[x.inst]:null},b=>renderInst(b,trackById(t.id),true),760)}
+toggleWin(t.id,()=>{const x=trackById(t.id);return x&&(x.inst<2||x.inst===4)?x.name+' · '+INST[x.inst]:null},b=>renderInst(b,trackById(t.id),true),760)}
 async function openFxView(target,slot){const s=fxListFor(target)[slot];if(!s)return;
 if(s.kind==='plugin'){const r=await call('openView',{target,slot});if(!r)toast('„'+(s.pluginName||'VST3')+'“ ist nicht geladen');return}
 const kind=s.kind;toggleWin(target+'.fx'+slot,()=>{const x=fxListFor(target)[slot];return x&&x.kind===kind?fxName(x)+' · '+chName(target):null},b=>fxKnobs(b,target,slot),430)}
@@ -333,7 +336,7 @@ $('pickF').oninput=()=>{pk.cur=0;renderPick()};
 $('pickF').onkeydown=e=>{if(!pk)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pk.cur+=e.key==='ArrowDown'?1:-1;renderPick()}else if(e.key==='Enter'){const it=pickList()[pk.cur];if(it)choose(it)}};
 $('pickScan').onclick=()=>{call('scan',{});toast('Plugin-Suche läuft …')};
 const instItems=()=>[{g:'Keimling und eingebaute Instrumente',name:'Keimling',sub:'Akkorde, Phasen und Klang-DNA',a:{inst:'keimling'}},
-{g:'Keimling und eingebaute Instrumente',name:'Synth',sub:'66 Regler, Presets',a:{inst:'synth'}},{g:'Keimling und eingebaute Instrumente',name:'Drums',sub:'Schlagzeug auf GM-Noten',a:{inst:'drums'}},
+{g:'Keimling und eingebaute Instrumente',name:'Synth',sub:'66 Regler, Presets',a:{inst:'synth'}},{g:'Keimling und eingebaute Instrumente',name:'Drums',sub:'Schlagzeug auf GM-Noten',a:{inst:'drums'}},{g:'Audio',name:'Audio-Eingang',sub:'Mikrofon oder Instrument am Audiogerät, live durch Effekte',a:{inst:'audio'}},
 ...(window._plugs||[]).filter(p=>p.instrument).map(p=>({g:'VST3-Instrumente',name:p.name,sub:p.vendor,a:{inst:'plugin',pluginId:p.id}}))];
 const fxItems=()=>[...META.fx.map(f=>({g:'Eingebaute Effekte',name:f.name,a:{kind:f.id}})),...(window._plugs||[]).filter(p=>!p.instrument).map(p=>({g:'VST3-Effekte',name:p.name,sub:p.vendor,a:{kind:'plugin',pluginId:p.id}}))];
 function addTrackDialog(){pick('Spur hinzufügen: Instrument wählen',instItems,async it=>{const r=await cmd('addTrack',Object.assign({at:P.tracks.length?P.sel+1:0},it.a));
@@ -699,11 +702,17 @@ s.append(ks);pane.append(s)})}
 else if(t.inst===1){pane.append(head);const ks=el('div','knobs');META.drum.forEach((n,i)=>ks.append(knob({label:n,norm:t.drum[i],def:i===4?.8:.5,fmt:v=>Math.round(v*100)+' %',target:`t:${t.id}.drum.${i}`,
 gesture:()=>cmd('gesture',{},{pull:false}),set:(v,lv)=>{t.drum[i]=v;live('track',{id:t.id,drum:{i,v}},'d'+i)}})));pane.append(ks);
 pane.append(el('div','mut','Noten: 36 Kick · 37 Rimshot · 38 Snare · 39 Clap · 42 Hi-Hat zu · 44 Pedal · 46 Hi-Hat offen · 41–50 Toms · 49/57 Crash · 51 Ride · 56 Cowbell'))}
+else if(t.inst===4){pane.append(head);const ins=audioIns(),sel=el('select');
+for(let i=0;i<Math.max(ins.length,2,t.input+1);i++)sel.append(new Option((i+1)+(ins[i]?' · '+ins[i]:''),i));sel.value=t.input;sel.onchange=()=>cmd('track',{id:t.id,input:+sel.value});
+const tog=(txt,key,title)=>{const x=el('button',t[key]?'on':'',txt);x.title=title;x.onclick=()=>cmd('track',{id:t.id,[key]:!t[key]});return x};
+head.append(el('span','mut','Eingang'),sel,tog('Stereo','inStereo','Zwei Eingänge als Stereopaar'),tog('Mithören','monitor','Eingang durch Effekte und Mixer hören'));
+const au=el('button','','Audiogerät …');au.onclick=()=>call('audioSettings',{});head.append(au);
+pane.append(el('div','mut',META.standalone?(ins.length?'Mit „Mithören“ läuft der Eingang live durch Inserts, Sends und Mixer. Bei Lautsprechern neben dem Mikrofon droht Rückkopplung.':'Kein Eingang offen. Unter „Audiogerät …“ den ASIO-Treiber und die Eingänge wählen.'):'Audio-Eingänge gibt es nur in der Keimling-App, nicht im Plugin.'))}
 else{const b=el('button','pri',t.inst===3?'Keimling öffnen':'Plugin-Fenster öffnen');b.onclick=()=>openTrackView(t,true);
 head.append(el('span','mut',t.inst===3?'Keimling: Akkorde, Phasen und Klang-DNA':(t.pluginName||'VST3')),b);pane.append(head);
 pane.append(el('div','mut','Parameter als Drehregler: Rechtsklick zum MIDI-Lernen oder für ein Makro. Bewegungen während der Aufnahme werden als Automation gespeichert.'));
 const ks=el('div','knobs');ks.style.marginTop='6px';pane.append(ks);paramKnobs(ks,{id:t.id},'t:'+t.id+'.pp.')}
-if(win)return;const kb=el('div','kb');pane.append(el('div','mut','Klaviatur spielt die gewählte Spur'),kb);buildKb(kb)}
+if(win||t.inst===4)return;const kb=el('div','kb');pane.append(el('div','mut','Klaviatur spielt die gewählte Spur'),kb);buildKb(kb)}
 async function paramKnobs(box,who,prefix){const ps=await call('pluginParams',who);box.innerHTML='';if(!Array.isArray(ps)){box.append(el('div','mut','Plugin nicht geladen.'));return}
 if(!ps.length)box.append(el('div','mut','Dieses Plugin meldet keine Parameter.'));
 const nice=t=>{t=String(t==null?'':t);const n=parseFloat(t);if(/^-?\d+(\.\d+)?$/.test(t.trim()))return Math.abs(n)>=100?n.toFixed(0):Math.abs(n)>=10?n.toFixed(1):n.toFixed(2);return t.length>14?t.slice(0,14)+'…':t};
@@ -858,6 +867,7 @@ $('bHelp').onclick=()=>$('help').classList.toggle('open');
 $('bSnap').onclick=()=>{snapOn=!snapOn;$('bSnap').classList.toggle('on',snapOn);drawLanes();if(tab==='edit')drawEd()};
 $('bFollow').onclick=()=>{follow=!follow;$('bFollow').classList.toggle('on',follow)};
 $('bInsp').onclick=()=>{$('bInsp').classList.toggle('on',!document.body.classList.toggle('noinsp'));drawRuler();drawLanes()};
+$('bAudio').onclick=()=>call('audioSettings',{});
 $('bWrite').onclick=()=>cmd('autoWrite',{on:!tickD.w},{pull:false});
 // Nach Mausbedienung soll die Leertaste wieder den Transport steuern
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(b&&e.detail)b.blur()});
@@ -904,7 +914,8 @@ if(was!==t.learn&&!t.learn&&was){toast('Zugeordnet');}
 if(t.v>known&&!busy&&!dragging)pull();
 if(P&&(t.p||t.b!==window._lastB)){window._lastB=t.b;const X=bx(t.b),w=L.clientWidth;
 if(t.p&&follow&&!drag&&(X>w-40||X<0))setScroll(t.b-Math.min(2,20/ppb));else{drawRuler();movePh()}if(tab==='edit')drawEd()}
-drawMeters()}
+drawMeters();
+const au=t.au;if(au){const b=$('bAudio'),x=au.dev?String(au.type).replace('Windows Audio','Windows').split(' (')[0]+' · '+au.ms+' ms · CPU '+au.cpu+' %'+(au.drop>0?' · Aussetzer '+au.drop:''):'Audiogerät wählen';b.style.display='';if(b.textContent!==x)b.textContent=x}}
 
 /* ================= Start ================= */
 function connect(){const b=B();if(!b){setTimeout(connect,50);return}

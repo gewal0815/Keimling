@@ -52,6 +52,13 @@ public:
 
     juce::AudioProcessorValueTreeState params;
 
+    // ---- Leistung ----
+    struct Perf { std::atomic<float> load { 0 }, peak { 0 }; std::atomic<int> late { 0 }; };   // 1.0 = ganzer Block verbraucht
+    Perf perf;
+    int pluginLatency() const;                                       // Samples: langsamste Spur + Master
+    std::function<juce::var()> audioStatus;                          // nur Standalone: Gerät, Puffer, Latenz
+    std::function<void()> showAudioSettings;
+
 private:
     void timerCallback() override;
     void sync();                         // Modell -> Laufzeit
@@ -88,7 +95,17 @@ private:
     juce::MidiMessageCollector uiMidi;
     st::PluginHost host;
     std::atomic<int> ver { 1 };
-    std::vector<juce::String> undoStack, redoStack;
+    std::vector<st::Project> undoStack, redoStack;
+    // Ausgetauschte Laufzeitobjekte: erst freigeben, wenn der Audio-Thread sie sicher nicht mehr benutzt
+    struct Trash
+    {
+        std::vector<std::unique_ptr<st::FxRT>> fx;
+        std::vector<std::unique_ptr<st::TrackRT>> tracks;
+        st::Engine::Retired old;
+    };
+    std::vector<Trash> trashList;
+    void emptyTrash();
+    juce::CriticalSection prepareLock;       // sync() gegen prepareToPlay(); nie im Audio-Thread
     juce::String learnTarget;
     std::map<juce::String, float> ccLast, changedVals;
     std::vector<juce::String> targetTable;
