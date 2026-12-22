@@ -13,6 +13,7 @@ inline constexpr int maxInserts = 8;
 inline constexpr int numMacros = 16;
 
 struct Note { double t = 0, len = 1; int pitch = 60; float vel = 0.8f; };     // t relativ zum Clip-Anfang, in Vierteln
+struct CtlEv { double t = 0; int num = 1; float val = 0; };                    // num 0..127 CC, 128 Pitchbend, 129 Aftertouch; val 0..1
 
 struct Clip
 {
@@ -21,6 +22,7 @@ struct Clip
     int colour = -1;                 // -1 = Spurfarbe
     bool mute = false;
     std::vector<Note> notes;
+    std::vector<CtlEv> ctl;          // aufgenommene Controller, Pitchbend, Aftertouch
 };
 
 struct FxSlot
@@ -31,7 +33,7 @@ struct FxSlot
     std::string pluginXml, pluginState, pluginName;   // nur bei "plugin"
 };
 
-enum class Inst { Synth = 0, Drums = 1, Plugin = 2 };
+enum class Inst { Synth = 0, Drums = 1, Plugin = 2, Keimling = 3 };
 
 struct Track
 {
@@ -42,6 +44,8 @@ struct Track
     std::string preset = "Init";
     std::array<float, Drums::NumParams> drum {};
     std::string pluginXml, pluginState, pluginName;
+    std::string keimState;           // Zustand des Keimling-Instruments (Base64)
+    std::string midiSrc;             // Spur-ID: deren erzeugte Noten spielen diese Spur (z. B. Keimling -> VST3)
     float vol = 0.7937f, pan = 0, sendA = 0, sendB = 0;   // vol: Faderstellung 0..1 (0.7937 = 0 dB)
     bool mute = false, solo = false, arm = false;
     int midiCh = 0;                  // 0 = Omni (folgt der Auswahl), 1..16 fester Kanal
@@ -52,6 +56,9 @@ struct Track
 struct Bus { std::string name; float vol = 0.7937f; std::vector<FxSlot> fx; };
 
 struct MidiMap { int ch = 0, cc = 0; std::string target; };   // ch 1..16
+
+// Automation: Wert 0..1 eines Ziels (gleiche Adressen wie MIDI-Lernen) über die Zeit
+struct AutoLane { std::string target; bool on = true; std::vector<std::pair<double, float>> pts; };
 
 struct Project
 {
@@ -64,6 +71,7 @@ struct Project
     std::vector<Track> tracks;
     Bus busA { "FX A · Hall" }, busB { "FX B · Delay" }, master { "Master" };
     std::vector<MidiMap> maps;
+    std::vector<AutoLane> autom;
     std::array<std::string, numMacros> macros {};
     int sel = 0;                           // gewählte Spur (bekommt Omni-MIDI)
 };

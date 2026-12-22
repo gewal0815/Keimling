@@ -4,6 +4,7 @@
 #include "Project.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <map>
 
 class StudioProcessor : public juce::AudioProcessor, private juce::Timer
@@ -44,6 +45,12 @@ public:
     void pumpMessages() { timerCallback(); }
     bool applyProjectVar (const juce::var&);
     juce::var projectVar();
+    // Keimling-Spuren für die Oberfläche (Umschalter Keimling / Arrangement)
+    juce::AudioProcessor* keimlingFor (const juce::String& trackId);
+    juce::StringArray keimlingTracks (juce::StringArray* names = nullptr) const;
+    std::function<void (juce::AudioProcessor*)> onSubRemoved;   // vor dem Löschen eines eingebetteten Instruments
+    std::function<void (const juce::String&)> onShowKeimling;    // Oberfläche soll Keimling-Ansicht zeigen
+    juce::File lastExportFile() const { return exportFile; }
 
     juce::AudioProcessorValueTreeState params;
 
@@ -60,7 +67,11 @@ private:
     std::vector<st::FxSlot>* fxList (const juce::String& target);
     st::TrackRT* rtFor (const juce::String& id);
     juce::AudioPluginInstance* fxPlugin (const juce::String& target, int slot);
-    bool applyTarget (const juce::String& addr, float v);
+    bool applyTarget (const juce::String& addr, float v, bool fromAuto = false);
+    void recordAuto (const juce::String& addr, float v);
+    void playAutomation();
+    juce::AudioProcessor* paramOwner (const juce::var& a);
+    void finishExport();
     void rebuildCcMap();
     void finishRecording();
     void generateChords (const juce::var& a);
@@ -80,7 +91,15 @@ private:
     std::vector<juce::String> targetTable;
     std::map<std::string, size_t> clipSigs;
     struct RecNote { double on = 0, off = -1; int pitch = 60; float vel = 0.8f; };
-    std::map<std::string, std::vector<RecNote>> recBuf;
+    struct RecCtl { double beat = 0; int num = 0; float val = 0; };
+    struct RecTrack { std::vector<RecNote> notes; std::vector<RecCtl> ctl; };
+    std::map<std::string, RecTrack> recBuf;
+    std::map<juce::String, double> autoTouch;      // Ziel -> letzte aufgenommene Position
+    std::map<juce::String, float> autoApplied;
+    std::unique_ptr<juce::AudioFormatWriter> exportWriter;
+    juce::File exportFile;
+    bool exporting = false, exportLoopWas = true;
+    double exportFrom = 0, exportTo = 0;
     bool recWasActive = false;
     juce::String pendingState;
     juce::String lastError;

@@ -1,5 +1,6 @@
 #include "StudioProcessor.h"
 #include "../Presets.h"
+#include "../PluginProcessor.h"
 #include <keimling/Arranger.h>
 #include <keimling/seed/Seed.h>
 #include <algorithm>
@@ -173,6 +174,19 @@ void StudioProcessor::sync()
             {
                 r->plug = host.create (px, sr, block, err);
                 if (r->plug) PluginHost::restoreState (*r->plug, t.pluginState);
+                else if (err.isEmpty()) err = "Plugin konnte nicht geladen werden: " + juce::String (t.pluginName);
+            }
+            if (t.inst == Inst::Keimling)
+            {
+                auto k = std::make_unique<KeimlingProcessor>();
+                k->setPlayHead (&eng.playHead);
+                k->setPlayConfigDetails (0, 2, sr, block);
+                if (! t.keimState.empty())
+                {
+                    juce::MemoryBlock mb;
+                    if (mb.fromBase64Encoding (t.keimState)) k->setStateInformation (mb.getData(), (int) mb.getSize());
+                }
+                r->sub = std::move (k);
             }
             r->prepare (sr, block);
             r->synth.setPatch (t.genes);
@@ -214,7 +228,11 @@ void StudioProcessor::sync()
 
     // 3) entfernte Plugins: Fenster schließen, dann freigeben (nach der Sperre)
     for (auto& f : trash) if (f->plug) host.closeEditor (f->plug.get());
-    for (auto& o : old) if (o.second && o.second->plug) host.closeEditor (o.second->plug.get());
+    for (auto& o : old)
+    {
+        if (o.second && o.second->plug) host.closeEditor (o.second->plug.get());
+        if (o.second && o.second->sub && onSubRemoved) onSubRemoved (o.second->sub.get());
+    }
     trash.clear(); old.clear();
 
     // 4) Werte (atomar)
@@ -223,6 +241,7 @@ void StudioProcessor::sync()
         auto& t = proj.tracks[i]; auto& r = *rts[i];
         r.vol.store (t.vol); r.pan.store (t.pan); r.sendA.store (t.sendA); r.sendB.store (t.sendB);
         r.mute.store (t.mute); r.solo.store (t.solo); r.midiCh.store (t.midiCh); r.arm.store (t.arm);
+        r.srcIdx.store (t.midiSrc.empty() || t.midiSrc == t.id ? -1 : trackIndex (juce::String (t.midiSrc)));
         for (int k = 0; k < Drums::NumParams; ++k) r.drums.p[(size_t) k].store (t.drum[(size_t) k]);
         setFxValues (r, t.fx);
     }
@@ -257,6 +276,11 @@ void StudioProcessor::captureStates()
     for (size_t i = 0; i < rts.size() && i < proj.tracks.size(); ++i)
     {
         if (rts[i]->plug) proj.tracks[i].pluginState = PluginHost::stateOf (*rts[i]->plug).toStdString();
+        if (rts[i]->sub)
+        {
+            juce::MemoryBlock mb; rts[i]->sub->getStateInformation (mb);
+            proj.tracks[i].keimState = mb.toBase64Encoding().toStdString();
+        }
         for (size_t k = 0; k < rts[i]->fx.size() && k < proj.tracks[i].fx.size(); ++k)
             if (rts[i]->fx[k]->plug) proj.tracks[i].fx[k].pluginState = PluginHost::stateOf (*rts[i]->fx[k]->plug).toStdString();
     }
@@ -297,6 +321,15 @@ void StudioProcessor::setStateInformation (const void* data, int size)
 {
     juce::MemoryInputStream in (data, (size_t) size, false);
     auto json = in.readString();
+    if (juce::JSON::parse (json)["format"].toString() != "keimling-studio")
+    {
+        // Projekt aus der Zeit vor dem Arrangement: als Keimling-Spur übernehmen
+        Project p = makeDefaultProject();
+        auto t = makeTrack (Inst::Keimling, "Keimling", 4);
+        t.keimState = juce::MemoryBlock (data, (size_t) size).toBase64Encoding().toStdString();
+        p.tracks.push_back (t);
+        json = juce::JSON::toString (toVar (p));
+    }
     if (juce::MessageManager::getInstance()->isThisTheMessageThread())
     {
         applyProjectVar (juce::JSON::parse (json));
@@ -351,10 +384,81 @@ juce::AudioPluginInstance* StudioProcessor::fxPlugin (const juce::String& target
     return c->fx[(size_t) slot]->plug.get();
 }
 
+juce::AudioProcessor* StudioProcessor::keimlingFor (const juce::String& id)
+{
+    auto* r = rtFor (id);
+    return r ? r->sub.get() : nullptr;
+}
+
+juce::StringArray StudioProcessor::keimlingTracks (juce::StringArray* names) const
+{
+    juce::StringArray ids;
+    for (auto& t : proj.tracks)
+        if (t.inst == Inst::Keimling) { ids.add (juce::String (t.id)); if (names) names->add (juce::String (t.name)); }
+    return ids;
+}
+
+// Prozessor, dessen Parameter angesprochen werden: Instrument einer Spur oder Plugin in einem Insert
+juce::AudioProcessor* StudioProcessor::paramOwner (const juce::var& a)
+{
+    if (! a["slot"].isVoid()) return fxPlugin (a["target"].toString(), (int) a["slot"]);
+    auto* r = rtFor (a["id"].toString());
+    return r ? r->proc() : nullptr;
+}
+
+// Automation aufnehmen: während der Aufnahme jede Reglerbewegung als Punkt speichern
+void StudioProcessor::recordAuto (const juce::String& addr, float v)
+{
+    if (! (eng.recording.load() && (eng.playing.load() || eng.hostDriving.load()))) return;
+    if (addr.startsWith ("tr.") || addr.endsWith (".mute") || addr.endsWith (".solo") || addr.endsWith (".arm") || addr.endsWith (".byp")) return;
+    const double b = eng.position.load();
+    AutoLane* lane = nullptr;
+    for (auto& l : proj.autom) if (l.target == addr.toStdString()) lane = &l;
+    if (! lane) { proj.autom.push_back ({ addr.toStdString(), true, {} }); lane = &proj.autom.back(); }
+    auto it = autoTouch.find (addr);
+    const double from = it != autoTouch.end() && it->second <= b ? it->second : b - 1e-6;
+    // überschreiben, was zwischen der letzten und dieser Position lag
+    auto& pts = lane->pts;
+    pts.erase (std::remove_if (pts.begin(), pts.end(), [&] (const std::pair<double, float>& x) { return x.first > from && x.first <= b; }), pts.end());
+    pts.push_back ({ b, v });
+    std::sort (pts.begin(), pts.end());
+    autoTouch[addr] = b;
+    autoApplied[addr] = v;
+}
+
+void StudioProcessor::playAutomation()
+{
+    if (! (eng.playing.load() || eng.hostDriving.load())) return;
+    const double b = eng.position.load();
+    const bool rec = eng.recording.load();
+    for (auto& l : proj.autom)
+    {
+        if (! l.on || l.pts.empty()) continue;
+        const juce::String addr (l.target);
+        if (rec && autoTouch.count (addr)) continue;      // wird gerade aufgenommen
+        float v = l.pts.front().second;
+        if (b >= l.pts.back().first) v = l.pts.back().second;
+        else if (b > l.pts.front().first)
+        {
+            auto hi = std::upper_bound (l.pts.begin(), l.pts.end(), b, [] (double x, const std::pair<double, float>& p) { return x < p.first; });
+            auto lo = hi - 1;
+            const double f = (b - lo->first) / std::max (1e-9, hi->first - lo->first);
+            v = (float) (lo->second + (hi->second - lo->second) * f);
+        }
+        auto it = autoApplied.find (addr);
+        if (it == autoApplied.end() || std::abs (it->second - v) > 0.0015f)
+        {
+            autoApplied[addr] = v;
+            applyTarget (addr, v, true);
+        }
+    }
+}
+
 // Ziel-Adressen für MIDI-Lernen und Makros, Wert 0..1
-bool StudioProcessor::applyTarget (const juce::String& addr, float v)
+bool StudioProcessor::applyTarget (const juce::String& addr, float v, bool fromAuto)
 {
     v = juce::jlimit (0.0f, 1.0f, v);
+    if (! fromAuto) recordAuto (addr, v);
     const float prev = ccLast.count (addr) ? ccLast[addr] : 0.0f;
     ccLast[addr] = v;
     const bool rising = prev < 0.5f && v >= 0.5f;
@@ -422,6 +526,22 @@ bool StudioProcessor::applyTarget (const juce::String& addr, float v)
             }
         return false;
     }
+    if (rest.startsWith ("pp.") || rest.contains (".pp."))
+    {
+        juce::AudioProcessor* p = nullptr;
+        if (rest.startsWith ("pp.")) p = t ? static_cast<TrackRT*> (ch)->proc() : nullptr;
+        else
+        {
+            const int slot = rest.substring (2).upToFirstOccurrenceOf (".", false, false).getIntValue();
+            if (slot >= 0 && slot < (int) ch->fx.size()) p = ch->fx[(size_t) slot]->plug.get();
+        }
+        const int k = rest.fromLastOccurrenceOf (".", false, false).getIntValue();
+        if (! p) return false;
+        auto& ps = p->getParameters();
+        if (k < 0 || k >= ps.size()) return false;
+        ps[k]->setValueNotifyingHost (v);
+        note (v); return true;
+    }
     if (t && rest.startsWith ("drum."))
     {
         const int k = rest.substring (5).getIntValue();
@@ -455,28 +575,46 @@ bool StudioProcessor::applyTarget (const juce::String& addr, float v)
 // ======================================================================
 void StudioProcessor::finishRecording()
 {
+    autoTouch.clear();
     if (recBuf.empty()) return;
     edit();
     const double now = eng.position.load();
-    for (auto& [id, notes] : recBuf)
+    for (auto& [id, rec] : recBuf)
     {
         auto* t = track (juce::String (id));
-        if (! t || notes.empty()) continue;
+        if (! t || (rec.notes.empty() && rec.ctl.empty())) continue;
         double lo = 1e9, hi = 0;
-        for (auto& n : notes)
+        for (auto& n : rec.notes)
         {
             if (n.off < 0) n.off = std::max (n.on + 0.25, now);
             if (n.off < n.on) n.off = n.on + 0.25;    // Cycle-Sprung während der Note
             lo = std::min (lo, n.on); hi = std::max (hi, n.off);
         }
+        for (auto& c : rec.ctl) { lo = std::min (lo, c.beat); hi = std::max (hi, c.beat + 0.01); }
         Clip c;
         c.id = newId().toStdString(); c.name = "Aufnahme";
         c.start = std::floor (lo / 4) * 4; c.len = std::max (4.0, std::ceil (hi / 4) * 4 - c.start);
-        for (auto& n : notes) c.notes.push_back ({ n.on - c.start, n.off - n.on, n.pitch, n.vel });
+        for (auto& n : rec.notes) c.notes.push_back ({ n.on - c.start, n.off - n.on, n.pitch, n.vel });
+        for (auto& x : rec.ctl) c.ctl.push_back ({ x.beat - c.start, x.num, x.val });
         t->clips.push_back (std::move (c));
     }
     recBuf.clear();
     changed();
+}
+
+void StudioProcessor::finishExport()
+{
+    float l[8192], r[8192];
+    for (int got; (got = eng.readExport (l, r, 8192)) > 0;)
+        if (exportWriter) { const float* ch[2] = { l, r }; exportWriter->writeFromFloatArrays (ch, 2, got); }
+    if (eng.exportDone.load() || ! eng.capture.load())
+    {
+        exportWriter.reset();
+        exporting = false;
+        eng.exportDone.store (false);
+        proj.loop = exportLoopWas; eng.loopOn.store (proj.loop);
+        ++ver;
+    }
 }
 
 // ======================================================================
@@ -533,12 +671,16 @@ void StudioProcessor::timerCallback()
             case Engine::RecNote:
                 if (m.a >= 0 && m.a < (int) proj.tracks.size())
                 {
-                    auto& list = recBuf[proj.tracks[(size_t) m.a].id];
+                    auto& list = recBuf[proj.tracks[(size_t) m.a].id].notes;
                     if (m.v > 0) list.push_back ({ m.beat, -1, m.b, m.v });
                     else
                         for (auto it = list.rbegin(); it != list.rend(); ++it)
                             if (it->pitch == m.b && it->off < 0) { it->off = m.beat; break; }
                 }
+                break;
+            case Engine::RecCtl:
+                if (m.a >= 0 && m.a < (int) proj.tracks.size())
+                    recBuf[proj.tracks[(size_t) m.a].id].ctl.push_back ({ m.beat, m.b, m.v });
                 break;
             default: ++ver; break;
         }
@@ -547,6 +689,8 @@ void StudioProcessor::timerCallback()
     const bool recActive = eng.recording.load() && (eng.playing.load() || eng.hostDriving.load());
     if (recWasActive && ! recActive) finishRecording();
     recWasActive = recActive;
+    playAutomation();
+    if (exporting) finishExport();
 }
 
 juce::var StudioProcessor::tickVar()
@@ -577,6 +721,14 @@ juce::var StudioProcessor::tickVar()
         changedVals.clear();
     }
     if (lastError.isNotEmpty()) { set (o, "err", lastError); lastError = {}; }
+    if (exporting || exportFile != juce::File())
+    {
+        auto ex = obj();
+        set (ex, "on", exporting);
+        set (ex, "prog", exportTo > exportFrom ? juce::jlimit (0.0, 1.0, (eng.position.load() - exportFrom) / (exportTo - exportFrom)) : 0.0);
+        set (ex, "file", exportFile.getFullPathName());
+        set (o, "export", ex);
+    }
     return o;
 }
 
@@ -644,11 +796,11 @@ void StudioProcessor::addDemoContent()
         }
     drums.clips.push_back (c);
     drums.sendA = 0.1f;
+    auto keim = makeTrack (Inst::Keimling, "Keimling", 4);
+    keim.sendA = 0.25f;
+    proj.tracks.push_back (keim);      // Keimling spielt im Takt des Arrangements
     proj.tracks.push_back (drums);
-    juce::DynamicObject::Ptr a = new juce::DynamicObject();
-    a->setProperty ("bars", 8); a->setProperty ("key", 9); a->setProperty ("scale", 1); a->setProperty ("seed", 7);
-    generateChords (var (a.get()));
-    proj.sel = 1;
+    proj.sel = 0;
 }
 
 // ======================================================================
@@ -803,9 +955,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if ((int) proj.tracks.size() >= maxTracks) return false;
         edit();
         const auto kind = S (a["inst"]);
-        const Inst inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : Inst::Synth;
+        const Inst inst = kind == "drums" ? Inst::Drums : kind == "plugin" ? Inst::Plugin : kind == "keimling" ? Inst::Keimling : Inst::Synth;
         auto t = makeTrack (inst, S (a["name"]).isNotEmpty() ? S (a["name"]).toStdString()
-                                  : (inst == Inst::Drums ? "Drums" : inst == Inst::Plugin ? "Plugin" : "Keimling"),
+                                  : (inst == Inst::Drums ? "Drums" : inst == Inst::Plugin ? "Plugin" : inst == Inst::Keimling ? "Keimling" : "Synth"),
                             (int) proj.tracks.size() % kColours);
         if (inst == Inst::Plugin)
         {
@@ -861,7 +1013,17 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if (! a["solo"].isVoid()) t->solo = (bool) a["solo"];
         if (! a["arm"].isVoid()) t->arm = (bool) a["arm"];
         if (! a["midiCh"].isVoid()) t->midiCh = juce::jlimit (0, 16, (int) a["midiCh"]);
+        if (! a["midiSrc"].isVoid()) t->midiSrc = S (a["midiSrc"]) == juce::String (t->id) ? std::string() : S (a["midiSrc"]).toStdString();
         if (! a["drum"].isVoid()) { const int k = (int) a["drum"]["i"]; if (k >= 0 && k < Drums::NumParams) t->drum[(size_t) k] = (float) D (a["drum"]["v"]); }
+        if ((bool) a["live"])
+        {
+            const auto base = "t:" + juce::String (t->id) + ".";
+            if (! a["vol"].isVoid()) recordAuto (base + "vol", t->vol);
+            if (! a["pan"].isVoid()) recordAuto (base + "pan", (t->pan + 1) / 2);
+            if (! a["sendA"].isVoid()) recordAuto (base + "sendA", t->sendA);
+            if (! a["sendB"].isVoid()) recordAuto (base + "sendB", t->sendB);
+            if (! a["drum"].isVoid()) recordAuto (base + "drum." + juce::String ((int) a["drum"]["i"]), (float) D (a["drum"]["v"]));
+        }
         return done();
     }
     if (name == "gesture") { edit(); return okv(); }
@@ -870,7 +1032,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         const auto w = S (a["which"]);
         st::Bus* b = w == "a" ? &proj.busA : w == "b" ? &proj.busB : &proj.master;
         if (! (bool) a["live"]) edit();
-        if (! a["vol"].isVoid()) b->vol = juce::jlimit (0.0f, 1.0f, (float) D (a["vol"]));
+        if (! a["vol"].isVoid()) { b->vol = juce::jlimit (0.0f, 1.0f, (float) D (a["vol"])); if ((bool) a["live"]) recordAuto (w == "a" || w == "b" ? w + ".vol" : juce::String ("m.vol"), b->vol); }
         return done();
     }
     if (name == "preset")
@@ -889,6 +1051,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
             {
                 if (! (bool) a["live"]) edit();
                 t->genes[(size_t) i] = juce::jlimit (0.0f, 1.0f, (float) D (a["v"]));
+                if ((bool) a["live"]) recordAuto ("t:" + juce::String (t->id) + ".gene." + key, t->genes[(size_t) i]);
                 t->preset = t->preset.find (" *") == std::string::npos ? t->preset + " *" : t->preset;
                 return done();
             }
@@ -1036,6 +1199,13 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
             if (k < 0 || k >= (int) s.params.size()) return false;
             if (! (bool) a["live"]) edit();
             s.params[(size_t) k] = (float) D (a["v"]);
+            if ((bool) a["live"])
+                if (auto* type = findFxType (s.kind))
+                {
+                    const auto& pd = type->params[(size_t) k];
+                    float n = pd.log && pd.min > 0 ? std::log (s.params[(size_t) k] / pd.min) / std::log (pd.max / pd.min) : (s.params[(size_t) k] - pd.min) / (pd.max - pd.min);
+                    recordAuto (target + ".fx" + juce::String (slot) + ".p" + juce::String (k), juce::jlimit (0.0f, 1.0f, n));
+                }
             return done();
         }
         edit();
@@ -1063,6 +1233,81 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         const int i = (int) a["i"]; if (i < 0 || i >= numMacros) return false;
         edit(); proj.macros[(size_t) i] = S (a["target"]).toStdString(); return done();
     }
+
+    // ---- Parameter von Plugins und Keimling (als Regler, lernbar, automatisierbar) ----
+    if (name == "pluginParams")
+    {
+        auto* p = paramOwner (a); if (! p) return false;
+        juce::Array<var> out;
+        auto& ps = p->getParameters();
+        for (int i = 0; i < ps.size() && i < 256; ++i)
+        {
+            auto o = obj(); set (o, "i", i); set (o, "name", ps[i]->getName (40)); set (o, "v", std::round (ps[i]->getValue() * 1000) / 1000);
+            set (o, "def", ps[i]->getDefaultValue()); set (o, "text", ps[i]->getCurrentValueAsText());
+            out.add (o);
+        }
+        return out;
+    }
+    if (name == "pluginParam")
+    {
+        auto* p = paramOwner (a); if (! p) return false;
+        auto& ps = p->getParameters();
+        const int i = (int) a["i"]; if (i < 0 || i >= ps.size()) return false;
+        const float v = juce::jlimit (0.0f, 1.0f, (float) D (a["v"]));
+        ps[i]->setValueNotifyingHost (v);
+        const auto addr = a["slot"].isVoid() ? "t:" + S (a["id"]) + ".pp." + juce::String (i)
+                                             : S (a["target"]) + ".fx" + juce::String ((int) a["slot"]) + ".pp." + juce::String (i);
+        recordAuto (addr, v);
+        auto o = okv(); set (o, "text", ps[i]->getCurrentValueAsText()); return o;
+    }
+
+    // ---- Automation ----
+    if (name == "autoDel" || name == "autoToggle")
+    {
+        const int i = (int) a["i"]; if (i < 0 || i >= (int) proj.autom.size()) return false;
+        edit();
+        if (name == "autoDel") proj.autom.erase (proj.autom.begin() + i);
+        else proj.autom[(size_t) i].on = ! proj.autom[(size_t) i].on;
+        return done();
+    }
+
+    // ---- Audio-Export (WAV) ----
+    if (name == "exportAudio")
+    {
+        if (exporting) return false;
+        exportFrom = a["from"].isVoid() ? proj.loopStart : std::max (0.0, D (a["from"]));
+        exportTo = a["to"].isVoid() ? proj.loopEnd : D (a["to"]);
+        if (exportTo <= exportFrom + 0.01) return false;
+        auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Keimling").getChildFile ("Exporte");
+        dir.createDirectory();
+        const auto safe = juce::File::createLegalFileName (juce::String (proj.name));
+        exportFile = dir.getNonexistentChildFile (safe + "_" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M"), ".wav");
+        std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (exportFile);
+        if (! static_cast<juce::FileOutputStream*> (os.get())->openedOk()) { lastError = "Datei kann nicht geschrieben werden"; return false; }
+        juce::WavAudioFormat wav;
+        exportWriter = wav.createWriterFor (os, juce::AudioFormatWriterOptions {}.withSampleRate (eng.sampleRate()).withNumChannels (2).withBitsPerSample (24));
+        if (! exportWriter) { lastError = "WAV kann nicht erzeugt werden"; return false; }
+        { float l[16], r[16]; while (eng.readExport (l, r, 16) > 0) {} }
+        exportLoopWas = proj.loop;
+        eng.loopOn.store (false);
+        eng.exportDone.store (false);
+        eng.seekTo.store (exportFrom);
+        eng.exportEnd.store (exportTo);
+        eng.capture.store (true);
+        eng.playing.store (true);
+        exporting = true;
+        auto o = okv(); set (o, "file", exportFile.getFullPathName()); return o;
+    }
+    if (name == "exportCancel")
+    {
+        if (! exporting) return okv();
+        eng.capture.store (false); eng.exportEnd.store (-1); eng.playing.store (false);
+        exportWriter.reset(); exportFile.deleteFile(); exporting = false; exportFile = juce::File();
+        proj.loop = exportLoopWas; eng.loopOn.store (proj.loop);
+        return okv();
+    }
+    if (name == "reveal") { if (exportFile.existsAsFile()) exportFile.revealToUser(); return true; }
+    if (name == "showKeimling") { if (onShowKeimling) onShowKeimling (S (a["id"])); return true; }
 
     // ---- Plugins ----
     if (name == "scan")
