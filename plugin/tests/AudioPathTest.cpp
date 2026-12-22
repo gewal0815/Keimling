@@ -187,6 +187,7 @@ int main (int argc, char** argv)
         {
             StudioProcessor p; p.prepareToPlay (48000, 64);
             p.engine().setThreads (threads);
+            p.engine().spreadFrom = 0;          // unabhängig davon, wie schnell dieser Rechner ist
             p.command ("new", {});
             for (int i = 0; i < 32; ++i) p.command ("gene", args ({ { "id", addChordTrack (p, i) }, { "key", "o1u" }, { "v", 1.0 } }));
             p.command ("play", {});
