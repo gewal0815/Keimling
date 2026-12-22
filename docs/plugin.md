@@ -62,7 +62,7 @@ Harmony: `h.state`, `h.info`, `h.chords`, `h.notes`, `h.choices`, `h.set`, `h.st
 `h.clipChords`, `h.clipNotes`, `h.send`, `h.ki`, `h.kiStop`, `h.transport` ...
 Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 
-## Proposals from a language model (`Ai.h`)
+## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
 - `h.variation` and `h.randomGenes` with `ai: true` ask OpenRouter if a key is stored and the switch is on. Without the flag
   they stay local, so the arrangement decides for itself. The first keeps density and sounds, the second sets them too.
 - `ai::Job` asks on its own thread: three requests at once with different directions, a strict JSON schema with fixed lists,

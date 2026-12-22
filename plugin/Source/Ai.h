@@ -23,6 +23,7 @@ namespace key {
     bool present();
     juce::String load();
     bool save (const juce::String&);   // empty = remove
+    void forget();                     // look again next time
 }
 
 struct Settings { bool on = true; juce::String model; };
