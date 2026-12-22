@@ -88,6 +88,8 @@ void TrackRT::prepare (double sr, int block)
     if (inst == Inst::Drums) drums.prepare (sr);
     oL.assign ((size_t) block, 0.0f); oR.assign ((size_t) block, 0.0f);
     bev.reserve (4096);
+    for (auto* v : { &env, &wetL, &wetR }) v->assign ((size_t) block, 0.0f);
+    voice = {}; lastL = lastR = fixL = fixR = 0;
     midi.ensureSize (8192);
     if (auto* p = proc())
     {
@@ -323,7 +325,7 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
         const double b1 = beat + n * bps;
         if (loop && b1 > le)
         {
-            const int k = juce::jlimit (0, n, (int) std::floor ((le - beat) / bps));
+            const int k = juce::jlimit (0, n, (int) std::floor ((le - beat) / bps + 1e-4));      // Rundungsfehler: sonst ein Sample zu früh
             segs[0] = { beat, le, 0, k };
             segs[1] = { ls, ls + (n - k) * bps, k, n };
             nseg = 2;
@@ -388,7 +390,8 @@ void Engine::processChunk (float* outL, float* outR, int n, const juce::MidiBuff
 
     // Spuren rechnen: MIDI-Quellen (z. B. Keimling) zuerst, damit ihre Noten im selben Block ankommen
     const int nt = std::min ((int) nodes.size(), maxTracks);
-    job.n = n; job.bpm = bpmNow; job.anySolo = false;
+    job.n = n; job.bpm = bpmNow; job.anySolo = false; job.play = play;
+    job.nseg = nseg; for (int k = 0; k < nseg; ++k) job.segs[k] = segs[k];
     for (auto& nd : nodes) job.anySolo |= nd.t->solo.load();
     int num = 0;
     for (int i = 0; i < nt; ++i) if (nodes[(size_t) i].isSource) order[(size_t) num++] = i;
@@ -520,7 +523,7 @@ void Engine::renderNode (int idx)
     float* L = t.oL.data(); float* R = t.oR.data();
 
     // Schlafmodus: eingebaute Klänge, die seit 3 s ausgeklungen sind, kosten nichts
-    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && t.monitor.load()))
+    if (nd.canSleep && t.bev.empty() && t.quiet > (long) (sr * 3) && ! (t.inst == Inst::Audio && (t.monitor.load() || t.arm.load() || t.rec.load() != nullptr || clipsInBlock (nd))))
     {
         if (! t.asleep) { std::fill (L, L + n, 0.0f); std::fill (R, R + n, 0.0f); }
         t.asleep = true; t.costUs = 0;
@@ -547,12 +550,96 @@ void Engine::renderNode (int idx)
     t.costUs += (us - t.costUs) * 0.1f;
 }
 
+bool Engine::clipsInBlock (const Graph::Node& nd) const
+{
+    if (! nd.audio || ! job.play) return false;
+    for (int k = 0; k < job.nseg; ++k)
+        for (auto& r : nd.audio->regions)
+            if (r.start < job.segs[k].b1 && r.end > job.segs[k].b0) return true;
+    return false;
+}
+
+// Audio-Clips zum Signal dazugeben
+void Engine::renderAudio (const Graph::Node& nd, float* L, float* R, int n)
+{
+    auto& t = *nd.t;
+    const bool ringing = t.voice.src != nullptr || std::abs (t.fixL) + std::abs (t.fixR) > 1e-6f;
+    if (! ringing && ! clipsInBlock (nd)) { t.fixL = t.fixR = t.lastL = t.lastR = 0; return; }
+
+    // Ein Stück, das nicht nahtlos weiterläuft, setzt beim letzten Wert an und gleitet in etwa 3 ms zum neuen Signal
+    const auto decay = (float) std::exp (-1.0 / (sr * 0.0007));
+    float* const e = t.env.data();
+    int done = 0;
+    auto piece = [&] (const AudioRegion* r, juce::int64 frame, int to, double clipIn, double clipOut)
+    {
+        const int len = to - done;
+        if (len <= 0) return;
+        float* const l = t.wetL.data() + done; float* const q = t.wetR.data() + done;
+        std::fill (l, l + len, 0.0f); std::fill (q, q + len, 0.0f);
+        bool jump = r ? t.voice.src != r->src.get() || t.voice.frame != frame || t.voice.gain != r->gain : t.voice.src != nullptr;
+        if (r)
+        {
+            // clipIn/clipOut: Samples seit Clip-Anfang bzw. bis Clip-Ende am ersten Sample
+            const double fi = r->fadeIn * sr, fo = r->fadeOut * sr;
+            for (int i = 0; i < len; ++i)
+            {
+                float g = r->gain;
+                if (clipIn + i < fi) g *= std::sin (0.5f * kPi * (float) std::max (0.0, (clipIn + i) / fi));
+                if (clipOut - i < fo) g *= std::sin (0.5f * kPi * (float) std::max (0.0, (clipOut - i) / fo));
+                e[i] = g;
+            }
+            if (offline.load())
+                for (int tries = 0; tries < 2000 && ! (r->src->has (frame) && r->src->has (frame + len - 1)); ++tries) juce::Thread::sleep (1);
+            const bool complete = r->src->add (frame, len, e, l, q);
+            jump |= ! complete;                      // noch nicht geladen: Lücke ohne Knacksen
+            t.voice.src = complete ? r->src.get() : nullptr; t.voice.frame = frame + len; t.voice.gain = r->gain;
+        }
+        else t.voice.src = nullptr;
+        if (jump) { t.fixL = t.lastL - l[0]; t.fixR = t.lastR - q[0]; }
+        for (int i = 0; i < len; ++i)
+        {
+            l[i] += t.fixL; q[i] += t.fixR;
+            t.fixL *= decay; t.fixR *= decay;
+            L[done + i] += l[i]; R[done + i] += q[i];
+        }
+        t.lastL = l[len - 1]; t.lastR = q[len - 1];
+        done = to;
+    };
+
+    if (nd.audio && job.play)
+        for (int k = 0; k < job.nseg; ++k)
+        {
+            const auto& s = job.segs[k];
+            if (s.s1 <= s.s0) continue;
+            const double bps = job.bpm / 60.0 / sr;
+            const auto& rs = nd.audio->regions;
+            auto at = [&] (double beat) { return (int) std::clamp (std::ceil ((beat - s.b0) / bps - 0.4142), 0.0, (double) (s.s1 - s.s0)) + s.s0; };
+            for (auto it = std::partition_point (rs.begin(), rs.end(), [&] (const AudioRegion& r) { return r.end <= s.b0; }); it != rs.end() && it->start < s.b1; ++it)
+            {
+                const int a = at (it->start), b = at (it->end);
+                if (b <= a) continue;
+                piece (nullptr, 0, a, 0, 0);
+                // 0.4142 statt 0.5: Clip-Anfänge genau zwischen zwei Samples runden in jedem Block gleich
+                const auto frame = (juce::int64) std::floor ((s.b0 - it->anchorBeat) / bps + it->anchorSec * sr + 0.4142) + (a - s.s0);
+                piece (&*it, frame, b, (s.b0 - it->clipStart) / bps + (a - s.s0), (it->clipEnd - s.b0) / bps - (a - s.s0));
+            }
+        }
+    piece (nullptr, 0, n, 0, 0);
+}
+
 void Engine::renderTrack (const Graph::Node& nd, float* L, float* R, int n)
 {
     auto& t = *nd.t;
     t.takePatch();
     auto& ev = t.bev;
-    std::stable_sort (ev.begin(), ev.end(), [] (const TrackRT::BEv& a, const TrackRT::BEv& b) { return a.off < b.off; });
+    // Einfügesortierung: stabil, die Liste ist fast sortiert. std::stable_sort würde hier Speicher anfordern
+    for (size_t i = 1; i < ev.size(); ++i)
+        if (ev[i].off < ev[i - 1].off)
+        {
+            const auto e = ev[i]; size_t k = i;
+            for (; k > 0 && e.off < ev[k - 1].off; --k) ev[k] = ev[k - 1];
+            ev[k] = e;
+        }
 
     if (t.inst == Inst::Audio)
     {
@@ -560,12 +647,25 @@ void Engine::renderTrack (const Graph::Node& nd, float* L, float* R, int n)
         const bool there = liveIn != nullptr && a >= 0 && a < numLiveIn && liveIn[a] != nullptr;
         const float* x = there ? liveIn[a] + job.offset : nullptr;
         const float* y = there && b < numLiveIn && liveIn[b] != nullptr ? liveIn[b] + job.offset : x;
+        if (auto* rec = t.rec.load(); rec != nullptr && job.play && recording.load())
+            for (int k = 0; k < job.nseg; ++k)
+            {
+                const auto& s = job.segs[k];
+                rec->write (x ? x + s.s0 : nullptr, y ? y + s.s0 : nullptr, s.s1 - s.s0, s.b0, s.b1);
+            }
+        if (t.arm.load())
+        {
+            float pk = 0;
+            for (int i = 0; i < n; ++i) pk = std::max (pk, std::max (x ? std::abs (x[i]) : 0.0f, y ? std::abs (y[i]) : 0.0f));
+            if (pk > t.inPeak.load()) t.inPeak.store (pk);
+        }
         const float g = t.monitor.load() ? 1.0f : 0.0f;
         for (int i = 0; i < n; ++i)
         {
             const float q = t.mon.next (g);
             L[i] = x ? x[i] * q : 0.0f; R[i] = y ? y[i] * q : 0.0f;
         }
+        renderAudio (nd, L, R, n);
         return;
     }
 

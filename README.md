@@ -95,7 +95,14 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 - Oben rechts stehen Treiber, Latenz, CPU und Aussetzer. Ein Klick öffnet **Audio und MIDI**.
 - Unter Windows nutzt Keimling **ASIO** mit Ein- und Ausgängen. Beim ersten Start sucht es den ASIO-Treiber deines Audiogeräts und stellt 64 Samples ein. **Niedrigste Latenz einstellen** macht das jederzeit neu. macOS nutzt CoreAudio.
 - Knackst es, den Puffer eine Stufe größer stellen (128 statt 64).
-- **+ Audio** legt eine Spur mit einem Eingang des Audiogeräts an. **Mithören** schickt ihn live durch Inserts, Sends und Mixer. Aufnehmen von Audio gibt es noch nicht.
+- **+ Audio** legt eine Spur mit einem Eingang des Audiogeräts an. **Mithören** schickt ihn live durch Inserts, Sends und Mixer.
+
+**Audio aufnehmen und importieren**
+- Aufnehmen: Spur mit **●** scharf schalten, oben **●** drücken. Der Clip wird um die Latenz des Audiogeräts verschoben und liegt genau auf dem Takt. Im Cycle entsteht pro Durchgang ein Take; Rechtsklick auf den Clip wechselt den Take.
+- Importieren: Dateien ins Arrangement ziehen, **+ Audio** oder Rechtsklick (WAV, AIFF, FLAC, OGG; MP3 und M4A unter Windows und macOS über das System).
+- Clip auswählen: Griffe oben blenden ein und aus, die Linie ändert die Lautstärke. Schere, Kleber, Kopieren und Undo gehen wie bei MIDI.
+- Lange Dateien werden beim Abspielen von der Festplatte geladen und belegen nur wenige MB. Audio behält bei Tempowechsel sein Tempo.
+- Alle Aufnahmen und Importe liegen in `%APPDATA%\Keimling\Audio` (macOS: `~/Library/Keimling/Audio`). Projekte verweisen darauf: beim Weitergeben den Ordner mitgeben. Gelöschte Clips lassen ihre Datei dort liegen.
 - Spuren und VST3s rechnen auf mehreren Kernen. Eingebaute Klänge, die ausgeklungen sind, kosten keine Rechenzeit.
 
 **Akkorde**: Der Tab „Akkorde“ schreibt spielbare Akkorde in Tonart und Skala als Bass-, Akkord- und Arpeggio-Clips (1–128 Takte).

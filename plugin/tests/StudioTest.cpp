@@ -5,6 +5,7 @@
 #include "Synth.h"
 #include "PluginProcessor.h"
 #include <cstdio>
+#include <functional>
 
 using namespace st;
 juce::AudioProcessorEditor* StudioProcessor::createEditor() { return nullptr; }   // Test ohne Oberfläche
@@ -46,9 +47,145 @@ static juce::var args (std::initializer_list<std::pair<const char*, juce::var>> 
     return juce::var (o);
 }
 
+// Audio-Clips: Import, samplegenaue Wiedergabe, Schneiden, Blenden, Cycle, andere Samplerate, Speicher
+static juce::File makeWav (double rate, double secs, const std::function<float (juce::int64)>& f)
+{
+    auto file = juce::File::createTempFile (".wav");
+    std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (file);
+    auto w = juce::WavAudioFormat().createWriterFor (os, juce::AudioFormatWriterOptions {}.withSampleRate (rate).withNumChannels (1).withBitsPerSample (24));
+    juce::AudioBuffer<float> b (1, (int) (rate * secs));
+    for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, f (i));
+    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    return file;
+}
+
+static juce::String importWav (StudioProcessor& p, const juce::File& f, double start = 0, const juce::String& track = {})
+{
+    p.command ("importAudio", args ({ { "path", f.getFullPathName() }, { "track", track }, { "start", start } }));
+    for (int i = 0; i < 3000 && p.audioPool().pendingImports() > 0; ++i) { juce::Thread::sleep (2); p.pumpMessages(); }
+    f.deleteFile();
+    return p.project().tracks.empty() ? juce::String() : juce::String (p.project().tracks[(size_t) p.project().sel].id);
+}
+
+static std::vector<float> renderMono (StudioProcessor& p, int n, int block)
+{
+    std::vector<float> out; juce::AudioBuffer<float> b (2, block); juce::MidiBuffer m;
+    while ((int) out.size() < n) { m.clear(); p.processBlock (b, m); out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + block); }
+    return out;
+}
+
+static float worst (const std::vector<float>& x, size_t from, size_t to, const std::function<float (size_t)>& want)
+{
+    float d = 0; for (size_t i = from; i < to && i < x.size(); ++i) d = std::max (d, std::abs (x[i] - want (i))); return d;
+}
+
+static void audioClipTests()
+{
+    const auto sine = [] (double hz, double rate) { return [hz, rate] (juce::int64 i) { return 0.4f * (float) std::sin (2 * juce::MathConstants<double>::pi * hz * (double) i / rate); }; };
+    std::vector<std::string> files;
+    auto fresh = [] (StudioProcessor& p, int block)
+    {
+        p.setNonRealtime (true);                    // wartet auf die Festplatte: Ergebnis hängt nicht vom Rechner ab
+        p.prepareToPlay (48000, block);
+        p.command ("new", {});
+        for (auto& f : p.project().master.fx) f.bypass = true;
+        p.command ("transport", args ({ { "bpm", 120 }, { "loop", false } }));
+    };
+    auto op = [] (StudioProcessor& p, std::initializer_list<std::pair<const char*, juce::var>> kv) { juce::Array<juce::var> l { args (kv) }; return p.command ("clipOps", args ({ { "ops", l } })); };
+
+    for (int block : { 64, 441 })
+    {
+        StudioProcessor p; fresh (p, block);
+        const auto want = sine (331, 48000);
+        const auto id = importWav (p, makeWav (48000, 6, want), 0.5);          // 0,5 Viertel = 12000 Samples
+        auto& t = p.project().tracks[0];
+        files.push_back (t.clips.empty() ? "" : t.clips[0].file);
+        CHECK (t.inst == Inst::Audio && t.clips.size() == 1 && std::abs (t.clips[0].len - 12) < 1e-6, "Import legt Audio-Spur und Clip in richtiger Länge an");
+        // an ungeraden Stellen teilen: muss weiter samplegenau und ohne Knackser klingen
+        const juce::String c0 (t.clips[0].id);
+        op (p, { { "op", "split" }, { "track", id }, { "clip", c0 }, { "at", 1.2345678 } });
+        op (p, { { "op", "split" }, { "track", id }, { "clip", juce::String (p.project().tracks[0].clips[1].id) }, { "at", 3.33333333 } });
+        auto pv = p.projectVar(); p.applyProjectVar (pv);                      // gespeichert und wieder geladen
+        CHECK (p.project().tracks[0].clips.size() == 3, "Audio-Clip geteilt, gespeichert und geladen");
+        p.command ("play", {});
+        const auto x = renderMono (p, 48000 * 4, block);
+        const float e = worst (x, 2400, x.size(), [&] (size_t i) { return i < 12000 ? 0.0f : want ((juce::int64) i - 12000); });
+        std::printf ("   Block %d: groesste Abweichung %.6f, %d kB geladen\n", block, e, (int) (p.audioPool().loadedBytes() / 1024));
+        CHECK (e < 2e-3f, "Clip spielt samplegenau, Schnitte sind unhörbar");
+    }
+
+    {
+        // Verdecken, Stumm, Lautstaerke, Blenden, linker Rand
+        StudioProcessor p; fresh (p, 128);
+        const auto id = importWav (p, makeWav (48000, 4, [] (juce::int64) { return 0.5f; }), 0);
+        importWav (p, makeWav (48000, 1, [] (juce::int64) { return -0.25f; }), 2, id);
+        auto clipId = [&] (size_t i) { return juce::String (p.project().tracks[0].clips[i].id); };
+        CHECK (p.project().tracks.size() == 1 && p.project().tracks[0].clips.size() == 2, "zweite Datei landet auf derselben Spur");
+        op (p, { { "op", "set" }, { "track", id }, { "clip", clipId (0) }, { "fadeIn", 0.5 }, { "gain", 0.5 } });
+        op (p, { { "op", "set" }, { "track", id }, { "clip", clipId (0) }, { "len", 99 } });
+        CHECK (std::abs (p.project().tracks[0].clips[0].len - 8) < 1e-6, "Clip wird nicht länger als seine Datei");
+        p.command ("play", {});
+        const auto x = renderMono (p, 48000 * 5, 128);
+        auto at = [&] (double s) { return x[(size_t) (s * 48000)]; };
+        CHECK (std::abs (at (0.25) - 0.25f * 0.7071f) < 0.01f && std::abs (at (0.8) - 0.25f) < 0.01f, "Einblenden und Clip-Lautstärke");
+        CHECK (std::abs (at (1.5) + 0.25f) < 0.01f && std::abs (at (2.5) - 0.25f) < 0.01f && std::abs (at (4.5)) < 1e-4f, "oberer Clip verdeckt den unteren, am Ende Stille");
+        float step = 0; for (size_t i = 1; i < x.size(); ++i) step = std::max (step, std::abs (x[i] - x[i - 1]));
+        CHECK (step < 0.03f, "Übergänge zwischen Clips knacken nicht");
+        op (p, { { "op", "set" }, { "track", id }, { "clip", clipId (0) }, { "trimTo", 1 } });
+        auto& c = p.project().tracks[0].clips[0];
+        CHECK (c.start == 1 && std::abs (c.offset - 0.5) < 1e-6, "linker Rand kürzt, Inhalt bleibt an seinem Platz");
+        op (p, { { "op", "set" }, { "track", id }, { "clip", clipId (0) }, { "start", 4 } });
+        op (p, { { "op", "set" }, { "track", id }, { "clip", clipId (0) }, { "trimTo", 0 } });
+        CHECK (std::abs (p.project().tracks[0].clips[0].start - 3) < 1e-6, "linker Rand geht höchstens bis zum Dateianfang");
+        p.command ("transport", args ({ { "bpm", 60 } }));
+        CHECK (std::abs (p.project().tracks[0].clips[1].len - 1) < 1e-6, "Tempowechsel: Audio dauert gleich lang");
+        const auto syn = p.command ("addTrack", args ({ { "inst", "synth" } }))["id"];
+        op (p, { { "op", "set" }, { "track", id }, { "clip", clipId (0) }, { "toTrack", syn } });
+        CHECK (p.project().tracks[1].clips.empty(), "Audio-Clip bleibt auf Audio-Spuren");
+        for (auto& k : p.project().tracks[0].clips) files.push_back (k.file);
+    }
+
+    {
+        // Cycle: nahtlos, jeder Durchgang gleich. Datei mit 44,1 kHz in 48 kHz
+        StudioProcessor p; fresh (p, 256);
+        importWav (p, makeWav (44100, 5, sine (440, 44100)), 0);
+        files.push_back (p.project().tracks[0].clips[0].file);
+        p.command ("transport", args ({ { "loop", true }, { "loopStart", 0 }, { "loopEnd", 4 } }));
+        p.command ("play", {});
+        const auto x = renderMono (p, 48000 * 6, 256);
+        const auto want = sine (440, 48000);
+        const float e = worst (x, 4800, 95000, [&] (size_t i) { return want ((juce::int64) i); }), e2 = worst (x, 96000 + 4800, 190000, [&] (size_t i) { return want ((juce::int64) i - 96000); });
+        std::printf ("   44,1 -> 48 kHz: Abweichung %.6f, zweiter Durchgang %.6f\n", e, e2);
+        CHECK (e < 1e-3f && e2 < 1e-3f, "andere Samplerate klingt richtig, Cycle springt genau");
+    }
+
+    {
+        // Lange Datei: nur ein kleiner Teil im Speicher; auch nach dem Springen
+        StudioProcessor p; fresh (p, 512);
+        importWav (p, makeWav (48000, 180, sine (100, 48000)), 0);
+        files.push_back (p.project().tracks[0].clips[0].file);
+        p.command ("play", {});
+        size_t most = 0; bool heard = true;
+        for (int k = 0; k < 6; ++k)
+        {
+            p.command ("seek", args ({ { "beat", k * 50 } }));
+            auto x = renderMono (p, 48000, 512);
+            heard = heard && worst (x, 24000, x.size(), [] (size_t) { return 0.0f; }) > 0.3f;
+            most = std::max (most, p.audioPool().loadedBytes());
+        }
+        juce::Thread::sleep (2500);
+        std::printf ("   3 Minuten: hoechstens %d kB, danach %d kB im Speicher\n", (int) (most / 1024), (int) (p.audioPool().loadedBytes() / 1024));
+        CHECK (heard && p.audioPool().loadedBytes() < 3u << 20, "lange Datei wird gestreamt, Unbenutztes entladen");
+        CHECK (p.command ("peaks", args ({ { "file", juce::String (files.back()) } }))["data"].toString().length() > 40000, "Wellenform vorhanden");
+        CHECK ((bool) p.command ("peaks", args ({ { "file", "../geheim.wav" } }))["missing"], "nur Dateien aus dem Audio-Ordner");
+    }
+    for (auto& f : files) { audioFile (f).deleteFile(); audioFile (f).withFileExtension ("peaks").deleteFile(); }
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    audioClipTests();
 
     // ---------- Presets ----------
     {

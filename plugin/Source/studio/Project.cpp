@@ -50,6 +50,7 @@ double num (const var& o, const char* k, double def) { auto v = o[k]; return v.i
 std::string str (const var& o, const char* k, const std::string& def = {}) { auto v = o[k]; return v.isVoid() ? def : v.toString().toStdString(); }
 bool flag (const var& o, const char* k, bool def = false) { auto v = o[k]; return v.isVoid() ? def : (bool) v; }
 double r4 (double x) { return std::round (x * 10000.0) / 10000.0; }
+double r6 (double x) { return std::round (x * 1000000.0) / 1000000.0; }
 
 var genesToVar (const km::Genome& g)
 {
@@ -109,7 +110,7 @@ var clipToVar (const Clip& c)
 {
     auto co = obj();
     set (co, "id", juce::String (c.id)); set (co, "name", juce::String (c.name));
-    set (co, "start", r4 (c.start)); set (co, "len", r4 (c.len)); set (co, "colour", c.colour); set (co, "mute", c.mute);
+    set (co, "start", r6 (c.start)); set (co, "len", r6 (c.len)); set (co, "colour", c.colour); set (co, "mute", c.mute);
     juce::Array<var> notes;   // kompakt: [t, len, pitch, vel]
     for (auto& n : c.notes) { juce::Array<var> a { r4 (n.t), r4 (n.len), n.pitch, r4 (n.vel) }; notes.add (a); }
     set (co, "notes", notes);
@@ -118,6 +119,11 @@ var clipToVar (const Clip& c)
         juce::Array<var> ctl;   // [t, num, val]
         for (auto& e : c.ctl) { juce::Array<var> a { r4 (e.t), e.num, r4 (e.val) }; ctl.add (a); }
         set (co, "ctl", ctl);
+    }
+    if (c.isAudio())
+    {
+        set (co, "file", juce::String (c.file)); set (co, "offset", r6 (c.offset)); set (co, "fileLen", r6 (c.fileLen));
+        set (co, "gain", r4 (c.gain)); set (co, "fadeIn", r4 (c.fadeIn)); set (co, "fadeOut", r4 (c.fadeOut));
     }
     return co;
 }
@@ -140,6 +146,13 @@ bool clipFromVar (const var& cv, Clip& out)
         for (auto& ev : *cs)
             if (auto* q = ev.getArray(); q && q->size() >= 3)
                 c.ctl.push_back ({ (double) (*q)[0], juce::jlimit (0, 129, (int) (*q)[1]), juce::jlimit (0.0f, 1.0f, (float) (double) (*q)[2]) });
+    c.file = str (cv, "file");
+    if (c.isAudio())
+    {
+        c.offset = std::max (0.0, num (cv, "offset", 0)); c.fileLen = std::max (0.0, num (cv, "fileLen", 0));
+        c.gain = juce::jlimit (0.0f, 8.0f, (float) num (cv, "gain", 1));
+        c.fadeIn = std::max (0.0, num (cv, "fadeIn", 0)); c.fadeOut = std::max (0.0, num (cv, "fadeOut", 0));
+    }
     out = std::move (c);
     return true;
 }

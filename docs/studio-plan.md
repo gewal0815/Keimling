@@ -35,7 +35,7 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
 | 1. Ansichten und Handhabung | **e-Knopf** an jeder Spur, jedem VST und jedem Insert (Spurkopf, Inspektor, Mixer), leuchtet, solange die Ansicht offen ist · Keimling öffnet als eigenes Fenster neben dem Arrangement · ein Dialog **+ Spur** mit Suche, Keimling steht oben · **Inspektor** (Instrument, Kanal, Inserts, Sends, MIDI) · Instrument einer Spur wechseln, ohne Clips zu verlieren · Spurhöhe, Spuren am Kopf umsortieren, Pegel im Spurkopf · Bildlaufleiste, Autoscroll | ✅ umgesetzt |
 | 1. Clips | mehrere auswählen (Rahmen, Umschalt, Strg+A), gemeinsam verschieben, kopieren, einfügen, wiederholen; beide Ränder ziehen; Schere, Kleber, Stumm; jeweils ein Undo-Schritt · Tastenbefehle nach Cubase-Vorbild (Knopf **?** zeigt alle) | ✅ umgesetzt |
 | 1. Automation | Automationsspuren unter jeder Spur für Kanal, Synth, Drums, Inserts, VST- und Keimling-Parameter; Punkte setzen, ziehen, frei zeichnen; **R** liest, **W** schreibt Reglerbewegungen beim Abspielen, auch aus den Fenstern von Keimling und VSTs | ✅ umgesetzt |
-| 2. Audio-Spuren | WAV/AIFF/FLAC importieren, vom Interface aufnehmen, Clips mit Wellenform, Fades, Lautstärke je Clip (Engine-Seite gemeinsam mit der Audio-Engine-Arbeit) | als Nächstes |
+| 2. Audio-Spuren | WAV/AIFF/FLAC importieren, vom Interface aufnehmen, Clips mit Wellenform, Fades, Lautstärke je Clip · Takes beim Aufnehmen im Cycle | ✅ umgesetzt |
 | 3. Mischen und Routing | Mixer auch unten andockbar, Gruppenspuren, Sidechain, frei wählbare FX-Kanäle, Spur einfrieren | geplant |
 | 4. Komposition | Tempo-Spur, Taktarten außer 4/4, Marker, Akkordspur, die Keimling und andere Spuren steuert, MIDI-Import und -Export | geplant |
 | 5. Ausgabe | Export einzelner Spuren (Stems), schneller als Echtzeit, FLAC | geplant |
@@ -48,6 +48,8 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
   Plugin laden) baut der Message-Thread als neuen `Graph` und setzt ihn mit `Engine::publish` in einem Schritt ein.
   Altes wird erst freigegeben, wenn der Audio-Thread es nicht mehr benutzt. Reglerwerte sind atomar.
 - **Mehrere Kerne**: `RtPool` verteilt die Spuren eines Blocks (nur in der App; im Plugin verteilt die DAW).
+- **Audio-Clips**: `AudioPool` lädt im Hintergrund die nächsten Sekunden jeder Datei in Stücken und entlädt den Rest,
+  importiert und schreibt Aufnahmen. Der Audio-Thread liest nur fertige Stücke (`AudioPlan` im Graph) und wartet nie.
 - **Audiogerät**: `AudioApp` (ASIO, CoreAudio, Eingänge, Latenz, Aussetzer), Fenster in `StandaloneApp`.
 - **Messen**: `-DKEIMLING_BUILD_BENCH=ON` baut `AudioBench [Block] [Sekunden] [Spuren] [Helfer]`.
 - **MIDI-Lernen**: jedes Ziel hat eine Adresse wie `t3.vol`, `t3.fx1.p2`, `t3.gene.f1c`, `master.vol`, `transport.play`.

@@ -59,6 +59,8 @@ public:
     int pluginLatency() const;                                       // Samples: langsamste Spur + Master
     std::function<juce::var()> audioStatus;                          // nur Standalone: Gerät, Puffer, Latenz
     std::function<void()> showAudioSettings;
+    std::function<int()> inputDelay;                                 // Samples Ein- + Ausgang: um so viel kommt eine Aufnahme zu spät
+    st::AudioPool& audioPool() { return pool; }
 
 private:
     void timerCallback() override;
@@ -86,6 +88,9 @@ private:
     void finishExport();
     void rebuildCcMap();
     void finishRecording();
+    void startRecorders();
+    void stopRecorders();
+    void importAudio (const juce::File&, const juce::String& title, bool deleteAfter, const juce::String& trackId, double start);
     void generateChords (const juce::var& a);
     void addDemoContent();
     juce::File projectDir() const;
@@ -94,6 +99,11 @@ private:
     st::Project proj = st::makeDefaultProject();
     std::vector<std::unique_ptr<st::TrackRT>> rts;
     st::Engine eng;
+    st::AudioPool pool { eng };
+    std::vector<std::shared_ptr<st::Recorder>> recorders;            // laufende Audio-Aufnahmen
+    bool recClosing = false; uint64_t recStamp = 0;
+    std::map<juce::String, std::unique_ptr<juce::TemporaryFile>> uploads;
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::MidiMessageCollector uiMidi;
     st::PluginHost host;
     std::atomic<int> ver { 1 };

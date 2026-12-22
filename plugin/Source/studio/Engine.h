@@ -1,5 +1,6 @@
 #pragma once
 #include "../Synth.h"
+#include "AudioClips.h"
 #include "Drums.h"
 #include "Fx.h"
 #include "ParamTap.h"
@@ -61,6 +62,9 @@ struct TrackRT : ChannelRT
     juce::AudioProcessor* proc() const { return plug ? (juce::AudioProcessor*) plug.get() : sub.get(); }
     juce::AudioBuffer<float> pbuf;
     std::shared_ptr<const EventList> events;            // Message-Thread; der Audio-Thread liest den Graph
+    std::shared_ptr<const AudioPlan> audio;             // Audio-Clips, ebenso
+    std::atomic<Recorder*> rec { nullptr };             // gehört StudioProcessor, bis die Aufnahme fertig ist
+    std::atomic<float> inPeak { 0 };                    // Eingangspegel, solange aufnahmebereit
     std::atomic<int> midiCh { 0 }, input { 0 };
     std::atomic<bool> arm { false }, monitor { false }, inStereo { true };
     void setPatch (const km::Genome&);                  // Message-Thread; gilt ab dem nächsten Block
@@ -73,6 +77,10 @@ struct TrackRT : ChannelRT
     juce::MidiBuffer midi;
     std::vector<float> oL, oR;
     Smooth mon;
+    // Audio-Clips: wo die Wiedergabe steht. Jeder Sprung (Start, Stopp, Cycle, Schnitt) wird in wenigen ms ausgeblendet
+    struct { const AudioSource* src = nullptr; juce::int64 frame = 0; float gain = 1; } voice;
+    float lastL = 0, lastR = 0, fixL = 0, fixR = 0;
+    std::vector<float> env, wetL, wetR;
     float costUs = 0;                                   // gemittelte Rechenzeit
     bool asleep = false;
     void prepare (double sr, int block);
@@ -92,10 +100,11 @@ struct Graph
         TrackRT* t = nullptr;
         std::vector<FxRT*> fx;
         std::shared_ptr<const EventList> events;
+        std::shared_ptr<const AudioPlan> audio;
         int src = -1;                // MIDI-Quelle (Index) oder -1
         bool isSource = false;
         bool canSleep = false;       // nur eingebaute Klänge und Effekte
-        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && src == o.src; }
+        bool operator== (const Node& o) const { return t == o.t && fx == o.fx && events == o.events && audio == o.audio && src == o.src; }
     };
     std::vector<Node> nodes;
     std::vector<FxRT*> fxA, fxB, fxM;
@@ -146,6 +155,8 @@ public:
     struct Retired { std::unique_ptr<const Graph> graph; uint64_t stamp = 0; };
     Retired publish (std::unique_ptr<const Graph>);
     bool released (uint64_t stamp) const { return (stamp & 1) == 0 || cycles.load() != stamp; }
+    uint64_t cycleStamp() const { return cycles.load(); }   // danach entfernte Daten: weg, sobald released (stamp)
+    std::atomic<bool> offline { false };                    // Host rendert offline: auf Audio-Dateien warten
     const Graph* graph() const { return owned.get(); }      // Message-Thread
     ChannelRT busA, busB, master;
     double sampleRate() const { return sr; }
@@ -179,6 +190,8 @@ private:
     struct Seg { double b0, b1; int s0, s1; };
     void processChunk (float* outL, float* outR, int n, const juce::MidiBuffer& midi, int midiOffset);
     void renderTrack (const Graph::Node&, float* L, float* R, int n);
+    void renderAudio (const Graph::Node&, float* L, float* R, int n);
+    bool clipsInBlock (const Graph::Node&) const;
     void renderNode (int idx);                              // Instrument, Inserts und Fader einer Spur (beliebiger Thread)
     void renderList (int* list, int num);
     void restartPool();
@@ -197,7 +210,7 @@ private:
     std::atomic<const Graph*> live { nullptr };
     std::atomic<uint64_t> cycles { 0 };                      // ungerade, solange process() läuft
     const Graph* cur = nullptr;                              // Audio-Thread: Graph dieses Blocks
-    struct { int n = 0; double bpm = 120; bool anySolo = false; int offset = 0; } job;
+    struct { int n = 0; double bpm = 120; bool anySolo = false, play = false; int offset = 0; Seg segs[2] {}; int nseg = 0; } job;
     std::array<int, maxTracks> order {};
     const float* const* liveIn = nullptr; int numLiveIn = 0;
     RtPool pool; int helpers = 0;

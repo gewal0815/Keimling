@@ -115,6 +115,7 @@ AudioApp::AudioApp (juce::PropertiesFile& s) : settings (s)
         proc->setStateInformation (data.getData(), (int) data.getSize());
 
     proc->showAudioSettings = [this] { showSettings(); };
+    proc->inputDelay = [this] { const auto i = info(); return i.latencyIn + i.latencyOut; };
     proc->audioStatus = [this]
     {
         const auto i = info();

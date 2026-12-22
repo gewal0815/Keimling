@@ -42,6 +42,11 @@ struct Clip
     bool mute = false;
     std::vector<Note> notes;
     std::vector<CtlEv> ctl;          // aufgenommene Controller, Pitchbend, Aftertouch
+    // Audio-Clip: Datei im Audio-Ordner (leer = MIDI-Clip); Zeiten der Datei in Sekunden
+    std::string file;
+    double offset = 0, fileLen = 0, fadeIn = 0, fadeOut = 0;
+    float gain = 1;
+    bool isAudio() const { return ! file.empty(); }
 };
 
 struct FxSlot
