@@ -2,6 +2,16 @@
 
 namespace st
 {
+namespace
+{
+struct Busy
+{
+    explicit Busy (std::atomic<int>& a) : n (a) { ++n; }
+    ~Busy() { --n; }
+    std::atomic<int>& n;
+};
+}
+
 struct PluginHost::Window : public juce::DocumentWindow
 {
     Window (juce::AudioProcessor& p, const juce::String& title, std::function<void()> onClose)
@@ -69,6 +79,7 @@ void PluginHost::scanStep()
 {
     if (! scanning) return;
     if (scanIndex >= scanners.size()) { scanning = false; progress = 1; current = {}; save(); return; }
+    const Busy loading (busy);
     auto& s = scanners[scanIndex];
     juce::String name;
     const bool more = s->scanNextFile (true, name);
@@ -111,6 +122,7 @@ juce::String PluginHost::descriptionXml (const juce::String& id) const
 
 std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::String& xml, double sr, int block, juce::String& error)
 {
+    const Busy loading (busy);
     auto x = juce::parseXML (xml);
     juce::PluginDescription d;
     if (! x || ! d.loadFromXml (*x)) { error = "Ungültige Plugin-Beschreibung"; return nullptr; }
@@ -140,6 +152,7 @@ juce::String PluginHost::stateOf (juce::AudioPluginInstance& p)
 void PluginHost::restoreState (juce::AudioPluginInstance& p, const juce::String& b64)
 {
     if (b64.isEmpty()) return;
+    const Busy loading (busy);
     juce::MemoryBlock mb;
     if (mb.fromBase64Encoding (b64)) p.setStateInformation (mb.getData(), (int) mb.getSize());
 }
@@ -148,6 +161,7 @@ void PluginHost::openEditor (juce::AudioProcessor* p, const juce::String& title)
 {
     if (! p) return;
     if (auto it = windows.find (p); it != windows.end()) { it->second->toFront (true); return; }
+    const Busy loading (busy);
     auto w = std::make_unique<Window> (*p, title, [this, p] { closeEditor (p); });
     // weitere Fenster versetzt öffnen, damit sie sich nicht verdecken
     const int k = (int) windows.size() % 6;

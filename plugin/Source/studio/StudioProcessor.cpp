@@ -122,7 +122,7 @@ std::unique_ptr<FxRT> makeFxRT (const FxSlot& s, PluginHost& host, juce::AudioPl
     {
         r->pluginXml = s.pluginXml;
         r->plug = host.create (s.pluginXml, sr, block, err);
-        if (r->plug) PluginHost::restoreState (*r->plug, s.pluginState.str());
+        if (r->plug) host.restoreState (*r->plug, s.pluginState.str());
         if (r->plug) r->plug->setPlayHead (head);       // Tempo und Position für Delays, LFOs, Sequenzer
     }
     else r->fx = createFx (s.kind);
@@ -208,7 +208,7 @@ void StudioProcessor::sync()
             if (t.inst == Inst::Plugin && ! px.empty())
             {
                 r->plug = host.create (px, sr, block, err);
-                if (r->plug) PluginHost::restoreState (*r->plug, t.pluginState.str());
+                if (r->plug) host.restoreState (*r->plug, t.pluginState.str());
                 if (r->plug) r->plug->setPlayHead (&eng.playHead);
                 else if (err.isEmpty()) err = "Plugin konnte nicht geladen werden: " + juce::String (t.pluginName);
             }
@@ -548,14 +548,14 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     {
         if (! had.count (proj.tracks[i].id)) continue;
         auto& t = proj.tracks[i]; auto& r = *rts[i];
-        if (r.plug) PluginHost::restoreState (*r.plug, t.pluginState.str());
+        if (r.plug) host.restoreState (*r.plug, t.pluginState.str());
         if (r.sub && ! t.keimState.empty())
         {
             juce::MemoryBlock mb;
             if (mb.fromBase64Encoding (t.keimState.str())) r.sub->setStateInformation (mb.getData(), (int) mb.getSize());
         }
         for (size_t k = 0; k < r.fx.size() && k < t.fx.size(); ++k)
-            if (r.fx[k]->plug) PluginHost::restoreState (*r.fx[k]->plug, t.fx[k].pluginState.str());
+            if (r.fx[k]->plug) host.restoreState (*r.fx[k]->plug, t.fx[k].pluginState.str());
     }
     return true;
 }

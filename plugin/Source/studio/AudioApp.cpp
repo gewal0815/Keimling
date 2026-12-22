@@ -1,10 +1,12 @@
 #include "AudioApp.h"
+#include "RtPool.h"
 
 namespace
 {
 juce::String U (const char* s) { return juce::String::fromUTF8 (s); }
 constexpr int kMaxInputs = 64;
-constexpr const char* kSetupVersion = "2";      // ab 2: ASIO mit kleinem Puffer als Vorgabe
+constexpr const char* kSetupVersion = "3";      // ab 2: ASIO mit kleinem Puffer als Vorgabe; ab 3: Puffer auch unter 64, wenn der Treiber sonst über 5 ms bleibt
+constexpr double kGoalMs = 5.0;
 
 // ---------------- Fenster „Audio und MIDI“ ----------------
 class AudioPanel : public juce::Component, private juce::Timer
@@ -18,8 +20,18 @@ public:
         for (auto* l : { &title, &latency, &load, &hint }) addAndMakeVisible (*l);
         hint.setColour (juce::Label::textColourId, juce::Colour (0xffe0b050));
         hint.setMinimumHorizontalScale (1.0f);
-        for (auto* b : { &fast, &reset }) addAndMakeVisible (*b);
+        for (auto* b : { &fast, &driver, &reset }) addAndMakeVisible (*b);
         fast.onClick = [this] { message = app.chooseLowLatency(); timerCallback(); };
+        driver.onClick = [this]
+        {
+            // Das Fenster des Treibers blockiert oft: solange keine Klicks in unsere Fenster lassen
+            juce::Component shield;
+            shield.setOpaque (true);
+            shield.addToDesktop (0);
+            shield.enterModalState();
+            app.openDriverPanel();
+            message.clear(); timerCallback();
+        };
         reset.onClick = [this] { app.resetDropouts(); timerCallback(); };
         view.setViewedComponent (&selector, false);
         view.setScrollBarsShown (true, false);
@@ -35,10 +47,11 @@ public:
         title.setBounds (r.removeFromTop (24));
         latency.setBounds (r.removeFromTop (32));
         load.setBounds (r.removeFromTop (22));
-        hint.setBounds (r.removeFromTop (40));
+        hint.setBounds (r.removeFromTop (62));
         auto row = r.removeFromTop (30);
-        fast.setBounds (row.removeFromLeft (260)); row.removeFromLeft (8);
-        reset.setBounds (row.removeFromLeft (200));
+        fast.setBounds (row.removeFromLeft (220)); row.removeFromLeft (8);
+        if (driver.isVisible()) { driver.setBounds (row.removeFromLeft (180)); row.removeFromLeft (8); }
+        reset.setBounds (row.removeFromLeft (180));
         r.removeFromTop (10);
         view.setBounds (r);
         selector.setSize (view.getMaximumVisibleWidth(), std::max (selector.getHeight(), 100));
@@ -60,26 +73,19 @@ private:
             const int total = i.latencyIn + i.latencyOut;
             latency.setText (i.latencyIn > 0 ? U ("Latenz ") + ms (total) + U ("  (Eingang ") + ms (i.latencyIn) + U (", Ausgang ") + ms (i.latencyOut) + ")"
                                              : U ("Latenz Ausgang ") + ms (i.latencyOut), juce::dontSendNotification);
-            latency.setColour (juce::Label::textColourId, juce::Colour (i.ms (total) < 5.0 ? 0xff7ccf8a : 0xffe0b050));
+            latency.setColour (juce::Label::textColourId, juce::Colour (i.ms (total) < kGoalMs ? 0xff7ccf8a : 0xffe0b050));
         }
         auto& p = app.processor();
-        const int drops = app.dropouts(), plug = p.pluginLatency();
+        const int drops = app.dropouts(), loading = app.dropoutsWhileLoading(), plug = p.pluginLatency();
+        if (driver.isVisible() != i.panel) { driver.setVisible (i.panel); resized(); }
         load.setText (U ("Auslastung ") + juce::String (juce::roundToInt (p.perf.load.load() * 100)) + U (" %  ·  Aussetzer ") + juce::String (drops)
+                          + (loading > 0 ? U (" (davon ") + juce::String (loading) + U (" beim Laden)") : juce::String())
                           + (plug > 0 ? U ("  ·  zusätzlich durch Plugins ") + ms (plug) : juce::String()), juce::dontSendNotification);
-        juce::String h = message;
-        if (h.isEmpty())
-        {
-           #if JUCE_WINDOWS
-            if (i.type != "ASIO") h = U ("Für unter 5 ms brauchst du den ASIO-Treiber deines Audiogeräts. Ist er installiert, klick auf „Niedrigste Latenz einstellen“.");
-            else
-           #endif
-            if (drops > 3) h = U ("Es gab Aussetzer. Stell den Puffer eine Stufe größer, dann knackst es nicht mehr.");
-        }
-        hint.setText (h, juce::dontSendNotification);
+        hint.setText (message.isNotEmpty() ? message : app.advice(), juce::dontSendNotification);
     }
     AudioApp& app;
     juce::Label title, latency, load, hint;
-    juce::TextButton fast { U ("Niedrigste Latenz einstellen") }, reset { U ("Aussetzer zurücksetzen") };
+    juce::TextButton fast { U ("Niedrigste Latenz einstellen") }, driver { U ("Treiber-Einstellungen …") }, reset { U ("Aussetzer zurücksetzen") };
     juce::AudioDeviceSelectorComponent selector;
     juce::Viewport view;
     juce::String message;
@@ -93,9 +99,15 @@ AudioApp::AudioApp (juce::PropertiesFile& s) : settings (s)
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
 
     // 1) Gerät öffnen
-    const bool current = settings.getValue ("audioSetupVersion") == kSetupVersion;
+    st::prepareAudioBoost();
+    const auto version = settings.getValue ("audioSetupVersion");
     auto saved = settings.getXmlValue ("audioSetup");
-    if (current && saved) dm.initialise (kMaxInputs, 2, saved.get(), true);
+    if (saved && (version == kSetupVersion || version == "2"))
+    {
+        dm.initialise (kMaxInputs, 2, saved.get(), true);
+        // Einmalig: Einstellungen der Vorversion, die über 5 ms liegen, neu abstimmen. Das gewählte Gerät bleibt.
+        if (version == "2" && dm.getCurrentAudioDevice() != nullptr) { if (tooSlow (info())) tune(); settings.setValue ("audioSetupVersion", kSetupVersion); }
+    }
     else
     {
         // Erster Start (oder Einstellungen aus der Zeit vor ASIO): schnellstes Gerät suchen
@@ -124,7 +136,8 @@ AudioApp::AudioApp (juce::PropertiesFile& s) : settings (s)
         o->setProperty ("ms", std::round (i.ms (i.latencyIn + i.latencyOut) * 10) / 10);
         o->setProperty ("out", std::round (i.ms (i.latencyOut) * 10) / 10);
         o->setProperty ("cpu", juce::roundToInt (proc->perf.load.load() * 100));
-        o->setProperty ("drop", dropouts());
+        o->setProperty ("drop", dropouts()); o->setProperty ("dropLoad", dropoutsWhileLoading());
+        o->setProperty ("slow", tooSlow (i)); o->setProperty ("tip", advice());
         juce::Array<juce::var> in; for (auto& n : i.inputs) in.add (n);
         o->setProperty ("in", in);
         return juce::var (o);
@@ -208,17 +221,83 @@ juce::String AudioApp::tryType (const juce::String& type)
         err = dm.setAudioDeviceSetup (s, true);
         auto* d = dm.getCurrentAudioDevice();
         if (err.isNotEmpty() || d == nullptr) { if (err.isEmpty()) err = U ("Gerät lässt sich nicht öffnen: ") + n; continue; }
-        const int want = bestBuffer (d->getAvailableBufferSizes(), d->getCurrentBufferSizeSamples());
-        if (want != d->getCurrentBufferSizeSamples())
-        {
-            const int before = d->getCurrentBufferSizeSamples();
-            dm.getAudioDeviceSetup (s); s.bufferSize = want;
-            if (dm.setAudioDeviceSetup (s, true).isNotEmpty() || dm.getCurrentAudioDevice() == nullptr)
-            { s.bufferSize = before; err = dm.setAudioDeviceSetup (s, true); }
-        }
+        tune();
         if (dm.getCurrentAudioDevice() != nullptr) return {};
     }
     return err;
+}
+
+bool AudioApp::tooSlow (const Info& i) { return i.buffer > 0 && i.ms (i.latencyIn + i.latencyOut) >= kGoalMs; }
+
+bool AudioApp::setBuffer (int size)
+{
+    auto* d = dm.getCurrentAudioDevice();
+    const int before = d ? d->getCurrentBufferSizeSamples() : 0;
+    // Zweiter Versuch: hat sich die Vorgabe des Treibers seit dem letzten Öffnen geändert, nimmt JUCE beim ersten Mal diese statt unserer
+    for (int k = 0; k < 2; ++k)
+    {
+        d = dm.getCurrentAudioDevice();
+        if (d != nullptr && d->getCurrentBufferSizeSamples() == size) return true;
+        juce::AudioDeviceManager::AudioDeviceSetup s;
+        dm.getAudioDeviceSetup (s); s.bufferSize = size;
+        if (dm.setAudioDeviceSetup (s, true).isNotEmpty() || dm.getCurrentAudioDevice() == nullptr)
+        {
+            s.bufferSize = before;
+            dm.setAudioDeviceSetup (s, true);
+            return false;
+        }
+    }
+    d = dm.getCurrentAudioDevice();
+    return d != nullptr && d->getCurrentBufferSizeSamples() == size;
+}
+
+void AudioApp::tune()
+{
+    auto* d = dm.getCurrentAudioDevice();
+    if (d == nullptr) return;
+    tuned = true;
+    const auto sizes = d->getAvailableBufferSizes();
+    const int start = bestBuffer (sizes, d->getCurrentBufferSizeSamples());
+    if (! setBuffer (start) || ! tooSlow (info())) return;
+    // Manche Treiber rechnen viel eigene Reserve dazu: dann bis 32 Samples hinunter, aber nur, wenn das unter 5 ms führt
+    for (int i = sizes.size(); --i >= 0;)
+        if (sizes[i] < start && sizes[i] >= 32 && setBuffer (sizes[i]) && ! tooSlow (info())) return;
+    setBuffer (start);
+}
+
+void AudioApp::openDriverPanel()
+{
+    auto* d = dm.getCurrentAudioDevice();
+    if (d == nullptr || ! d->hasControlPanel() || ! d->showControlPanel()) return;      // false: der Treiber meldet Änderungen selbst
+    // Neu öffnen mit dem, was jetzt im Treiber steht, nicht mit unserem alten Puffer
+    juce::AudioDeviceManager::AudioDeviceSetup s;
+    dm.getAudioDeviceSetup (s);
+    const auto before = s;
+    s.bufferSize = 0; s.sampleRate = 0;
+    dm.closeAudioDevice();
+    if (dm.setAudioDeviceSetup (s, true).isNotEmpty()) dm.setAudioDeviceSetup (before, true);
+}
+
+juce::String AudioApp::advice()
+{
+    const auto i = info();
+    if (i.device.isEmpty()) return {};
+    if (tooSlow (i))
+    {
+       #if JUCE_WINDOWS
+        if (i.type != "ASIO") return U ("Für unter 5 ms brauchst du den ASIO-Treiber deines Audiogeräts. Ist er installiert, klick auf „Niedrigste Latenz einstellen“.");
+       #endif
+        if (i.type == "ASIO" && deviceScore (i.device) == 0)
+            return i.device + U (" ist nicht der Treiber eines Audiogeräts, sondern ein Umweg über Windows. Wähle unten den ASIO-Treiber vom Hersteller deines Geräts.");
+        if (i.smaller && ! tuned) return U ("Klick auf „Niedrigste Latenz einstellen“, dann nimmt Keimling einen kleineren Puffer.");
+        if (i.panel && i.buffer > 64)
+            return U ("Dein Treiber gibt ") + juce::String (i.buffer) + U (" Samples vor, das lässt sich nur in seinem eigenen Fenster ändern. Klick auf „Treiber-Einstellungen“, stell den Puffer auf 64 oder 32 Samples und, falls vorhanden, den Modus auf „Low Latency“.");
+        if (i.panel)
+            return U ("Der Puffer ist schon klein, der Treiber rechnet aber eigene Reserve dazu. Klick auf „Treiber-Einstellungen“ und stell den Modus auf „Low Latency“ oder die Reserve (Safe Mode, USB-Puffer) kleiner.");
+    }
+    const int all = dropouts(), loading = dropoutsWhileLoading();
+    if (all - loading > 3) return U ("Es gab Aussetzer bei laufendem Ton. Hören sie nicht auf, stell den Puffer eine Stufe größer.");
+    return {};
 }
 
 juce::String AudioApp::chooseLowLatency()
@@ -249,34 +328,41 @@ AudioApp::Info AudioApp::info()
         for (int k = 0; k <= act.getHighestBit(); ++k) if (act[k]) i.inputs.add (k < names.size() ? names[k] : juce::String (k + 1));
         i.latencyIn = i.inputs.isEmpty() ? 0 : d->getInputLatencyInSamples();
         i.latencyOut = d->getOutputLatencyInSamples();
-        i.xruns = std::max (0, d->getXRunCount());
+        i.panel = d->hasControlPanel();
+        for (int s : d->getAvailableBufferSizes()) i.smaller |= s >= 32 && s < i.buffer;
     }
     return i;
 }
 
-int AudioApp::dropouts()
-{
-    auto* d = dm.getCurrentAudioDevice();
-    const int x = d ? std::max (0, d->getXRunCount()) : 0, late = proc->perf.late.load();
-    if (x < xrunBase) xrunBase = 0;              // Gerät neu geöffnet: Zähler beginnt von vorn
-    if (late < lateBase) lateBase = 0;
-    return std::max (x - xrunBase, late - lateBase);
-}
-
-void AudioApp::resetDropouts()
-{
-    auto* d = dm.getCurrentAudioDevice();
-    xrunBase = d ? std::max (0, d->getXRunCount()) : 0; lateBase = proc->perf.late.load();
-}
+int AudioApp::dropouts() { return drops[0].count() + drops[1].count(); }
+int AudioApp::dropoutsWhileLoading() { return drops[1].count(); }
+void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); } }
 
 void AudioApp::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n, const juce::AudioIODeviceCallbackContext& c)
 {
+    if (firstBlock) { firstBlock = false; st::boostAudioThread(); }     // nicht jeder Treiber gibt seinem Thread Audio-Priorität
+    const int late = proc->perf.late.load();
     proc->engine().setLiveInput (in, numIn);
     player.audioDeviceIOCallbackWithContext (nullptr, 0, out, numOut, n, c);
+
+    // Aussetzer zählen. In der ersten Sekunde nach dem Öffnen melden Treiber Anlauf-Störungen, die niemand hört.
+    // Beim Laden eines Plugins getrennt zählen: das verrät, ob der Puffer zu klein ist oder ein Plugin stört.
+    const int x = device->getXRunCount();
+    const int byDriver = std::max (0, x - lastXruns), own = std::max (0, proc->perf.late.load() - late);
+    lastXruns = x;
+    if (proc->pluginHost().busy.load() > 0) loadHold = rate / 2; else loadHold = std::max (0, loadHold - n);
+    if (settle > 0) { settle -= n; return; }
+    if (byDriver > 0 || own > 0)
+    {
+        auto& d = drops[loadHold > 0 ? 1 : 0];
+        d.driver.fetch_add (byDriver); d.late.fetch_add (own);
+    }
 }
 
 void AudioApp::audioDeviceAboutToStart (juce::AudioIODevice* d)
 {
+    device = d; rate = juce::roundToInt (d->getCurrentSampleRate());
+    lastXruns = d->getXRunCount(); settle = rate; firstBlock = true;
     proc->engine().setWorkgroup (d->getWorkgroup());
     player.audioDeviceAboutToStart (d);
 }

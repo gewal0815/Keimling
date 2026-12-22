@@ -98,8 +98,10 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 - In der App sind MIDI-Eingänge automatisch an; abschalten unter **Audio und MIDI** (oben rechts).
 
 **Audiogerät (nur in der App)**
-- Oben rechts stehen Treiber, Latenz, CPU und Aussetzer. Ein Klick öffnet **Audio und MIDI**.
+- Oben stehen Treiber, Puffer, Latenz (Ein- und Ausgang zusammen), CPU und Aussetzer. Ab 5 ms wird die Anzeige gelb, der Hinweis beim Darüberfahren sagt, was hilft. Ein Klick öffnet **Audio und MIDI**.
 - Unter Windows nutzt Keimling **ASIO** mit Ein- und Ausgängen. Beim ersten Start sucht es den ASIO-Treiber deines Audiogeräts und stellt 64 Samples ein. **Niedrigste Latenz einstellen** macht das jederzeit neu. macOS nutzt CoreAudio.
+- Viele Treiber (z. B. Steinberg UR) geben den Puffer selbst vor. Dann im Fenster **Audio und MIDI** auf **Treiber-Einstellungen …** klicken, 64 oder 32 Samples und den Modus „Low Latency“ wählen. Keimling übernimmt das sofort.
+- Aussetzer beim Laden oder Öffnen eines Plugins werden getrennt gezählt. Nur die übrigen sprechen für einen zu kleinen Puffer.
 - Knackst es, den Puffer eine Stufe größer stellen (128 statt 64).
 - **+ Audio** legt eine Spur mit einem Eingang des Audiogeräts an. **Mithören** schickt ihn live durch Inserts, Sends und Mixer.
 
