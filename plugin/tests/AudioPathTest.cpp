@@ -2,6 +2,7 @@
 // kein Speicher im Audio-Thread, Metronom bei kleinem Puffer, Audio-Eingang, Undo mit großen
 // Plugin-Zuständen, Geräteauswahl (mit nachgebautem ASIO-Gerät).
 #include "studio/AudioApp.h"
+#include "studio/RtPool.h"
 #include "PluginProcessor.h"
 #include <cstdio>
 #include <cstdlib>
@@ -196,6 +197,25 @@ int main (int argc, char** argv)
         CHECK (audioAllocs.load() == first, "Audio-Thread fordert keinen Speicher an");
     }
 
+    // ---------- Rechnen und Unterbrochenwerden sind zu unterscheiden (Ursache von Aussetzern) ----------
+    {
+        auto rate = [] (bool sleep)
+        {
+            double best = sleep ? 1e30 : 0;                 // der beste von fünf Versuchen: Testrechner werden selbst unterbrochen
+            for (int k = 0; k < 5; ++k)
+            {
+                const double w = st::threadWork(), t = juce::Time::getMillisecondCounterHiRes();
+                if (sleep) juce::Thread::sleep (10); else while (juce::Time::getMillisecondCounterHiRes() - t < 10) {}
+                const double r = (st::threadWork() - w) / (juce::Time::getMillisecondCounterHiRes() - t);
+                best = sleep ? std::min (best, r) : std::max (best, r);
+            }
+            return best;
+        };
+        const double busy = rate (false), idle = rate (true);
+        std::printf ("   Rechenzeit je ms: beschaeftigt %.0f, wartend %.0f\n", busy, idle);
+        CHECK (busy > 0 && idle < busy * 0.3, "Unterbrechungen sind an der Rechenzeit zu erkennen");
+    }
+
     // ---------- mehrere Kerne: exakt gleiches Ergebnis ----------
     {
         int spread = 0;
@@ -350,6 +370,7 @@ int main (int argc, char** argv)
                 dev->xruns += 5; blocks (48000 / 64 + 1);
                 const int startUp = app.dropouts();
                 dev->xruns += 2; blocks (1);
+                CHECK (app.causes().driver >= 1 && app.causes().longestMs > 0, "Ursache: nur vom Treiber gemeldet");
                 const int steady = app.dropouts() - app.dropoutsWhileLoading();
                 ++p.pluginHost().busy; dev->xruns += 7; blocks (1); --p.pluginHost().busy;
                 CHECK (startUp == 0 && steady >= 2 && app.dropoutsWhileLoading() >= 7, "Aussetzer: Anlauf nicht, Laden getrennt gezaehlt");

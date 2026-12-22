@@ -56,7 +56,7 @@ public:
     juce::AudioProcessorValueTreeState params;
 
     // ---- Leistung ----
-    struct Perf { std::atomic<float> load { 0 }, peak { 0 }; std::atomic<int> late { 0 }; };   // 1.0 = ganzer Block verbraucht
+    struct Perf { std::atomic<float> load { 0 }; };   // 1.0 = ganzer Block verbraucht
     Perf perf;
     int pluginLatency() const;                                       // Samples: langsamste Spur + Master
     std::function<juce::var()> audioStatus;                          // nur Standalone: Gerät, Puffer, Latenz

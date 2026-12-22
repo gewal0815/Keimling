@@ -28,6 +28,9 @@ public:
     Info info();
     int dropouts();                       // vom Treiber gemeldete oder zu späte Blöcke seit dem letzten Zurücksetzen
     int dropoutsWhileLoading();           // davon, während ein Plugin geladen oder geöffnet wurde
+    // Woher die Aussetzer bei laufendem Ton kommen: eigene Rechenzeit, vom System unterbrochen, nur vom Treiber gemeldet
+    struct Causes { int computing = 0, interrupted = 0, driver = 0; float longestMs = 0; };
+    Causes causes() const;
     void resetDropouts();
     void openDriverPanel();               // eigenes Fenster des Treibers (Puffer, Modus); danach mit den neuen Werten öffnen
     juce::String advice();                // was der Benutzer für weniger Latenz oder Aussetzer tun kann, sonst leer
@@ -56,11 +59,13 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> dialog;
     bool tuned = false;
 
-    struct Drops { std::atomic<int> driver { 0 }, late { 0 }; int count() const { return std::max (driver.load(), late.load()); } };
+    struct Drops { std::atomic<int> driver { 0 }, late { 0 }, interrupted { 0 }; int count() const { return std::max (driver.load(), late.load()); } };
     Drops drops[2];                       // [0] bei laufendem Ton, [1] beim Laden von Plugins
     // nur im Audio-Callback (und davor in audioDeviceAboutToStart)
     juce::AudioIODevice* device = nullptr;
     int rate = 48000, lastXruns = 0, settle = 0, loadHold = 0;
     bool firstBlock = true;
+    double workPerSec = 0;                // Einheiten von st::threadWork() je Sekunde
+    std::atomic<float> longest { 0 };     // Sekunden
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioApp)
 };

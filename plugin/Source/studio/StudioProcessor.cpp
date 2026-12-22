@@ -74,7 +74,7 @@ void StudioProcessor::prepareToPlay (double sr, int block)
     eng.prepare (sr, block);
     pool.setRate (sr);
     for (auto& r : rts) r->prepare (sr, eng.blockSize());
-    perf.load.store (0); perf.peak.store (0); perf.late.store (0);
+    perf.load.store (0);
     for (auto* c : { &eng.busA, &eng.busB, &eng.master }) for (auto& f : c->fx) f->prepare (sr, eng.blockSize());
 }
 
@@ -94,8 +94,6 @@ void StudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     const double budget = buffer.getNumSamples() / std::max (1.0, getSampleRate());
     const auto used = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) / std::max (1e-6, budget));
     perf.load.store (perf.load.load() + (used - perf.load.load()) * 0.05f);
-    if (used > perf.peak.load()) perf.peak.store (used);
-    if (used > 1.0f) perf.late.fetch_add (1);
 }
 
 int StudioProcessor::pluginLatency() const
