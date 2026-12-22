@@ -78,15 +78,17 @@ inline Verdict judge(const PlaySnapshot& s, bool fullDensity = false, const Play
         kinds.insert({now.rootPc, now.typeIndex});
         if (!now.notes.empty() && !next.notes.empty())
             move += double(voiceLeadingCost(now.notes, next.notes)) / double(now.notes.size() + next.notes.size());
-        lead += now.degree == next.degree ? 0.8 : std::min(1.0, detail::degreeWeight(now.degree, next.degree, 0.5));
+        // A step without function weighs more than a good one. The seam counts like any other step.
+        const double pull = now.degree == next.degree ? 0.8 : detail::degreeWeight(now.degree, next.degree, 0.5, steps[2] == 3);
+        lead += pull < 0.65 ? pull - 0.9 : std::min(1.0, 0.4 + 0.5 * pull);
         clear += low[i] > high[i] ? 1.0 : 0.0;
     }
     const double n = double(chords.size());
     v.flow = std::clamp(1.0 - (move / n - 1.0) / 4.0, 0.0, 1.0);          // one semitone per voice and less is ideal
     v.variety = std::clamp(double(kinds.size()) / std::min(6.0, std::max(2.0, n * 0.6)), 0.0, 1.0);
-    v.tension = lead / n;
+    v.tension = std::clamp(lead / n, 0.0, 1.0);
     v.room = clear / n;
-    if (v.ok()) v.score = 100.0 * (0.35 * v.flow + 0.2 * v.variety + 0.25 * v.tension + 0.2 * v.room);
+    if (v.ok()) v.score = 100.0 * (0.2 * v.flow + 0.15 * v.variety + 0.5 * v.tension + 0.15 * v.room);
     return v;
 }
 
@@ -119,8 +121,8 @@ inline std::vector<int> chordLine(const Seed& seed) {
     return out;
 }
 
-// A new variation: several throws, the best one that differs from the chords now.
-inline Seed vary(const Seed& from, uint64_t dice, int throws = 8) {
+// A new variation: many throws, the best one that differs from the chords now.
+inline Seed vary(const Seed& from, uint64_t dice, int throws = 24) {
     Rng rng(dice);
     const auto now = chordLine(from);
     Seed best = from;
@@ -129,11 +131,12 @@ inline Seed vary(const Seed& from, uint64_t dice, int throws = 8) {
         Seed s = from;
         s.randomSeed = rng.next();
         s.stableChords = s.phrased = true;
+        s.composed.clear();
         double score = judge(s).score;
         const auto line = chordLine(s);
         size_t same = 0;
         for (size_t k = 0; k < std::min(line.size(), now.size()); ++k) same += line[k] == now[k];
-        score -= 40.0 * double(same) / double(std::max<size_t>(1, line.size()));
+        score -= 30.0 * double(same) / double(std::max<size_t>(1, line.size())) + (line == now ? 1000.0 : 0.0);
         if (i == 0 || score > bestScore) { bestScore = score; best = s; }
     }
     return best;

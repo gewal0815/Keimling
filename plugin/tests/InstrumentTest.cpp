@@ -9,6 +9,7 @@
 
 juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
 static int fails = 0;
+int aiTests();   // AiTest.cpp
 #define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER (Zeile %d): %s\n", __LINE__, msg); ++fails; } else std::printf ("ok: %s\n", msg); } while (0)
 
 using juce::var;
@@ -68,9 +69,10 @@ static int balance (const Result& r)    // Note-Ons minus Note-Offs
     int n = 0; for (auto& m : r.midi) n += m.isNoteOn() ? 1 : m.isNoteOff() ? -1 : 0; return n;
 }
 
-int main()
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && juce::String (argv[1]) == "ki") return aiTests() ? 1 : 0;   // only the language model part
     auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };
     auto host = [] (KeimlingProcessor& p, const char* id, float v01) { p.params.getParameter (id)->setValueNotifyingHost (v01); };
 
@@ -489,6 +491,9 @@ int main()
         const auto st = q.command ("h.scatter", {});
         CHECK (st["layers"][0].toString().startsWith ("ast:") && st["layers"][0] != st["layers"][1], "Ebenen verteilen: jede auf ihren Ast");
     }
+
+    // ---------- Vorschläge der KI ----------
+    fails += aiTests();
 
     // ---------- Rechenzeit ----------
     {

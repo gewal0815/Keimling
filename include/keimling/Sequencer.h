@@ -104,6 +104,7 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     as.progression = seed.progression;
     as.fixed = seed.fixedChords;
     as.stable = seed.stableChords;
+    as.composed = seed.composed;
     as.phrased = seed.stableChords && seed.phrased;
     const double density = double(std::clamp(st.density + densityOffset, 0.0f, 1.0f));
     if (as.stable) as.density = density;

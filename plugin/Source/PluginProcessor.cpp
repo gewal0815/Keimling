@@ -450,6 +450,7 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 // Message thread: slots, parameters, live data
 // ===========================================================================
 void KeimlingProcessor::timerCallback() {
+    takeAi();
     if (int loops = pendingLoops_.exchange(0); loops > 0 && !isNonRealtime() && !trackMode()) mutateOnLoop(loops);
     if (const int slot = activeSlot(); slot != soundSlot_) switchSlot(slot);
     if (pullSoundGenes()) {
@@ -823,6 +824,7 @@ void KeimlingProcessor::setStateInformation(const void* data, int size) {
     juce::MemoryInputStream in(data, size_t(size), false);
     auto v = juce::JSON::parse(in.readString());
     if (!v.isObject()) return;
+    ++editCount_;  // an answer for the old state does not fit any more
 
     boundSlot_.store(-1);  // genes come from the slots until everything is loaded
     if (auto xml = juce::parseXML(v["params"].toString()); xml && xml->hasTagName(params.state.getType()))

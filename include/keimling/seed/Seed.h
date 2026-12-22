@@ -72,6 +72,7 @@ struct Seed {
     bool stableChords = true;
     // See ArrangerSettings::phrased. Files without it keep their chords until the next new variation.
     bool phrased = true;
+    std::vector<FixedChord> composed;     // a written progression, see ArrangerSettings::composed
     // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
     std::array<std::string, 3> layerSounds;
     int64_t createdAt = 0;            // unix seconds
@@ -169,6 +170,14 @@ inline void sanitise(Seed& s) {
     }
     std::sort(f.begin(), f.end(), [](const FixedChord& a, const FixedChord& b) { return a.bar * 2 + a.half < b.bar * 2 + b.half; });
     s.fixedChords = std::move(f);
+    // A written progression has one chord per bar without gaps.
+    if (int(s.composed.size()) > kMaxBars) s.composed.resize(size_t(kMaxBars));
+    for (size_t i = 0; i < s.composed.size(); ++i) {
+        auto& c = s.composed[i];
+        c.bar = int(i);
+        c.half = 0;
+        if (c.degree < 0 || c.degree > 6 || c.typeIndex < 0 || c.typeIndex >= int(chordTypes().size())) { s.composed.clear(); break; }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -217,16 +226,20 @@ inline json::Value toJson(const Seed& s) {
     o["progression"] = progressions()[size_t(std::clamp(s.progression, 0, int(progressions().size()) - 1))].id;
     o["stableChords"] = s.stableChords;
     o["phrased"] = s.phrased;
-    auto fixed = json::Value::array();
-    for (const auto& c : s.fixedChords) {
-        auto j = json::Value::object();
-        j["bar"] = c.bar;
-        j["half"] = c.half;
-        j["degree"] = c.degree;
-        j["type"] = chordTypes()[size_t(c.typeIndex)].suffix;  // by name: the table may grow
-        fixed.push(std::move(j));
-    }
-    o["fixedChords"] = std::move(fixed);
+    auto chords = [](const std::vector<FixedChord>& list) {
+        auto out = json::Value::array();
+        for (const auto& c : list) {
+            auto j = json::Value::object();
+            j["bar"] = c.bar;
+            j["half"] = c.half;
+            j["degree"] = c.degree;
+            j["type"] = chordTypes()[size_t(std::clamp(c.typeIndex, 0, int(chordTypes().size()) - 1))].suffix;
+            out.push(std::move(j));
+        }
+        return out;
+    };
+    o["fixedChords"] = chords(s.fixedChords);
+    if (!s.composed.empty()) o["composedChords"] = chords(s.composed);
     auto ls = json::Value::array();
     for (const auto& n : s.layerSounds) ls.push(n);
     o["layerSounds"] = std::move(ls);
@@ -288,7 +301,9 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
     s.phrased = false;
     readB(o, "phrased", s.phrased);
     if (auto* p = o.find("progression"); p && p->isString()) s.progression = progressionIndex(p->asString());
-    if (auto* arr = o.find("fixedChords"); arr && arr->isArray())
+    auto readChords = [&o](const char* key, std::vector<FixedChord>& out) {
+        auto* arr = o.find(key);
+        if (!arr || !arr->isArray()) return;
         for (const auto& j : arr->items()) {
             if (!j.isObject()) continue;
             FixedChord c;
@@ -299,8 +314,11 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
             readS(j, "type", type);
             c.typeIndex = -1;  // unknown type: dropped by sanitise()
             for (size_t t = 0; t < chordTypes().size(); ++t) if (type == chordTypes()[t].suffix) c.typeIndex = int(t);
-            s.fixedChords.push_back(c);
+            out.push_back(c);
         }
+    };
+    readChords("fixedChords", s.fixedChords);
+    readChords("composedChords", s.composed);
     if (auto* arr = o.find("layerSounds"); arr && arr->isArray()) {
         size_t i = 0;
         for (const auto& n : arr->items()) {

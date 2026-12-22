@@ -182,6 +182,9 @@ struct ArrangerSettings {
     // 0..1: how full it is. 1 = bass, pad and arpeggio in every bar. Below 0 the
     // presence genes roll the dice for each bar, as seeds of version 1 expect.
     double density = -1.0;
+    // A written progression, one chord per bar from bar 0 on, repeated over the loop.
+    // Comes before `progression`; chosen chords (`fixed`) still win.
+    std::vector<FixedChord> composed;
 };
 
 namespace detail {
@@ -196,7 +199,18 @@ inline int geneIndex(float g, int count) {
 
 // Functional-harmony transitions between scale degrees (0 = I ... 6 = vii).
 // weights[from][to]
-inline double degreeWeight(int from, int to, double tension) {
+// Minor keys get their own table: there VI and VII pull towards i, not V.
+inline double degreeWeight(int from, int to, double tension, bool minor = false) {
+    static const double m[7][7] = {
+        // i    ii   III  iv   v    VI   VII
+        {0.2, 0.2, 1.0, 1.3, 0.9, 1.5, 1.4},  // i
+        {0.6, 0.1, 0.2, 0.2, 1.4, 0.2, 0.4},  // ii
+        {0.5, 0.2, 0.1, 0.9, 0.4, 1.4, 1.3},  // III
+        {1.2, 0.2, 0.4, 0.1, 1.1, 0.5, 1.3},  // iv
+        {1.7, 0.1, 0.3, 0.6, 0.1, 1.1, 0.3},  // v
+        {0.8, 0.2, 1.2, 1.0, 0.8, 0.1, 1.6},  // VI
+        {1.6, 0.1, 1.3, 0.4, 0.5, 1.0, 0.1},  // VII
+    };
     static const double w[7][7] = {
         // I    ii   iii  IV   V    vi   vii
         {0.2, 1.0, 0.6, 1.4, 1.4, 1.2, 0.3},  // I
@@ -207,7 +221,7 @@ inline double degreeWeight(int from, int to, double tension) {
         {0.6, 1.2, 0.5, 1.3, 0.9, 0.1, 0.3},  // vi
         {1.6, 0.2, 0.7, 0.2, 0.4, 0.5, 0.1},  // vii
     };
-    double x = w[from][to];
+    double x = minor ? m[from][to] : w[from][to];
     // Tension pushes towards V and vii, away from I.
     if (to == 4 || to == 6) x *= 0.6 + tension * 1.2;
     if (to == 0) x *= 1.4 - tension * 0.8;
@@ -226,6 +240,7 @@ struct Place {
     int bar = 0, half = 0;
     double start = 0.0, length = 4.0;
     int degree = 0;
+    int type = -1;            // written chord type, -1 = the dice decide
     int colour = 0;           // same number = same dice for the chord type
     int phrase = 0;           // counts phrases from 0
     bool contrast = false;    // the phrase that answers with something else
@@ -276,7 +291,7 @@ public:
 
         const double tension = g[gene::Tension];
         const int centre = 54 + geneIndex(g[gene::Register], 19);  // F#3..C5
-        const int chordsPerBar = (g[gene::HarmonicRhythm] > 0.7f && a.beatsPerBar % 2 == 0) ? 2 : 1;
+        const int chordsPerBar = ((!s.phrased || s.composed.empty()) && g[gene::HarmonicRhythm] > 0.7f && a.beatsPerBar % 2 == 0) ? 2 : 1;
         const double repetition = g[gene::Repetition];
         const int totalSlots = a.bars * chordsPerBar;
 
@@ -329,13 +344,14 @@ public:
             const int root = (a.keyPc + scaleSteps(a.scale)[size_t(deg)]) % 12;
             Chord chosen;
             bool found = false;
-            if (const auto* f = fixed[size_t(i)];
-                f && chordFitsKey(root, chordTypes()[size_t(f->typeIndex)], a.keyPc, a.scale)) {
-                auto v = freeGen.voice(root, f->typeIndex, prev, centre);
-                if (v.empty()) v = freeGen.voice(root, f->typeIndex, {}, centre);
+            const int wanted = fixed[size_t(i)] ? fixed[size_t(i)]->typeIndex : place.type;
+            if (wanted >= 0 && wanted < int(chordTypes().size()) &&
+                chordFitsKey(root, chordTypes()[size_t(wanted)], a.keyPc, a.scale)) {
+                auto v = freeGen.voice(root, wanted, prev, centre);
+                if (v.empty()) v = freeGen.voice(root, wanted, {}, centre);
                 if (!v.empty()) {
                     chosen.rootPc = root;
-                    chosen.typeIndex = f->typeIndex;
+                    chosen.typeIndex = wanted;
                     chosen.degree = deg;
                     chosen.notes = v;
                     found = true;
@@ -346,6 +362,11 @@ public:
             Rng slotRng(mix(s.seed, 0x1000u + uint64_t(place.colour)));
             Rng& typeRng = s.stable ? slotRng : rng;
             shuffleWeighted(typeRng, types, g[gene::Complexity], s.stable ? 0.6 : 0.0);
+            if (s.phrased && place.half == 0 && place.bar % 4 == 0)  // a phrase opens with a clear major or minor chord
+                std::stable_partition(types.begin(), types.end(), [](int t) {
+                    const auto& iv = chordTypes()[size_t(t)].intervals;
+                    return iv[1] == 3 || iv[1] == 4;
+                });
             for (int ti : types) {
                 if (found) break;
                 auto v = gen.voice(root, ti, prev, centre);
@@ -397,8 +418,8 @@ public:
     }
 
     // How well a degree fits between its neighbours (higher = smoother function).
-    static double fit(int before, int degree, int after, double tension) {
-        return detail::degreeWeight(before, degree, tension) * detail::degreeWeight(degree, after, tension);
+    static double fit(int before, int degree, int after, double tension, bool minor = false) {
+        return detail::degreeWeight(before, degree, tension, minor) * detail::degreeWeight(degree, after, tension, minor);
     }
 
     // One-finger chords: a playable voicing for each of the 12 keys. Keys of the
@@ -451,11 +472,16 @@ private:
         for (const auto& c : pool) usable[size_t(c.degree)] = true;
         for (int d = 0; d < 7; ++d) usable[size_t(d)] = usable[size_t(d)] && plainDegree(a.scale, d);
 
+        std::vector<Chord> sound;  // without diminished chords, they only fit in passing
+        for (const auto& c : pool) if (usable[size_t(c.degree)]) sound.push_back(c);
+        if (sound.empty()) sound = pool;
+        const bool minor = scaleSteps(a.scale)[2] == 3;
+
         Rng rng(mix(s.seed, 0x5EED));
         std::vector<int> own, other;  // free: a statement and a contrast from the harmony rules
         if (prog.empty()) {
-            own = makeDegrees(rng, phraseLen, tension, repetition, pool);
-            other = makeDegrees(rng, phraseLen, tension, repetition, pool);
+            own = makeDegrees(rng, phraseLen, tension, repetition, sound, minor);
+            other = makeDegrees(rng, phraseLen, tension, repetition, sound, minor);
             std::rotate(other.begin(), other.begin() + 1, other.end());
         }
 
@@ -467,7 +493,7 @@ private:
             for (int step : {2, 5}) {
                 const int d = (from + step) % 7;
                 if (usable[size_t(d)] && d != before && d != after)
-                    w[size_t(d)] = degreeWeight(before, d, tension) * degreeWeight(d, after, tension);
+                    w[size_t(d)] = degreeWeight(before, d, tension, minor) * degreeWeight(d, after, tension, minor);
             }
             const int d = rng.weighted(w);
             if (d >= 0) p[i].degree = d;
@@ -491,7 +517,14 @@ private:
             p.push_back(x);
         }
 
-        if (!drone) {
+        const bool written = !s.composed.empty();
+        if (written) {
+            for (auto& x : p) {
+                const auto& c = s.composed[size_t(x.bar) % s.composed.size()];
+                x.degree = std::clamp(c.degree, 0, 6);
+                x.type = c.typeIndex;
+            }
+        } else if (!drone) {
             for (int start = 0; start < slots; start += phraseLen) {
                 const int end = std::min(slots, start + phraseLen), n = end - start;
                 if (n < 2) break;
@@ -508,11 +541,11 @@ private:
                 const int before = p[size_t(slots) - 2].degree;
                 for (int d : {3, 4, 6})
                     if (usable[size_t(d)] && d != p[0].degree)
-                        w[size_t(d)] = degreeWeight(before, d, tension) * degreeWeight(d, p[0].degree, tension);
+                        w[size_t(d)] = degreeWeight(before, d, tension, minor) * degreeWeight(d, p[0].degree, tension, minor);
                 if (const int d = rng.weighted(w); d >= 0) p.back().degree = d;
             }
         }
-        if (cadence != 1 && slots > 1) p.back().degree = cadence == 0 ? 3 : 4;
+        if (!written && cadence != 1 && slots > 1) p.back().degree = cadence == 0 ? 3 : 4;
 
         // A passing chord in the second half of a bar that ends a phrase. The dice do
         // not depend on chosen chords, so choosing one leaves the other bars alone.
@@ -524,9 +557,9 @@ private:
                 std::vector<double> w(7, 0.0);
                 for (int d = 0; d < 7; ++d)
                     if (usable[size_t(d)] && d != now && d != next)
-                        w[size_t(d)] = degreeWeight(now, d, tension) * degreeWeight(d, next, tension);
+                        w[size_t(d)] = degreeWeight(now, d, tension, minor) * degreeWeight(d, next, tension, minor);
                 const int pass = rng.weighted(w);
-                bool split = rng.chance(0.2 + 0.4 * tension) && p[i].last && !drone && p.size() > 2 && pass >= 0;
+                bool split = rng.chance(0.08 + 0.2 * tension) && p[i].last && !drone && !written && p.size() > 2 && pass >= 0;
                 bool first = false, second = false;
                 for (const auto& f : s.fixed)
                     if (f.bar == p[i].bar) (f.half == 1 ? second : first) = true;
@@ -538,6 +571,7 @@ private:
                 x.half = 1;
                 x.start += x.length;
                 x.degree = pass >= 0 ? pass : now;
+                x.type = -1;
                 x.colour += 50;
                 out.back().last = false;
                 out.push_back(x);
@@ -566,14 +600,14 @@ private:
     }
 
     static std::vector<int> makeDegrees(Rng& rng, int slots, double tension, double repetition,
-                                        const std::vector<Chord>& pool) {
+                                        const std::vector<Chord>& pool, bool minor = false) {
         using namespace detail;
         std::array<bool, 7> available{};
         for (const auto& c : pool) available[size_t(c.degree)] = true;
 
         auto step = [&](int from) {
             std::vector<double> w(7);
-            for (int to = 0; to < 7; ++to) w[size_t(to)] = available[size_t(to)] ? degreeWeight(from, to, tension) : 0.0;
+            for (int to = 0; to < 7; ++to) w[size_t(to)] = available[size_t(to)] ? degreeWeight(from, to, tension, minor) : 0.0;
             int r = rng.weighted(w);
             return r < 0 ? from : r;
         };
@@ -607,8 +641,8 @@ private:
         if (slots > 2) {
             std::vector<double> w(7);
             for (int d = 0; d < 7; ++d)
-                w[size_t(d)] = available[size_t(d)] ? degreeWeight(deg[size_t(slots) - 2], d, tension) *
-                                                          degreeWeight(d, deg[0], tension)
+                w[size_t(d)] = available[size_t(d)] ? degreeWeight(deg[size_t(slots) - 2], d, tension, minor) *
+                                                          degreeWeight(d, deg[0], tension, minor)
                                                     : 0.0;
             int r = rng.weighted(w);
             if (r >= 0) deg[size_t(slots) - 1] = r;

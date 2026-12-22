@@ -22,7 +22,10 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 - **M und S** schalten Bass, Pad und Arpeggio stumm oder solo. Klick auf den Namen spielt nur diesen Teil.
 - **Auf einer Spur im Arrangement** zeigt die Ansicht die Noten der Spur. Von Hand geänderte Takte sind blau und
   bleiben bei neuen Akkorden stehen. **In die Spur** schreibt den ganzen Satz neu, auch über diese Takte.
-- **Neue Variation** würfelt achtmal und nimmt das Beste: Tauschakkorde, Phrasen über alle Takte, neue Muster und
+- **KI (freiwillig):** Unter **Mehr, KI** einen eigenen OpenRouter-Schlüssel eintragen. Dann fragen **Neue Variation** und
+  **Gene würfeln** ein Sprachmodell nach drei Vorschlägen. Keimling prüft sie mit festen Regeln, Jev bewertet die Harmonie,
+  der beste wird ein Schritt für Rückgängig. Ohne Schlüssel, ohne Internet oder ohne brauchbaren Vorschlag würfelt Keimling selbst.
+- **Neue Variation** würfelt oft und nimmt das Beste: Tauschakkorde, Phrasen über alle Takte, neue Muster und
   Übergänge. Die gewählte Folge bleibt erkennbar.
 - **Dichte 100 %** spielt Bass, Pad und Arpeggio in jedem Takt. Ab 50 % ist die Harmonie in jedem Takt zu hören.
 - **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.

@@ -219,7 +219,7 @@ let pid=1;const pend=new Map();
 const B=()=>window.__JUCE__&&window.__JUCE__.backend;
 const unpack=x=>{if(typeof x!=='string')return x;try{return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(x),c=>c.charCodeAt(0))))}catch(e){return null}};
 function call(name,args={}){if(SCMD.has(name))last2='s';else if(name.startsWith('h.')&&!HSKIP.has(name))last2='h';return new Promise(res=>{const b=B();if(!b){res(null);return}const id=pid++;pend.set(id,r=>res(unpack(r)));b.emitEvent('__juce__invoke',{name:'cmd',params:[name,args],resultId:id})})}
-function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),1800)}
+function toast(t,ms=1800){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),ms)}
 /* Höchstens ein Aufruf je Schlüssel unterwegs, der letzte Wert gewinnt */
 const qs=new Map();
 function tq(key,cmd,args,done){const st=qs.get(key);if(st&&st.busy){st.next=[cmd,args,done];return}
@@ -227,7 +227,7 @@ const s={busy:true,next:null};qs.set(key,s);
 const go=(c,a,d)=>call(c,a).then(r=>{if(s.next){const n=s.next;s.next=null;go(...n)}else{s.busy=false;if(d)d(r)}});go(cmd,args,done)}
 let mode='plt';
 /* Rückgängig gilt für das, was zuletzt geändert wurde: Klang oder Harmonie */
-let last2='h';const SCMD=new Set(['gesture','lock','plant','regrow','random','resetGene','resetAll','new','preset','lib.load','import']),HSKIP=new Set(['h.state','h.chords','h.notes','h.choices','h.info','h.geneText','h.midi','h.reveal','h.param','h.macro','h.save','h.list','h.undo','h.redo','h.dup','h.transport','h.send','h.clipChords','h.clipNotes']);
+let last2='h';const SCMD=new Set(['gesture','lock','plant','regrow','random','resetGene','resetAll','new','preset','lib.load','import']),HSKIP=new Set(['h.state','h.chords','h.notes','h.choices','h.info','h.geneText','h.midi','h.reveal','h.param','h.macro','h.save','h.list','h.undo','h.redo','h.dup','h.transport','h.send','h.clipChords','h.clipNotes','h.ki','h.kiStop']);
 
 /* ---------- Klang-Zustand ---------- */
 let S=null,brSeed=null,defs=[],group=0,hov=-1,dragging=false,pendingState=null;
@@ -378,6 +378,7 @@ p.append(el('label',{className:'fld'},'Undo-Stufen für den Klang ',el('input',{
 add('Slot auf Basiswerte',()=>hrun('h.reset').then(both));
 p.append(el('div',{className:'row'},el('span',{className:'note',textContent:'In Slot kopieren:'}),...[...Array(8)].map((_,i)=>el('button',{textContent:i+1,style:'padding:0 8px',disabled:i===H.slot,onclick:()=>{closePop();hrun('h.copyTo',{i}).then(()=>toast('In Slot '+(i+1)+' kopiert'))}}))));
 p.append(el('label',{className:'fld'},'Sorte ',el('input',{value:H.strain||'',onchange:e=>hrun('h.set',{k:'strain',v:e.target.value})})))}
+add('KI',kiPop);
 add('UUID kopieren',()=>copy(H.uuid,'UUID'));
 add('Makros auf Werksbelegung',()=>hrun('h.macroReset'));
 p.append(el('label',{className:'fld'},'Pitchbend-Bereich ',el('input',{type:'number',min:1,max:24,value:H.p.bend,style:'width:70px',onchange:e=>param('bend',+e.target.value,true)}),' Halbtöne'))})};
@@ -491,8 +492,24 @@ const setH=(k,v)=>hrun('h.set',{k,v});
 $('key').onchange=e=>setH('key',+e.target.value);$('scale').onchange=e=>setH('scale',+e.target.value);$('prog').onchange=e=>setH('progression',+e.target.value);
 $('bars').onchange=e=>setH('loopBars',Math.max(1,Math.min(128,+e.target.value||8)));
 $('barq').onclick=e=>{const b=e.target.closest('[data-v]');if(b)setH('loopBars',+b.dataset.v)};
-$('var').onclick=()=>hrun('h.variation');
-$('rnd').onclick=()=>hrun('h.randomGenes').then(()=>toast('Harmonie-Gene gewürfelt'));
+/* Mit Schlüssel fragt Keimling die KI, die Antwort kommt später; ohne sie gibt es sofort eine eigene Variation */
+const askAi=(cmd,done)=>()=>{if(H&&H.ai&&H.ai.busy){hrun('h.kiStop');return}hrun(cmd,{ai:true}).then(r=>{if(r&&r.ai&&!r.ai.busy&&done)toast(done)})};
+$('var').onclick=askAi('h.variation');
+$('rnd').onclick=askAi('h.randomGenes','Harmonie-Gene gewürfelt');
+let aiN=null;
+function drawAi(){const a=H.ai;if(!a)return;for(const [id,t] of [['var','Neue Variation'],['rnd','Gene würfeln']]){const b=$(id);b.classList.toggle('busy',a.busy);if(b.dataset.t==null)b.dataset.t=b.title;b.title=a.busy?'Klick bricht ab':b.dataset.t;const x=a.busy?'KI denkt …':t;if(b.textContent!==x)b.textContent=x}
+if(aiN!==null&&a.n!==aiN&&a.note)toast(a.note,a.note.length>40?5000:2500);aiN=a.n}
+function kiPop(){const m=$('more');openPop(m,p=>{p.style.width='380px';call('h.ki').then(k=>{if(!k||popFor!==m)return;const build=k=>{p.replaceChildren();
+const inp=el('input',{type:'password',autocomplete:'off',spellcheck:false,placeholder:k.has?'Schlüssel ist gespeichert':'sk-or-…',style:'flex:1;min-width:0'});inp.setAttribute('aria-label','OpenRouter-Schlüssel');
+const save=()=>{const v=inp.value.trim();inp.value='';if(v)call('h.ki',{key:v}).then(r=>{if(!r||!r.saved){toast('Der Schlüssel konnte nicht gespeichert werden');return}build(r);toast('Schlüssel gespeichert, wird geprüft')})};
+inp.onkeydown=e=>{if(e.key==='Enter')save()};
+p.append(el('b',{textContent:'KI für Variationen'}),
+el('div',{className:'note',textContent:'„Neue Variation“ und „Gene würfeln“ fragen ein Sprachmodell über OpenRouter. Keimling und Jev prüfen den Vorschlag, bevor er klingt. Gesendet werden Tonart, Akkorde und Einstellungen, keine Namen und keine Projektdaten.'}),
+el('div',{className:'row'},inp,el('button',{textContent:'Speichern',onclick:save})),
+el('label',{className:'fld'},el('input',{type:'checkbox',checked:k.on,onchange:e=>call('h.ki',{on:e.target.checked})}),' KI benutzen'),
+el('label',{className:'fld'},'Modell ',el('select',{onchange:e=>call('h.ki',{model:e.target.value})},...k.models.map(x=>el('option',{value:x.id,textContent:x.name,selected:x.id===k.model})))));
+if(k.has)p.append(el('button',{textContent:'Schlüssel löschen',onclick:()=>call('h.ki',{key:''}).then(r=>{if(r)build(r);toast(r&&r.saved?'Schlüssel gelöscht':'Löschen fehlgeschlagen')})}));
+p.append(el('div',{className:'note',textContent:'Der Schlüssel bleibt verschlüsselt auf diesem Computer und steht nie in einem Projekt. Setz ihm bei OpenRouter am besten ein Ausgabelimit.'}))};build(k)})})}
 $('lockall').onclick=()=>hrun(H&&H.fixed?'h.unlockAll':'h.lockAll',{s:shown()});
 document.querySelectorAll('.send').forEach(b=>b.onclick=()=>call('h.send').then(r=>toast(r?'Akkorde stehen als MIDI in der Spur':'Keine Spur verbunden')));
 $('midi').onclick=()=>call('h.midi',{s:shown()}).then(f=>{if(f){toast('Gespeichert: '+f.split(/[\\/]/).pop());call('h.reveal',{path:f})}else toast('MIDI-Datei konnte nicht geschrieben werden')});
@@ -567,7 +584,8 @@ function applyH(h){if(!h||typeof h!=='object'||Array.isArray(h)||h.slot==null)re
 if(H&&h.v<H.v)return;const sw=!H||h.slot!==H.slot;H=h;if(sw&&!H.autoAdvance)ES=H.stage;if(!H.autoAdvance)ES=H.stage;uiH();needChords()}
 function uiH(){if(!H)return;head();
 const st=H.stages[ES];
-if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.scale;$('prog').value=H.prog;
+if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.scale;drawAi();
+let own=$('prog').querySelector('[value="-1"]');if(H.written&&!own)$('prog').prepend(own=el('option',{value:-1,textContent:'Von der KI'}));else if(!H.written&&own)own.remove();$('prog').value=H.written?-1:H.prog;
 if(document.activeElement!==$('bars'))$('bars').value=H.loopBars;[...$('barq').children].forEach(b=>b.classList.toggle('on',+b.dataset.v===H.loopBars));
 document.querySelectorAll('.send').forEach(b=>b.style.display=H.send?'':'none');$('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
 $('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiMS();
