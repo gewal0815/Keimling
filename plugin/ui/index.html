@@ -58,7 +58,7 @@ body.plt #vS{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);g
 .tile.thin{padding:0 3px;font-size:12px}
 #roll{position:absolute;left:0;top:54px;display:block;pointer-events:none}
 .low{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:12px;min-height:0}
-.scr{overflow:auto;min-height:0;scrollbar-color:var(--line) transparent}
+.scr{padding-right:12px;overflow:auto;min-height:0;scrollbar-color:var(--line) transparent}
 .sl{display:grid;grid-template-columns:128px minmax(0,1fr) 96px;gap:10px;align-items:center;font-size:13px;min-height:30px}
 .sl>span:last-child{text-align:right;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sl.ch{grid-template-columns:128px minmax(0,1fr)}
@@ -180,7 +180,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <footer>
 <div id="transport">
 <button id="playb" title="Spielt ohne DAW. In der DAW folgt Keimling dem Transport.">▶ Abspielen</button>
-<label class="fld">Tempo <input id="tempo" type="number" min="40" max="240" style="width:68px"></label>
+<label class="fld" id="tl">Tempo <input id="tempo" type="number" min="40" max="240" style="width:68px"></label>
 <span id="now"><b>–</b></span><span id="trk"></span>
 <span class="seg" id="slots"></span>
 <span class="sp"></span>
@@ -555,7 +555,7 @@ if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.sca
 if(document.activeElement!==$('bars'))$('bars').value=H.loopBars;[...$('barq').children].forEach(b=>b.classList.toggle('on',+b.dataset.v===H.loopBars));
 $('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
 $('auto').checked=!!H.autoAdvance;SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiL();
-$('trk').textContent=H.track?(H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
+$('tl').style.display=H.track?'none':'';$('trk').textContent=H.track?(H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
 [...$('slots').children].forEach((b,i)=>{b.classList.toggle('on',i===H.slot);b.title=H.slots[i]});
 $('playb').classList.toggle('on',H.p.play>.5);$('playb').textContent=H.p.play>.5?'■ Stopp':H.track?'▶ Vorhören':'▶ Abspielen';
 if(document.activeElement!==$('tempo'))$('tempo').value=Math.round(H.p.tempo);
