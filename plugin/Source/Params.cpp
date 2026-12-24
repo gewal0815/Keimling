@@ -118,6 +118,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout()
         l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("mute") + n, 1 }, String (n) + " stumm", false));
     for (const char* n : { "Bass", "Pad", "Arp" })
         l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("solo") + n, 1 }, String (n) + " solo", false));
+
+    // ---- Lied auf den Ästen ----
+    addF ("cross", "Kreuzung +/-", -1, 1, 0, bip);
+    addF ("lvlAst", u8 ("Äste"), 0, 1, 0.6f, pct);
     return l;
 }
 } // namespace km

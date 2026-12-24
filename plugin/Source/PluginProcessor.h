@@ -14,12 +14,15 @@
 //   It never locks a mutex or allocates (only an offline bounce may rebuild there).
 #pragma once
 
+#include "AiEar.h"
 #include "Params.h"
 #include "SoundSeed.h"
 #include "Synth.h"
+#include "song/Grow.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <keimling/Check.h>
 #include <keimling/Sequencer.h>
 #include <keimling/seed/SeedBank.h>
 
@@ -100,6 +103,7 @@ private:
     juce::var soundCommand(const juce::String& name, const juce::var& a, bool& handled);
 
     // ---- Harmony / slots ----
+    juce::var songCommand(const juce::String& name, const juce::var& a, bool& handled);
     juce::var harmonyCommand(const juce::String& name, const juce::var& a, bool& handled);
     juce::var chordsVar(int stage) const;
     juce::var notesVar(int stage, double from, double to) const;
@@ -110,7 +114,7 @@ private:
     void timerCallback() override;
     void markHarmonyDirty() { ++harmonyVersion_; harmonyDirty_.store(true); }
     void rebuildSlot(int slot);
-    void edited() { edited_ = true; editTime_ = juce::Time::getMillisecondCounter(); }
+    void edited() { ++editCount_; edited_ = true; editTime_ = juce::Time::getMillisecondCounter(); }
     uint64_t noteFingerprint() const;
     void evenOutBranches();              // branches about as loud as their seed
     void mutateOnLoop(int loops);
@@ -134,6 +138,42 @@ private:
     struct HHistory { std::deque<HEdit> undo, redo; juce::String lastTag; juce::uint32 lastTime = 0; };
     void remember(const juce::String& tag, bool withSound = false);
     bool undoHarmony(bool redo);
+    juce::var editHarmony(const juce::String& tag, const std::function<void(HSeed&)>& fn);  // one undo step
+
+    // ---- A song on the branches (song/, docs/song-seed.md). Message thread. ----
+    juce::var songVar() const;
+    void takeSong();                     // an import has finished: plant it
+    void plantSong(const song::SongPtr&);
+    std::shared_ptr<const km::Body> bodyFor(const song::SongPtr&, const juce::String& snippet, int branch, juce::uint32 branchSeed);
+    song::Import import_;
+    int importSeen_ = 0;
+    std::unique_ptr<juce::FileChooser> chooser_;
+    struct Heard { juce::String key; std::shared_ptr<const km::Body> body; };
+    std::vector<Heard> bodies_;          // guarded by buildMutex_; held until nobody else does, so nothing is freed on the audio thread
+    juce::String storedSong_;            // song part of the sound seed as the slot knows it
+    juce::String songPart() const;
+    static bool parseBranch(const std::string& s, int& branch, float& growth);   // "ast:<1..7>:<0..1>"
+    std::array<std::string, 3> keepSnippets(const std::array<std::string, 3>& now, std::array<std::string, 3> next) const;
+
+    // ---- Proposals from a language model (Ai.h). Message thread; the audio never waits for it. ----
+    juce::var aiVar() const;
+    juce::var aiSettings(const juce::var& a);
+    bool askAi(bool everything);         // false: not possible, do it here
+    bool askEar(const std::array<bool, 3>& layers);   // the AI listens and makes new sounds
+    void growHere(const std::array<bool, 3>& layers);
+    std::shared_ptr<ai::Scene> scene(const std::array<bool, 3>& layers) const;  // what plays now
+    void takeAi();                       // an answer has arrived
+    void localVariation(bool everything);
+    void tell(const juce::String& text) { aiNote_ = text; ++aiNoteId_; ++harmonyVersion_; }
+    uint64_t dice() { return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt())); }
+    ai::Job ai_;
+    struct Asked { bool open = false, everything = false, listen = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
+    Asked asked_;
+    std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
+    std::atomic<float> songBpm_{120.0f};
+    juce::String aiNote_;
+    juce::var aiReport_;                             // the last sound analysis, for the page
+    int aiNoteId_ = 0;
 
     km::Seed seed = km::makeInitSeed();
     km::Branches branches = km::makeBranches(seed.branchSeed);
@@ -161,6 +201,9 @@ private:
     // ---- Slots ----
     static constexpr int kLayers = 3;            // bass, pad, arp
     static constexpr int kSynths = kLayers + 1;  // + live notes
+    static constexpr int kAst = km::numBranches; // one more synth for each branch with a snippet
+    static constexpr int kVoices = kSynths + kAst;
+    static constexpr int kAstPart = 4;           // TrackNote::part of the first branch, MIDI channel 5
     // Everything the audio thread needs from one slot. Immutable once built.
     struct LiveSlot {
         std::array<keimling::PlaySnapshot, keimling::kNumStages> stage;
@@ -171,7 +214,14 @@ private:
         std::array<km::Genome, kSynths> sound{};     // ... this one
         struct OnBranch { int branch = -1; float growth = 0.0f; };
         std::array<OnBranch, kSynths> onBranch{};    // ... or grows on a branch of the plant
+        std::array<km::Grown, kSynths> grown{};      // ... or has grown out of the DNA and follows it
         std::array<std::array<int8_t, 6>, 12> keyChord{};  // one-finger chords, -1 = unused
+        song::SongPtr song;                          // null: a plant without a song
+        km::Branches branches{};
+        std::array<bool, km::NG> locks{};
+        struct OnAst { std::shared_ptr<const km::Body> body; float t = 0, level = 0; bool on = false; };
+        std::array<OnAst, kAst> ast{};
+        std::array<std::array<keimling::PlaySnapshot, kAst>, keimling::kNumStages> astNotes;
     };
     using LivePtr = std::shared_ptr<const LiveSlot>;
 
@@ -192,9 +242,10 @@ private:
     juce::uint32 editTime_ = 0;
     struct Clip { std::vector<TrackNote> notes; double beats = 0.0, start = 0.0; std::vector<int> edited; int version = 0; };
     Clip clip_;                          // message thread
-    std::array<std::atomic<float>, kSynths> branchGain_{};      // see evenOutBranches
-    std::array<km::Genome, kSynths + 1> gainFor_{};
-    std::array<float, kSynths + 1> gainDb_{};
+    std::array<std::atomic<float>, kVoices> branchGain_{};      // see evenOutBranches
+    std::array<km::Genome, kVoices + 1> gainFor_{};
+    std::array<const km::Body*, kVoices + 1> gainBody_{};
+    std::array<float, kVoices + 1> gainDb_{}, gainCross_{};
     juce::uint32 gainTime_ = 0;
     uint64_t knownNotes_ = 0;            // fingerprint the host knows
 
@@ -208,7 +259,7 @@ private:
 
     std::atomic<float>*pBranch = nullptr, *pGrowth = nullptr, *pPlay = nullptr, *pTempo = nullptr, *pSlot = nullptr,
                       *pTranspose = nullptr, *pDensity = nullptr, *pReverb = nullptr, *pRevSize = nullptr, *pKeys = nullptr,
-                      *pBend = nullptr;
+                      *pBend = nullptr, *pCross = nullptr, *pLvlAst = nullptr;
     std::array<std::atomic<float>*, kSynths> pLevel{};
     std::array<std::atomic<float>*, km::numMacros> pMacro{};
     std::array<std::atomic<float>*, kLayers> pMute{}, pSolo{};
@@ -219,11 +270,19 @@ private:
     void handleLive(const juce::MidiMessage&, int at, const LiveSlot*);
     Shared audioCopy;
     int audioSeen = 0;
-    std::array<float, km::NG + km::numMacros + 4> patchKey_{};  // everything the patches depend on
+    std::array<float, km::NG + km::numMacros + 5> patchKey_{};  // everything the patches depend on
     const LiveSlot* patchSlot_ = nullptr;
-    km::Synth synths_[kSynths];
+    km::Synth synths_[kVoices];
+    std::array<keimling::Sequencer, kAst> astSeq_;
+    std::array<std::array<int8_t, 128>, kAst> astSounding_{};
+    km::Synth preview_;                          // a snippet as it is, for the overview
+    std::shared_ptr<const km::Body> previewBody_;            // written by the message thread under previewLock_
+    float previewCross_ = 0.0f;
+    juce::SpinLock previewLock_;
+    std::atomic<int> previewId_{0};
+    int previewSeen_ = 0, previewLeft_ = 0;
     juce::AudioBuffer<float> layerBuf_;
-    std::array<float, kSynths> level_{};
+    std::array<float, kVoices> level_{};
     juce::Reverb reverb_;
     int reverbTail_ = 0;
     juce::MidiMessageCollector uiNotes;
@@ -233,7 +292,7 @@ private:
     std::array<std::array<int8_t, 128>, kLayers> sounding_{};   // written pitch -> transposed pitch
     struct Held { std::array<int8_t, 6> notes{-1, -1, -1, -1, -1, -1}; bool out = false; };
     std::array<Held, 128> held_{};
-    std::array<std::array<int8_t, 128>, kLayers> trackOn_{};    // track notes: written pitch -> played pitch
+    std::array<std::array<int8_t, 128>, kAstPart + kAst> trackOn_{};    // track notes: written pitch -> played pitch
     bool wasTrack_ = false;
     std::array<int, 128> liveRef_{};
     double sampleRate_ = 44100.0;

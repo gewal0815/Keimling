@@ -1,5 +1,8 @@
 #pragma once
 #include "Genes.h"
+#include "Sampled.h"
+#include <bitset>
+#include <memory>
 #include <vector>
 #include <cstdint>
 
@@ -18,6 +21,10 @@ public:
     // Stufenlose Gene gleiten in wenigen Millisekunden auf den neuen Wert, auch in
     // klingenden Noten. Schalter (Oktave, Unison, Filtertyp ...) gelten ab der nächsten Note.
     void setPatch (const Genome&);
+    // A snippet instead of the oscillators, null = oscillators. cross 0..1 blends to its crossed version, also in
+    // notes that sound already. The caller keeps every body alive until nobody else holds it any more, so that
+    // nothing is ever freed on the audio thread.
+    void setBody (const std::shared_ptr<const Body>& b, float cross) { if (body != b) body = b; crossTo = cross; }
     void setBend (float semitones) { bend = semitones; }
     void setMod (float x) { mod = x; }              // 0..1: zusätzliches Vibrato
     void setPressure (float x) { pressure = x; }    // 0..1: öffnet Filter 1
@@ -57,12 +64,19 @@ private:
         int ctr = 0; uint32_t rng = 1;
         Env amp, fenv, menv; Svf f1, f1b, f2;
         float drift[3] {}, driftFix[3] {};
+        std::shared_ptr<const Body> body;       // of the note, stays when the synth gets another one
+        double pos = 0, inc = 0;                // place in the snippet
+        float shift = 0;                        // semitones it is moved
+        std::bitset<128> keys;                  // a chord snippet: the keys that hold it
+        int age16 = 0;                          // control steps since the start
     };
 
     void control (Voice&);
     void renderVoices (float* L, float* R, int n);
     void renderFx (float* L, float* R, int n);
     void setEnvs (Voice&);
+    void start (int note, float velocity, const std::bitset<128>& keys);
+    void startChord();                          // the notes that came together play a chord snippet once
     void glide();                               // ein Schritt Richtung Zielpatch
     void snap();                                // Zielpatch sofort übernehmen
     float lfoShape (int shape, float ph, float& sh, uint32_t& rng, bool wrapped);
@@ -77,6 +91,10 @@ private:
     int quiet = 0;                              // stille Samples am Stück
     Voice voices[numVoices];
     uint64_t counter = 0;
+    std::shared_ptr<const Body> body;
+    float crossTo = 0, crossNow = 0;
+    std::bitset<128> waiting;                   // keys of a chord that is just being struck
+    float waitingVel = 0;
     float lastPitch = -1;
 
     // Effekte

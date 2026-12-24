@@ -1,6 +1,8 @@
 // Eigenständige App: ein Fenster mit dem Editor, dazu das Audiogerät (AudioApp).
 #include "AudioApp.h"
+#include "song/Gentle.h"
 #include <juce_audio_plugin_client/juce_audio_plugin_client.h>
+#include <cstdlib>
 
 namespace
 {
@@ -38,6 +40,9 @@ class KeimlingApp : public juce::JUCEApplication
 public:
     KeimlingApp()
     {
+        // Lieder trennt das Programm in einem zweiten Prozess ohne Fenster und Audiogerät, damit die Musik ungestört läuft
+        if (song::runAsHelper (getCommandLineParameterArray())) std::_Exit (0);
+        song::setHelper (juce::File::getSpecialLocation (juce::File::currentExecutableFile));
         // gleiche Datei wie bisher, damit das letzte Projekt erhalten bleibt
         juce::PropertiesFile::Options o;
         o.applicationName = JucePlugin_Name;

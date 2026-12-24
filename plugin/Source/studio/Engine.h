@@ -7,6 +7,7 @@
 #include "Project.h"
 #include "RtPool.h"
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
 #include <atomic>
 #include <bitset>
 #include <memory>
@@ -15,7 +16,14 @@
 namespace st
 {
 struct Ev { double beat; uint8_t on, note, vel, ch = 0; };       // on: 0 aus, 1 an, 2 CC, 3 Pitchbend, 4 Aftertouch
-struct EventList { std::vector<Ev> ev; };          // sortiert; bei gleicher Zeit Note-Off vor Note-On
+struct EventList
+{
+    // Stand nach jeweils 'step' Ereignissen: ein Sprung weit nach hinten liest so nie die ganze Liste
+    struct Mark { std::vector<std::pair<uint16_t, uint8_t>> notes; std::array<int, 130> ctl; int ctlCh; };
+    static constexpr size_t step = 512;
+    std::vector<Ev> ev;                                 // sortiert; bei gleicher Zeit Note-Off vor Note-On
+    std::vector<Mark> marks;                            // marks[i]: vor dem Ereignis (i + 1) * step
+};
 std::shared_ptr<const EventList> buildEvents (const Track&);
 
 struct FxRT
@@ -75,6 +83,7 @@ struct TrackRT : ChannelRT
     void takePatch();                                   // Audio-Thread
     // nur Audio-Thread
     std::bitset<128 * 16> sounding;                     // Kanal * 128 + Note
+    std::bitset<128 * 16> stale;                        // klingt noch, steht aber nicht mehr im Clip
     std::bitset<128> sustained;
     bool sustain = false;
     struct BEv { int off; uint8_t st, d1, d2; };
@@ -212,12 +221,16 @@ private:
     void restartPool();
     void renderClick (int n);
     void notesOff (TrackRT&, int off);
+    void chase (const Graph::Node&, double at, int off, bool notesOnly = false);     // Wiedergabe beginnt mitten in Noten: sie erklingen
+    void dropStale (const Graph::Node&);                    // Clip geändert: Noten beenden, die es nicht mehr gibt
     void routeMidi (const juce::MidiMessage&, int off, const Seg* segs, int nseg);
     void deliver (int idx, bool live, const uint8_t* raw, int size, int off, const Seg* segs, int nseg);
 
     double sr = 44100, beat = 0;
     int maxBlock = 512;
-    bool wasPlaying = false, killNotes = false;
+    bool wasPlaying = false, killNotes = false, chaseNotes = false, drift = false;
+    double expected = 0;                                     // hier geht es weiter, wenn die DAW nicht springt
+    const Graph* before = nullptr;                           // Graph des vorigen Blocks (nur zum Vergleichen)
     std::vector<float> aL, aR, bL, bR, mL, mR, oR;
     int clickPos = 1 << 30; bool clickBar = false, clickDone = false;
     long tailLeft = 0;

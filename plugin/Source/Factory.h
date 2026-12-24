@@ -1,4 +1,7 @@
 #pragma once
+
+#include "Sampled.h"
+#include <memory>
 #include "Genes.h"
 #include <keimling/seed/Seed.h>
 #include <string>
@@ -30,5 +33,5 @@ keimling::Seed makeFactorySeed (const FactorySeed&);
 const Genome* balancedSound (const std::string& name, int layer);
 
 // Lautheit eines Klangs bei einer gehaltenen Note in dB (lautestes Drittel einer Sekunde). Kostet einige ms.
-float soundLevel (const Genome&, int note);
+float soundLevel (const Genome&, int note, const std::shared_ptr<const Body>& = nullptr, float cross = 0.0f);
 } // namespace km
