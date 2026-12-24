@@ -2,7 +2,10 @@
 //   AudioBench [Blockgröße] [Sekunden] [Spuren] [Helfer-Threads]
 //   AudioBench bedienen [Blockgröße] [Sekunden] [Spuren]   Keimling-Spuren spielen, während alles bedient wird: wartet der Audio-Thread?
 //   AudioBench keimlinge [Blockgröße] [Sekunden]      jeder Werks-Keimling allein: Rechenzeit je Block
+//   AudioBench trennung Lied.wav [Blockgröße] [Spuren] [hier]   Keimling-Spuren spielen, während ein Lied getrennt wird; „hier“: im selben Prozess
 #include "studio/StudioProcessor.h"
+#include "studio/RtPool.h"
+#include "song/Gentle.h"
 #include "Presets.h"
 #include "PluginProcessor.h"
 #include "Factory.h"
@@ -11,7 +14,14 @@
 #include <cstdio>
 #include <fstream>
 #include <thread>
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
 #if JUCE_LINUX
+ #include <pthread.h>
  #include <sys/resource.h>
 #endif
 
@@ -200,9 +210,87 @@ static void operate (int block, double secs, int tracks)
     }
 }
 
+// Der Audio-Thread im Takt eines Geräts, mit dessen Vorrang.
+struct Pace { std::vector<double> us; int blocks = 0, drops = 0, slow = 0; double lateWake = 0; };
+static void paced (StudioProcessor& p, int block, const std::atomic<bool>& stop, Pace& r)
+{
+    st::boostAudioThread();
+   #if JUCE_LINUX
+    sched_param prio {}; prio.sched_priority = 70;                     // wie ein ASIO- oder CoreAudio-Thread, geht nur mit den Rechten dazu
+    if (pthread_setschedparam (pthread_self(), SCHED_FIFO, &prio) != 0) std::puts ("(ohne Echtzeit-Vorrang)");
+   #endif
+    juce::AudioBuffer<float> buf (2, block); juce::MidiBuffer m; m.ensureSize (4096);
+    const double budget = block / 48000.0 * 1e6;
+    r.us.reserve (1 << 22);
+   #if JUCE_WINDOWS
+    const HANDLE timer = CreateWaitableTimerExW (nullptr, nullptr, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+   #endif
+    const auto t0 = Clock::now();
+    double due = 0;
+    while (! stop)
+    {
+        due += budget;
+       #if JUCE_WINDOWS
+        // Wartend, nicht drehend: einem Thread, der einen Kern ganz belegt, nimmt Windows den Audio-Vorrang wieder weg
+        if (const double wait = due - usSince (t0); wait > 0 && timer != nullptr)
+        {
+            LARGE_INTEGER at; at.QuadPart = -(LONGLONG) (wait * 10);
+            if (SetWaitableTimer (timer, &at, 0, nullptr, nullptr, FALSE)) WaitForSingleObject (timer, 1000);
+        }
+       #else
+        std::this_thread::sleep_until (t0 + std::chrono::nanoseconds ((juce::int64) (due * 1000)));
+       #endif
+        const double start = usSince (t0);
+        m.clear(); p.processBlock (buf, m);
+        const double end = usSince (t0);
+        r.us.push_back (end - start); r.lateWake = std::max (r.lateWake, start - due); ++r.blocks;
+        r.slow += end - start > budget;
+        if (end - due > 2 * budget) { ++r.drops; due = end; }            // zwei Blöcke Luft: so genau wecken nur Audiotreiber
+    }
+   #if JUCE_WINDOWS
+    if (timer != nullptr) CloseHandle (timer);
+   #endif
+}
+
+static int whileSeparating (const juce::File& song, int block, int tracks, bool here)
+{
+    StudioProcessor p; p.prepareToPlay (48000, block); p.engine().setThreads (st::Engine::defaultThreads());
+    p.command ("new", {});
+    for (int i = 0; i < tracks; ++i) p.command ("addTrack", args ({ { "inst", "keimling" } }));
+    p.command ("play", {});
+    if (! here) song::setHelper (juce::File::getSpecialLocation (juce::File::currentExecutableFile));
+    song::Import import;
+    int bad = 0;
+    for (const bool split : { false, true })
+    {
+        std::atomic<bool> stop { false };
+        Pace r;
+        if (split) import.start ({ song });
+        std::thread audio ([&] { paced (p, block, stop, r); });
+        const auto t0 = Clock::now();
+        while (split ? import.state().busy : usSince (t0) < 15e6) { p.command ("tick", {}); juce::MessageManager::getInstance()->runDispatchLoopUntil (15); }
+        stop = true; audio.join();
+        std::sort (r.us.begin(), r.us.end());
+        double sum = 0; for (double u : r.us) sum += u;
+        const auto at = [&r] (double q) { return r.us[(size_t) ((double) (r.us.size() - 1) * q)]; };
+        std::printf ("%-18s %6.1f s  Auslastung %4.1f %%  Block Mittel %4.0f us  99,9%% %5.0f us  max %6.0f us  spaet geweckt max %6.0f us  zu lang gerechnet %d  zu spaet fertig %d von %d\n",
+                     split ? "Lied wird getrennt" : "nur spielen", usSince (t0) / 1e6, sum / r.blocks / (block / 48000.0 * 1e6) * 100, sum / r.blocks, at (0.999), r.us.back(), r.lateWake, r.slow, r.drops, r.blocks);
+        std::fflush (stdout);
+        if (split) bad = r.drops;
+    }
+    const auto s = import.state();
+    std::printf ("Import: %s%s\n", s.error.isEmpty() ? "fertig " : "Fehler: ", s.error.isEmpty() ? s.uuid.toRawUTF8() : s.error.toRawUTF8());
+    return bad;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    juce::StringArray all;
+    for (int i = 1; i < argc; ++i) all.add (juce::String::fromUTF8 (argv[i]));
+    if (song::runAsHelper (all)) return 0;
+    if (all[0] == "trennung")
+    { whileSeparating (juce::File::getCurrentWorkingDirectory().getChildFile (all[1]), argc > 3 ? all[2].getIntValue() : 64, argc > 4 ? all[3].getIntValue() : 1, all.contains ("hier")); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "bedienen")
     { operate (argc > 2 ? std::atoi (argv[2]) : 64, argc > 3 ? std::atof (argv[3]) : 4, argc > 4 ? std::atoi (argv[4]) : 3); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "keimlinge")

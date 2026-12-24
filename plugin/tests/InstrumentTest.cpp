@@ -2,6 +2,7 @@
 // Phasen nach Songposition, Akkorde wählen und festhalten, Tasten-Akkorde, Undo, Zustand.
 #include "Factory.h"
 #include "PluginProcessor.h"
+#include "song/Gentle.h"
 #include <memory>
 #include <cstdio>
 #include <map>
@@ -73,6 +74,9 @@ static int balance (const Result& r)    // Note-Ons minus Note-Offs
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    juce::StringArray all;
+    for (int i = 1; i < argc; ++i) all.add (juce::String::fromUTF8 (argv[i]));
+    if (song::runAsHelper (all)) return 0;                                      // vom Lied-Test als eigenes Programm gestartet
     if (argc > 1 && juce::String (argv[1]) == "ki") return aiTests() ? 1 : 0;   // only the language model part
     if (argc > 1 && juce::String (argv[1]) == "lied") { juce::StringArray more; for (int i = 2; i < argc; ++i) more.add (juce::String::fromUTF8 (argv[i])); return songTests (more) ? 1 : 0; }
     auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };

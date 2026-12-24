@@ -1,4 +1,5 @@
 #include "Nets.h"
+#include "Gentle.h"
 #include "SongModels.h"
 
 #include <juce_cryptography/juce_cryptography.h>
@@ -261,8 +262,8 @@ struct Nets::Impl
            #else
             check (o.readModel (o.core, f.getFullPathName().toRawUTF8(), nullptr, &m));
            #endif
-            // One core stays free, so that the music and the window keep running.
-            const auto threads = std::to_string (std::max (1, juce::SystemStats::getNumPhysicalCpus() - (juce::SystemStats::getNumPhysicalCpus() > 4 ? 1 : 0)));
+            // Some cores stay free, so that the music and the window keep running.
+            const auto threads = std::to_string (workers());
             // ARM processors would take 16 bit floats by themselves, there the separation overflows. Others keep their
             // own choice, which is much faster on some and gives the same stems.
            #if JUCE_ARM

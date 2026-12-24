@@ -68,12 +68,14 @@ class Import
 public:
     ~Import() { cancel(); }
     // One file is taken apart. Several files are stems that are already apart, their names say which is which.
-    void start (juce::Array<juce::File>);
+    // Runs in a program of its own if there is one (see Gentle.h), otherwise and with `here` in this one.
+    void start (juce::Array<juce::File>, bool here = false);
     void cancel();
     struct State { bool busy = false; juce::String what; float part = 0; juce::String error, uuid; int count = 0; };
     State state() const;                    // count goes up with every finished import
 private:
     void run (const juce::Array<juce::File>&);
+    bool runOutside (const juce::File& program, const juce::Array<juce::File>&);
     void set (const std::function<void (State&)>&);
     mutable std::mutex m;
     State s;

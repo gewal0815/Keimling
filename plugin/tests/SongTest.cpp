@@ -2,6 +2,7 @@
 //   InstrumentTests lied                      künstliche Spuren, ohne Netz
 //   InstrumentTests lied <datei(en)>          ganzer Weg mit einem echten Lied; <ordner>/keimling-lied.wav mit "wav=<ordner>"
 #include "PluginProcessor.h"
+#include "song/Gentle.h"
 #include "Factory.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cstdio>
@@ -196,12 +197,18 @@ int songTests (const juce::StringArray& more)
     };
     auto p = make();
     juce::Array<var> paths;
+    // Die Trennung in einem eigenen Programm, wie in der App. KEIMLING_HELFER nennt die fertige App, sonst dieser Test selbst.
+    const auto app = juce::SystemStats::getEnvironmentVariable ("KEIMLING_HELFER", {});
+    const auto program = app.isNotEmpty() ? juce::File::getCurrentWorkingDirectory().getChildFile (app) : juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    CHECK (program.existsAsFile(), "Programm für die Trennung vorhanden");
     if (net)
     {
+        song::setHelper (program);
         makeStems (dir.getChildFile ("Spuren"));
         paths.add (dir.getChildFile ("Spuren").getChildFile ("Mischung.wav").getFullPathName());
         const auto t0 = juce::Time::getMillisecondCounter();
         CHECK (import (*p, paths, 1500), "Modell geladen, Lied getrennt und gepflanzt");
+        if (fails > 0) return fails;
         const auto v = p->stateVar()["song"];
         int filled = 0;
         for (int i = 0; i < 7; ++i) filled += v["ast"][i]["snippet"].toString().isNotEmpty();
@@ -237,6 +244,21 @@ int songTests (const juce::StringArray& more)
         // Falsche und fehlende Dateien
         auto q = make();
         CHECK (! import (*q, { var (dir.getChildFile ("fehlt.wav").getFullPathName()) }, 20), "fehlende Datei gibt einen Fehler statt Absturz");
+
+        // Dasselbe in einem eigenen Programm
+        song::setHelper (program);
+        CHECK (! import (*q, { var (dir.getChildFile ("fehlt.wav").getFullPathName()) }, 30), "eigenes Programm: fehlende Datei gibt einen Fehler");
+        CHECK (q->command ("song.state", {})["import"]["error"].toString().contains (juce::String::fromUTF8 ("lässt sich nicht lesen")), "der Fehlertext kommt unbeschädigt an");
+        CHECK (import (*q, paths, 120), "eigenes Programm: Lied importiert und gepflanzt");
+        auto r = make();
+        r->command ("song.import", args ({ { "paths", paths } }));
+        juce::Thread::sleep (700);
+        const auto t0 = juce::Time::getMillisecondCounter();
+        r->command ("song.cancel", {});
+        CHECK (juce::Time::getMillisecondCounter() - t0 < 1500 && ! (bool) r->command ("song.state", {})["import"]["busy"], "Abbrechen wirkt sofort");
+        song::setHelper (dir.getChildFile ("Spuren"));      // lässt sich nicht starten
+        CHECK (import (*r, paths, 120), "ohne eigenes Programm rechnet der Import hier");
+        song::setHelper ({});
     }
 
     // ---------- Tonhöhe ----------

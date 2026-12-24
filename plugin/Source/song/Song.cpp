@@ -1,4 +1,5 @@
 #include "Song.h"
+#include "Gentle.h"
 #include "Split.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -227,21 +228,50 @@ void Import::cancel()
     if (thread.joinable()) thread.join();
 }
 
-void Import::start (juce::Array<File> files)
+void Import::start (juce::Array<File> files, bool here)
 {
     cancel();
     stop = false;
     set ([] (State& x) { x.busy = true; x.what = "read"; x.part = 0; x.error = {}; x.uuid = {}; });
-    thread = std::thread ([this, files]
+    thread = std::thread ([this, files, program = here ? File() : helper()]
     {
         juce::Thread::setCurrentThreadName ("Keimling Lied");
+        gentleThread();
         String error;
-        try { run (files); }
+        try { if (! program.existsAsFile() || ! runOutside (program, files)) run (files); }
         catch (const Cancelled&) {}
         catch (const std::bad_alloc&) { error = String::fromUTF8 ("Der Arbeitsspeicher reicht nicht. Schließe andere Programme und versuche es noch einmal."); }
         catch (const std::exception& e) { error = String::fromUTF8 (e.what()); }
         set ([&] (State& x) { x.busy = false; x.error = error; ++x.count; });
     });
+}
+
+// False: the program could not be started, nothing has happened yet.
+bool Import::runOutside (const File& program, const juce::Array<File>& files)
+{
+    juce::StringArray command { program.getFullPathName(), kHelperFlag };
+    for (const auto& f : files) command.add (f.getFullPathName());
+    juce::ChildProcess child;
+    if (! child.start (command, juce::ChildProcess::wantStdOut)) return false;
+    struct Kill { juce::ChildProcess& c; ~Kill() { if (c.isRunning()) { c.kill(); c.waitForProcessToFinish (2000); } } } kill { child };
+    juce::MemoryOutputStream line;
+    bool any = false;
+    for (char c; ! stop && child.readProcessOutput (&c, 1) == 1;)
+    {
+        if (c != '\n') { line.writeByte (c); continue; }
+        const auto text = line.toUTF8();
+        line.reset();
+        if (! text.startsWith ("lied:")) continue;
+        any = true;
+        const auto kind = text.substring (5).upToFirstOccurrenceOf (":", false, false), rest = text.substring (6 + kind.length());
+        if (kind == "part")
+            set ([&] (State& x) { x.what = rest.upToFirstOccurrenceOf (":", false, false); x.part = rest.fromFirstOccurrenceOf (":", false, false).getFloatValue(); });
+        else if (kind == "error") throw std::runtime_error (rest.toStdString());
+        else { set ([&] (State& x) { x.uuid = rest; }); child.waitForProcessToFinish (5000); return true; }
+    }
+    if (stop) throw Cancelled();
+    if (! any) return false;
+    throw std::runtime_error ("Die Trennung ist abgebrochen. Vielleicht reicht der Arbeitsspeicher nicht. Schließe andere Programme und versuche es noch einmal.");
 }
 
 void Import::run (const juce::Array<File>& files)

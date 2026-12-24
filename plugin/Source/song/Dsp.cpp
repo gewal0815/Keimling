@@ -1,4 +1,5 @@
 #include "Dsp.h"
+#include "Gentle.h"
 
 #include <juce_dsp/juce_dsp.h>
 
@@ -24,7 +25,7 @@ Mono Stereo::mono() const
 
 void parallel (int n, const std::function<void (int)>& f)
 {
-    const int workers = std::min (n, std::clamp (int (std::thread::hardware_concurrency()), 1, 16));
+    const int count = std::min (n, workers());
     std::atomic<int> next { 0 };
     std::exception_ptr error;
     std::mutex m;
@@ -34,7 +35,7 @@ void parallel (int n, const std::function<void (int)>& f)
         catch (...) { next = n; const std::lock_guard<std::mutex> g (m); if (! error) error = std::current_exception(); }
     };
     std::vector<std::thread> t;
-    for (int i = 1; i < workers; ++i) t.emplace_back (run);
+    for (int i = 1; i < count; ++i) t.emplace_back ([&] { gentleThread(); run(); });
     run();
     for (auto& x : t) x.join();
     if (error) std::rethrow_exception (error);

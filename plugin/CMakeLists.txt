@@ -63,7 +63,7 @@ set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source
 set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
   Source/PluginProcessor.cpp Source/Commands.cpp Source/Ear.cpp Source/Grow.cpp Source/Ai.cpp Source/AiEar.cpp Source/AiKey.cpp
   Source/SongCommands.cpp Source/song/Dsp.cpp Source/song/Nets.cpp Source/song/Split.cpp Source/song/Snippets.cpp
-  Source/song/Song.cpp Source/song/Grow.cpp)
+  Source/song/Song.cpp Source/song/Gentle.cpp Source/song/Grow.cpp)
 set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
   Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp Source/studio/Freeze.cpp Source/studio/MidiFiles.cpp)
