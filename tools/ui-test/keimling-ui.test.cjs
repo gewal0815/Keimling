@@ -83,6 +83,21 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await pause(500);
   for (const m of ['akk', 'plt', 'akk']) { await page.click(`#mode [data-m=${m}]`); await pause(200); for (const w of [1000, 1400, 1180]) { await page.setViewportSize({ width: w, height: 780 }); await pause(60); } }
   ok(await page.evaluate(() => window.__ro === 0 && getComputedStyle(document.getElementById('err')).display === 'none'), 'lange Schleife ohne ResizeObserver-Meldung');
+  // Rechtsklick auf „Neue Variation“: jede Auswahl wirkt sofort
+  const chords = async () => (await call('h.chords', { s: (await call('h.state')).stage })).chords;
+  const ones = c => c.filter(x => x[4] === 0).map(x => x[2]).join(' ');
+  await page.click('#var', { button: 'right' }); await pause(400);
+  ok(await page.locator('#pop h3', { hasText: 'Neue Variation' }).isVisible(), 'Dialog hinter „Neue Variation“');
+  const base = ones(await chords());
+  for (const t of ['1/2', '1/4', '1/8', '1/16']) {
+    const was = JSON.stringify(await chords()); await page.locator('#pop .seg button', { hasText: new RegExp('^' + t + '$') }).click(); await pause(300);
+    const c = await chords(); ok(JSON.stringify(c) !== was && c.some(x => x[4] > 0) && ones(c) === base, 'Akkordwechsel ' + t + ', Grundakkorde bleiben');
+  }
+  await page.locator('#pop select[aria-label=Quantisieren]').selectOption({ label: '1/128' }); await pause(200);
+  ok((await call('h.info')).quantize[(await call('h.state')).quantize] === '1/128', 'Quantisieren 1/128');
+  await page.locator('#pop select[aria-label=Vorlage]').selectOption({ label: 'Uplifting' }); await pause(300);
+  ok((await call('h.state')).turns === 4 && ones(await chords()) !== base, 'Vorlage spielt sofort');
+  await shot('11-variation'); await page.keyboard.press('Escape');
   ok(!errs.length, 'keine Fehler auf der Seite ' + errs.join(' | '));
   await page.evaluate(() => { setTimeout(() => { throw new Error('Probe'); }); }); await page.waitForSelector('#err', { state: 'visible' });
   const e = await page.locator('#err').boundingBox();

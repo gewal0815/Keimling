@@ -52,14 +52,25 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
 - `throwGenes()` = "Gene würfeln": grooves from a list of combinations that work together.
 - Genes 16 to 23 (rhythm and style) are neutral at 0.5 and then play exactly as before they existed
   (`testNeutralStyle` holds a fingerprint). Version 1 files get 0.5 there.
-- Fixed chords are stored as bar, half, scale degree and chord type, so they follow the key.
+- Fixed chords are stored as bar, place in the bar (`pos`, sixteenths), scale degree and chord type, so they follow the key.
+  Files hold `half` for 0 and 8 as before, and `pos` for the other places.
+- Chord changes inside the bar (`Bridge.h`, seed fields `turns` = 0, 2, 4, 8 or 16, `turnAmount`, `turnSeed`): between the chord
+  on the one and the next bar's chord a path is thrown with the end already in mind (weights backwards from the far bank, dice
+  forwards), so every path arrives. Heavy beats prefer chords that share notes with the bar's chord. The rhythm of the changes
+  is a motif per phrase. A new `turnSeed` changes only what is inside the bars (`varyTurns`). In such bars (`Place::moving`)
+  the bass plays the new root at every change and the grooves run through the bar.
+- `quantize` (index into `quantizeGrids()`, off to 1/128, straight, triplet, dotted) moves the played notes in `buildSnapshot`,
+  before swing. A chord stays where it starts and no note crosses into another chord; two equal notes on one place become one.
+- `Recipes.*`: the presets behind "Neue Variation" (right click). Factory ones set progression, groove, changes and quantize and
+  are then thrown with `vary()`. The user's own are files in `Keimling/Vorlagen` and bring their chords back. Key note and
+  sounds always stay.
 
 ## UI commands
 The web UI calls `cmd(name, args)`, implemented in `Commands.cpp`.
 Sound: `state`, `defs`, `branches`, `setGene`, `gestureEnd`, `preset`, `plant`, `lib.*` ...
 Harmony: `h.state`, `h.info`, `h.chords`, `h.notes`, `h.choices`, `h.set`, `h.stageSet`, `h.gene`, `h.fix`, `h.lock`,
 `h.unlock`, `h.reroll`, `h.variation`, `h.layer`, `h.macro`, `h.param`, `h.undo`, `h.factory`, `h.midi`, `h.copyTo`,
-`h.clipChords`, `h.clipNotes`, `h.send`, `h.ki`, `h.kiStop`, `h.transport` ...
+`h.clipChords`, `h.clipNotes`, `h.turns`, `h.quantize`, `h.recipes`, `h.recipe`, `h.recipeSave`, `h.recipeOpen`, `h.recipeDelete`, `h.send`, `h.ki`, `h.kiStop`, `h.transport` ...
 Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 
 ## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
@@ -67,7 +78,10 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
   they stay local, so the arrangement decides for itself. The first keeps density and sounds, the second sets them too.
 - `ai::Job` asks on its own thread: three requests at once with different directions, a strict JSON schema with fixed lists,
   8 s limit, one more round if there is time. The model names chords, the notes are built by the arranger from
-  `Seed::composed` (one chord per bar, repeated over the loop, no substitutes or passing chords).
+  `Seed::composed` (a chord on every one, repeated over the loop, no substitutes or passing chords).
+- With chord changes on, the model also writes `inside`: bar, beat on the chosen grid, chord. After a choice in the dialog
+  (`Request::turnsOnly`) it writes only those, while our own changes already play. It is shown the chords on the one, not our
+  changes, because it copied them. Jev compares with our own version, which stays if no proposal passes.
 - `applyProposal()` refuses anything outside the lists, breaks of `judge()` and lines too close to the chords before.
   Then Jev (`typesafe/jev-1.13`, decisions API) scores harmony, parts and stages. A proposal needs 0.4, or at least
   the score of a local variation (never below 0.2). Without Jev the score of `judge()` decides.
@@ -111,6 +125,8 @@ See `song-seed.md`.
 Each slot has its own sound, bass always plays, mutation changes the seed itself.
 
 ## [ANNAHME] guesses to confirm
+- "Neue creation" is the button "Neue Variation"; its dialog, the 36 factory recipes and how many changes "Wie oft" gives.
+- Chord changes stay in the key (no borrowed chords) and quantize never moves a chord change.
 - What the phrases do, which chords count as relatives, how often a passing chord comes, and the weights of the score.
 - Branches of the plant are levelled towards the loudness of the seed (+18 / -12 dB at most), and a random sound is
   thrown again if it is almost silent (up to 12 times).

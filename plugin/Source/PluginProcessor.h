@@ -107,7 +107,7 @@ private:
     juce::var harmonyCommand(const juce::String& name, const juce::var& a, bool& handled);
     juce::var chordsVar(int stage) const;
     juce::var notesVar(int stage, double from, double to) const;
-    juce::var choicesVar(int stage, int bar, int half) const;
+    juce::var choicesVar(int stage, int bar, int pos) const;
     juce::var exportMidi(int stage);
     juce::var clipChordsVar() const;
     juce::var clipNotesVar(double from, double to) const;
@@ -158,16 +158,19 @@ private:
     // ---- Proposals from a language model (Ai.h). Message thread; the audio never waits for it. ----
     juce::var aiVar() const;
     juce::var aiSettings(const juce::var& a);
-    bool askAi(bool everything);         // false: not possible, do it here
+    bool askAi(bool everything, bool turnsOnly = false);  // false: not possible, do it here
     bool askEar(const std::array<bool, 3>& layers);   // the AI listens and makes new sounds
     void growHere(const std::array<bool, 3>& layers);
     std::shared_ptr<ai::Scene> scene(const std::array<bool, 3>& layers) const;  // what plays now
     void takeAi();                       // an answer has arrived
     void localVariation(bool everything);
+    juce::var recipeCommand(const juce::String& name, const juce::var& a, bool& handled);  // what "Neue Variation" follows
+    juce::var recipesVar() const;
+    juce::String openedRecipe_;          // the file that was opened last, for the page
     void tell(const juce::String& text) { aiNote_ = text; ++aiNoteId_; ++harmonyVersion_; }
     uint64_t dice() { return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt())); }
     ai::Job ai_;
-    struct Asked { bool open = false, everything = false, listen = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
+    struct Asked { bool open = false, everything = false, listen = false, turns = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
     Asked asked_;
     std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
     std::atomic<float> songBpm_{120.0f};

@@ -27,6 +27,10 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
   der beste wird ein Schritt für Rückgängig. Ohne Schlüssel, ohne Internet oder ohne brauchbaren Vorschlag würfelt Keimling selbst.
 - **Neue Variation** würfelt oft und nimmt das Beste: Tauschakkorde, Phrasen über alle Takte, neue Muster und
   Übergänge. Die gewählte Folge bleibt erkennbar.
+- **Rechtsklick auf Neue Variation** öffnet die Einstellungen dazu, jede Auswahl spielt sofort:
+  **Akkordwechsel** auf 1/2, 1/4, 1/8 oder 1/16 im Takt (der Grundakkord auf der Eins bleibt, Bass, Pad und Arpeggio folgen),
+  **Wie oft**, **Quantisieren** von Aus bis 1/128 (gerade, triolisch, punktiert) und **Vorlagen** für EDM, Elektronisch, Trance,
+  House, Techno und mehr. Eigene Vorlagen speichern, laden und löschen. Mit KI-Schlüssel schreibt auch die KI Wechsel, Jev prüft sie.
 - **Dichte 100 %** spielt Bass, Pad und Arpeggio in jedem Takt. Ab 50 % ist die Harmonie in jedem Takt zu hören.
 - **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.
 - **Phasen** Keimen, Wachsen, Blühen mit eigenen Einstellungen. Automatisch folgen sie der Songposition:
@@ -191,7 +195,7 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 
 | Pfad | Inhalt |
 |---|---|
-| `include/keimling/ChordEngine.h`, `Arranger.h` | Akkord-Engine: nur spielbare Akkorde, Loop 1–128 Takte |
+| `include/keimling/ChordEngine.h`, `Arranger.h`, `Bridge.h` | Akkord-Engine: nur spielbare Akkorde, Loop 1–128 Takte |
 | `include/keimling/seed/` | Keimling-Samen: 3 Phasen, Grundwerte, 8 Slots, UUID-Speicher |
 | `include/keimling/Sequencer.h` | Samen → Notenliste, Loop-Wiedergabe im Echtzeit-Thread |
 | `plugin/Source/Genes.*`, `Synth.*` | Klang-DNA und Klangerzeugung |

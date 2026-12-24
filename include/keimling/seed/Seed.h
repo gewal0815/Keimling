@@ -73,6 +73,11 @@ struct Seed {
     // See ArrangerSettings::phrased. Files without it keep their chords until the next new variation.
     bool phrased = true;
     std::vector<FixedChord> composed;     // a written progression, see ArrangerSettings::composed
+    // Chord changes inside the bar, see ArrangerSettings::turns.
+    int turns = 0;
+    float turnAmount = 0.5f;
+    uint64_t turnSeed = 0;
+    int quantize = 0;                     // index into quantizeGrids(), saved by its id
     // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
     std::array<std::string, 3> layerSounds;
     int64_t createdAt = 0;            // unix seconds
@@ -94,6 +99,23 @@ struct Seed {
 
     static Stage nextStage(Stage s) { return Stage((int(s) + 1) % kNumStages); }
 };
+
+// The note values of the quantize list: straight, triplet and dotted. Index 0 = off.
+struct QuantizeGrid { std::string id; double beats; };
+inline const std::vector<QuantizeGrid>& quantizeGrids() {
+    static const std::vector<QuantizeGrid> list = [] {
+        std::vector<QuantizeGrid> g{{"", 0.0}};
+        for (const auto& [mark, scale] : {std::pair<const char*, double>{"", 1.0}, {"T", 2.0 / 3.0}, {".", 1.5}})
+            for (int n = 1; n <= 128; n *= 2) g.push_back({"1/" + std::to_string(n) + mark, 4.0 / n * scale});
+        return g;
+    }();
+    return list;
+}
+inline int quantizeIndex(const std::string& id) {
+    const auto& g = quantizeGrids();
+    for (size_t i = 0; i < g.size(); ++i) if (g[i].id == id) return int(i);
+    return 0;
+}
 
 namespace seed_detail {
 inline float clampf(float v, float lo, float hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : lo; }
@@ -163,21 +185,29 @@ inline void sanitise(Seed& s) {
     // One entry per place, sorted; places outside the loop are kept for when it grows again.
     std::vector<FixedChord> f;
     for (const auto& c : s.fixedChords) {
-        if (c.bar < 0 || c.bar >= kMaxBars || c.half < 0 || c.half > 1 || c.degree < 0 || c.degree > 6) continue;
+        if (c.bar < 0 || c.bar >= kMaxBars || c.pos < 0 || c.pos > 15 || c.degree < 0 || c.degree > 6) continue;
         if (c.typeIndex < 0 || c.typeIndex >= int(chordTypes().size())) continue;
-        f.erase(std::remove_if(f.begin(), f.end(), [&](const FixedChord& x) { return x.bar == c.bar && x.half == c.half; }), f.end());
+        f.erase(std::remove_if(f.begin(), f.end(), [&](const FixedChord& x) { return x.bar == c.bar && x.pos == c.pos; }), f.end());
         f.push_back(c);
     }
-    std::sort(f.begin(), f.end(), [](const FixedChord& a, const FixedChord& b) { return a.bar * 2 + a.half < b.bar * 2 + b.half; });
+    std::sort(f.begin(), f.end(), [](const FixedChord& a, const FixedChord& b) { return a.bar * 16 + a.pos < b.bar * 16 + b.pos; });
     s.fixedChords = std::move(f);
-    // A written progression has one chord per bar without gaps.
-    if (int(s.composed.size()) > kMaxBars) s.composed.resize(size_t(kMaxBars));
+    s.turns = turnGrid(s.turns);
+    s.turnAmount = clampf(s.turnAmount, 0.0f, 1.0f);
+    s.quantize = std::clamp(s.quantize, 0, int(quantizeGrids().size()) - 1);
+    // A written progression has a chord on the one of every bar without gaps. What stands
+    // behind it in the same bar comes in order.
+    int bar = -1, pos = 0;
     for (size_t i = 0; i < s.composed.size(); ++i) {
         auto& c = s.composed[i];
-        c.bar = int(i);
-        c.half = 0;
+        const bool inside = i > 0 && c.pos > pos && c.pos < 16 && c.bar == s.composed[i - 1].bar;
+        if (inside) pos = c.pos;
+        else { ++bar; pos = c.pos = 0; }
+        if (bar >= kMaxBars) { s.composed.resize(i); break; }
         if (c.degree < 0 || c.degree > 6 || c.typeIndex < 0 || c.typeIndex >= int(chordTypes().size())) { s.composed.clear(); break; }
     }
+    bar = -1;  // numbered afterwards, the old number was still needed above
+    for (auto& c : s.composed) c.bar = c.pos == 0 ? ++bar : bar;
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +261,8 @@ inline json::Value toJson(const Seed& s) {
         for (const auto& c : list) {
             auto j = json::Value::object();
             j["bar"] = c.bar;
-            j["half"] = c.half;
+            j["half"] = c.pos >= 8 ? 1 : 0;
+            if (c.pos % 8) j["pos"] = c.pos;
             j["degree"] = c.degree;
             j["type"] = chordTypes()[size_t(std::clamp(c.typeIndex, 0, int(chordTypes().size()) - 1))].suffix;
             out.push(std::move(j));
@@ -240,6 +271,13 @@ inline json::Value toJson(const Seed& s) {
     };
     o["fixedChords"] = chords(s.fixedChords);
     if (!s.composed.empty()) o["composedChords"] = chords(s.composed);
+    if (s.turns) {
+        std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(s.turnSeed));
+        o["chordChange"] = s.turns;
+        o["chordChangeAmount"] = double(s.turnAmount);
+        o["chordChangeSeed"] = std::string(buf);
+    }
+    if (s.quantize) o["quantize"] = quantizeGrids()[size_t(s.quantize)].id;
     auto ls = json::Value::array();
     for (const auto& n : s.layerSounds) ls.push(n);
     o["layerSounds"] = std::move(ls);
@@ -308,7 +346,9 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
             if (!j.isObject()) continue;
             FixedChord c;
             readI(j, "bar", c.bar);
-            readI(j, "half", c.half);
+            readI(j, "half", c.pos);
+            c.pos *= 8;
+            readI(j, "pos", c.pos);
             readI(j, "degree", c.degree);
             std::string type;
             readS(j, "type", type);
@@ -319,6 +359,10 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
     };
     readChords("fixedChords", s.fixedChords);
     readChords("composedChords", s.composed);
+    readI(o, "chordChange", s.turns);
+    readF(o, "chordChangeAmount", s.turnAmount);
+    if (auto* r = o.find("chordChangeSeed"); r && r->isString()) s.turnSeed = std::strtoull(r->asString().c_str(), nullptr, 16);
+    if (auto* q = o.find("quantize"); q && q->isString()) s.quantize = quantizeIndex(q->asString());
     if (auto* arr = o.find("layerSounds"); arr && arr->isArray()) {
         size_t i = 0;
         for (const auto& n : arr->items()) {

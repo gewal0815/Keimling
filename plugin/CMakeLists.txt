@@ -61,7 +61,7 @@ target_compile_definitions(keimling_song INTERFACE JUCE_USE_MP3AUDIOFORMAT=1)
 # Klang (Gene, Synth, Presets) und Keimling-Instrument
 set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Sampled.cpp Source/Presets.cpp)
 set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
-  Source/PluginProcessor.cpp Source/Commands.cpp Source/Ear.cpp Source/Grow.cpp Source/Ai.cpp Source/AiEar.cpp Source/AiKey.cpp
+  Source/PluginProcessor.cpp Source/Commands.cpp Source/Recipes.cpp Source/Ear.cpp Source/Grow.cpp Source/Ai.cpp Source/AiEar.cpp Source/AiKey.cpp
   Source/SongCommands.cpp Source/song/Dsp.cpp Source/song/Nets.cpp Source/song/Split.cpp Source/song/Snippets.cpp
   Source/song/Song.cpp Source/song/Gentle.cpp Source/song/Grow.cpp)
 set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}

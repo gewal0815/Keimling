@@ -2,6 +2,7 @@
 // Phasen nach Songposition, Akkorde wählen und festhalten, Tasten-Akkorde, Undo, Zustand.
 #include "Factory.h"
 #include "PluginProcessor.h"
+#include "Recipes.h"
 #include "song/Gentle.h"
 #include <memory>
 #include <cstdio>
@@ -112,10 +113,10 @@ int main (int argc, char** argv)
         const auto before = chordNames (p);
         p.command ("h.gene", args ({ { "i", 12 }, { "v", 0.9 } }));
         CHECK (chordNames (p) == before, "Dynamik würfelt die Akkorde nicht neu");
-        const auto list = p.command ("h.choices", args ({ { "s", 0 }, { "bar", 2 }, { "half", 0 } }));
+        const auto list = p.command ("h.choices", args ({ { "s", 0 }, { "bar", 2 }, { "pos", 0 } }));
         CHECK (list.size() > 10, "Auswahl spielbarer Akkorde");
         const auto pick = list[4];
-        p.command ("h.fix", args ({ { "bar", 2 }, { "half", 0 }, { "d", pick["d"] }, { "t", pick["t"] } }));
+        p.command ("h.fix", args ({ { "bar", 2 }, { "pos", 0 }, { "d", pick["d"] }, { "t", pick["t"] } }));
         const auto want = pick["n"].toString() + "*";
         CHECK (juce::StringArray::fromTokens (chordNames (p), " ", "")[2] == want, "gewählter Akkord steht im Takt");
         p.command ("h.set", args ({ { "k", "progression" }, { "v", 0 } }));
@@ -127,7 +128,7 @@ int main (int argc, char** argv)
         CHECK (chordNames (p) == a, "Undo");
         p.command ("h.redo", {});
         CHECK (chordNames (p) == b, "Redo");
-        p.command ("h.reroll", args ({ { "s", 0 }, { "bar", 1 }, { "half", 0 } }));
+        p.command ("h.reroll", args ({ { "s", 0 }, { "bar", 1 }, { "pos", 0 } }));
         const auto c = juce::StringArray::fromTokens (chordNames (p), " ", "");
         CHECK (c[1].endsWith ("*") && c[1] != juce::StringArray::fromTokens (b, " ", "")[1] + "*", "einzelner Akkord neu gewürfelt");
         p.command ("h.unlockAll", {});
@@ -136,6 +137,95 @@ int main (int argc, char** argv)
         juce::MidiFile mf; juce::FileInputStream in ((juce::File (file)));
         CHECK (in.openedOk() && mf.readFrom (in) && mf.getNumTracks() == 3 && mf.getTrack (0)->getNumEvents() > 4, "MIDI-Export mit 3 Spuren");
         juce::File (file).deleteFile();
+    }
+
+    // ---------- Dialog hinter „Neue Variation“: Wechsel im Takt, Quantisieren, Vorlagen ----------
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("keimling-vorlagen", {});
+        recipe::setFolder (dir);
+        auto count = [&] { return p.command ("h.chords", args ({ { "s", 0 } }))["chords"].size(); };
+        const auto state = juce::JSON::toString (p.harmonyVar()["genes"]);
+        const auto plain = chordNames (p);
+        p.command ("h.turns", args ({ { "v", 8 } }));
+        const auto eighths = chordNames (p);
+        CHECK (count() > 8 && (int) p.harmonyVar()["turns"] == 8 && eighths != plain, "Akkordwechsel auf Achteln");
+        p.command ("h.turns", args ({ { "amount", 1.0 } }));
+        const int many = count();
+        p.command ("h.turns", args ({ { "amount", 0.0 } }));
+        CHECK (many > count(), "Wie oft: mehr oder weniger Wechsel");
+        p.command ("h.undo", {}); p.command ("h.undo", {});
+        CHECK (chordNames (p) == plain, "Jede Auswahl lässt sich zurücknehmen");
+
+        // Ein Wechsel mitten im Takt lässt sich wählen und festhalten
+        p.command ("h.turns", args ({ { "v", 16 }, { "amount", 1.0 } }));
+        const auto all = p.command ("h.chords", args ({ { "s", 0 } }))["chords"];
+        for (const auto& c : *all.getArray())
+            if ((int) c[4] % 4 == 3)
+            {
+                const auto place = args ({ { "s", 0 }, { "bar", c[3] }, { "pos", c[4] } });
+                CHECK (p.command ("h.choices", place).size() > 10, "Auswahl für einen Akkord auf einem Sechzehntel");
+                p.command ("h.lock", place);
+                p.command ("h.variation", {});
+                bool kept = false;
+                const auto after = p.command ("h.chords", args ({ { "s", 0 } }))["chords"];
+                for (const auto& x : *after.getArray())
+                    kept = kept || (x[3] == c[3] && x[4] == c[4] && x[2] == c[2] && (int) x[5] == 1);
+                CHECK (kept, "Festgehaltener Akkord im Takt bleibt");
+                break;
+            }
+        p.command ("h.unlockAll", {});
+
+        const auto grids = p.command ("h.info", {})["quantize"];
+        CHECK (grids.size() == 25 && grids[8].toString() == "1/128", "Quantisieren bis 1/128");
+        auto starts = [&] { std::vector<int> s; const auto n = p.command ("h.notes", args ({ { "s", 2 }, { "from", 0 }, { "to", 32 } })); for (int i = 2; i < n.size(); i += 5) s.push_back ((int) n[i]); return s; };
+        p.command ("h.turns", args ({ { "v", 0 } }));
+        for (int k = 0; k < 3; ++k) p.command ("h.stageSet", args ({ { "s", k }, { "k", "swing" }, { "v", 0 } }));
+        p.command ("h.quantize", args ({ { "i", 3 } }));   // 1/4
+        bool on = true;
+        for (int s : starts()) on = on && s % 96 == 0;
+        CHECK (on && ! starts().empty(), "1/4 legt alle Noten auf die Schläge");
+        p.command ("h.quantize", args ({ { "i", 0 } }));
+
+        // Vorlagen: jede klingt und hält alle Regeln ein
+        const auto rec = p.command ("h.recipes", {})["factory"];
+        bool good = rec.size() >= 30;
+        juce::StringArray groups;
+        for (int i = 0; i < rec.size(); ++i)
+        {
+            groups.addIfNotAlreadyThere (rec[i]["group"].toString());
+            const auto before = chordNames (p);
+            const auto key = p.harmonyVar()["key"];
+            const auto h = p.command ("h.recipe", args ({ { "i", i } }));
+            const auto& f = recipe::factory()[(size_t) i];
+            if (chordNames (p) == before || h["key"] != key || (int) h["turns"] != f.turns || keimling::progressions()[(size_t) (int) h["prog"]].id != std::string (f.progression)
+                || (*f.quantize != 0) != ((int) h["quantize"] > 0)) { good = false; std::printf ("   Vorlage %s\n", f.name); }
+        }
+        CHECK (good && groups.contains ("EDM") && groups.contains ("Elektronisch") && groups.contains ("Trance"), "Werks-Vorlagen");
+
+        // Eigene: speichern, etwas anderes spielen, laden, löschen
+        const auto mine = chordNames (p);
+        const auto saved = p.command ("h.recipeSave", args ({ { "name", juce::String::fromUTF8 ("Süße Wechsel") } }));
+        const auto id = saved["saved"].toString();
+        CHECK (id.isNotEmpty() && saved["own"].size() == 1 && saved["own"][0]["name"].toString() == juce::String::fromUTF8 ("Süße Wechsel"), "Eigene Vorlage gespeichert");
+        p.command ("h.recipe", args ({ { "i", 0 } }));
+        const auto layer = p.harmonyVar()["layers"];
+        CHECK (chordNames (p) != mine, "andere Vorlage klingt anders");
+        p.command ("h.recipe", args ({ { "id", id } }));
+        CHECK (chordNames (p) == mine && juce::JSON::toString (p.harmonyVar()["layers"]) == juce::JSON::toString (layer), "Eigene Vorlage bringt ihre Akkorde zurück, die Klänge bleiben");
+        const auto copy = dir.getParentDirectory().getChildFile ("keimling-vorlage-kopie.json");
+        recipe::fileOf (id).copyFileTo (copy);
+        CHECK (p.command ("h.recipeSave", args ({ { "name", juce::String::fromUTF8 ("Süße Wechsel") } }))["own"].size() == 1, "Gleicher Name ersetzt");
+        CHECK (p.command ("h.recipeDelete", args ({ { "id", id } }))["own"].size() == 0 && ! (bool) p.command ("h.recipe", args ({ { "id", id } })), "Gelöscht");
+        CHECK (! (bool) p.command ("h.recipe", args ({ { "id", "../../x" } })), "Falsche Kennung");
+        p.command ("h.recipe", args ({ { "i", 1 } }));
+        CHECK ((bool) p.command ("h.recipeOpen", args ({ { "path", copy.getFullPathName() } })) && chordNames (p) == mine && p.command ("h.recipes", {})["own"].size() == 1, "Vorlage aus einer Datei");
+        copy.replaceWithText ("{\"format\":\"etwas\"}");
+        CHECK (! (bool) p.command ("h.recipeOpen", args ({ { "path", copy.getFullPathName() } })) && chordNames (p) == mine, "Fremde Datei wird abgelehnt");
+        copy.deleteFile();
+        dir.deleteRecursively();
+        recipe::setFolder ({});
+        // zurück zum Anfang
+        while (juce::JSON::toString (p.harmonyVar()["genes"]) != state || (int) p.harmonyVar()["turns"] != 0) if ((int) p.command ("h.undo", {})["undo"] == 0) break;
     }
 
     // ---------- Phasen folgen der Songposition ----------

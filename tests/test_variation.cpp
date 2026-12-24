@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <tuple>
 
 using namespace keimling;
 
@@ -158,11 +159,101 @@ static void testSpeed() {
     std::printf("one variation over 32 bars: %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count() / 5);
 }
 
+// Chord changes inside the bar: right places, right notes, the chords on the one stay.
+static void testTurns() {
+    double perBar[5] = {};
+    int n = 0;
+    for (int k = 0; k < 600; ++k) {
+        Seed s = makeBaseSeed();
+        s.genome = dice(uint64_t(k) + 9000);
+        s.genome[gene::HarmonicRhythm] = 0.5f;
+        s.progression = k % int(progressions().size());
+        s.loopBars = 1 + k % 17;
+        s.randomSeed = uint64_t(k) * 31 + 7;
+        s.stage(Stage::Wachsen).density = 1.0f;
+        s.turnAmount = float(k % 5) / 4.0f;
+        const auto plain = buildSnapshot(s, Stage::Wachsen).arrangement;
+        const int grids[] = {0, 2, 4, 8, 16};
+        for (int g = 1; g < 5; ++g) {
+            s.turns = grids[g];
+            s.quantize = k % int(quantizeGrids().size());
+            const auto snap = buildSnapshot(s, Stage::Wachsen);
+            const auto v = judge(snap, true);
+            CHECK(v.ok(), "1/%d, case %d: %s", s.turns, k, v.why().c_str());
+            size_t on = 0;
+            bool finest = false;
+            double at = 0.0;
+            for (const auto& c : snap.arrangement.chords) {
+                CHECK(std::abs(c.startBeat - at) < 1e-9, "no gap between the chords, case %d", k);
+                at = c.startBeat + c.lengthBeats;
+                const double in = c.startBeat - c.bar * 4, step = 4.0 / s.turns;
+                if (in < 1e-9) {
+                    CHECK(on < plain.chords.size(), "case %d", k);
+                    while (on < plain.chords.size() && plain.chords[on].bar < c.bar) ++on;
+                    CHECK(plain.chords[on].chord.degree == c.chord.degree, "the chord on the one stays, 1/%d, case %d", s.turns, k);
+                } else {  // a passing chord on the second half is there without changes, too
+                    CHECK(std::abs(std::remainder(in, step)) < 1e-9, "change off the grid, case %d", k);
+                    finest = finest || std::abs(std::remainder(in, step * 2)) > 1e-9;
+                }
+            }
+            CHECK(std::abs(at - snap.loopLengthBeats) < 1e-9, "the chords fill the loop, case %d", k);
+            CHECK(finest, "1/%d is heard, case %d, %d bars", s.turns, k, s.loopBars);
+            perBar[g] += double(snap.arrangement.chords.size()) / s.loopBars / 600.0;
+            ++n;
+        }
+    }
+    for (int g = 2; g < 5; ++g) CHECK(perBar[g] > perBar[g - 1], "finer means more changes");
+    std::printf("changes: %d cases, chords per bar %.1f %.1f %.1f %.1f\n", n, perBar[1], perBar[2], perBar[3], perBar[4]);
+
+    // Thrown again: other changes, same chords on the one. Chosen chords stay, also in between.
+    Seed s = makeBaseSeed();
+    s.randomSeed = 3;
+    s.turns = 8;
+    const Seed t = varyTurns(s, 5);
+    CHECK(chordLine(t) != chordLine(s) && t.randomSeed == s.randomSeed, "only the changes are new");
+    s.fixedChords = {{2, 0, 0, 0}, {2, 7, 3, 0}, {2, 14, 4, 0}};
+    int found = 0;
+    for (const auto& c : buildSnapshot(vary(s, 77)).arrangement.chords)
+        if (c.bar == 2) found += c.startBeat == 8.0 ? c.chord.degree == 0 : c.startBeat == 9.75 ? c.chord.degree == 3 : c.startBeat == 11.5 && c.chord.degree == 4;
+    CHECK(found == 3, "chosen chords inside a bar");
+    const auto back = seedFromJsonText(toJson(s).dump());
+    CHECK(back && back->turns == 8 && back->turnSeed == s.turnSeed && chordLine(*back) == chordLine(s), "saved and loaded");
+}
+
+static void testQuantize() {
+    CHECK(quantizeGrids().size() == 25 && quantizeGrids()[size_t(quantizeIndex("1/128"))].beats == 1.0 / 32.0, "the list");
+    CHECK(std::abs(quantizeGrids()[size_t(quantizeIndex("1/8T"))].beats - 1.0 / 3.0) < 1e-12 && quantizeGrids()[size_t(quantizeIndex("1/8."))].beats == 0.75, "triplet and dotted");
+    for (int k = 0; k < 400; ++k) {
+        Seed s = makeBaseSeed();
+        s.genome = dice(uint64_t(k) + 100);
+        s.randomSeed = uint64_t(k) + 1;
+        s.turns = k % 2 ? 16 : 0;
+        for (auto& st : s.stages) st.swing = 0.0f;
+        s.quantize = 1 + k % 24;
+        const double raster = quantizeGrids()[size_t(s.quantize)].beats;
+        const auto snap = buildSnapshot(s, Stage::Bluehen);
+        std::set<std::tuple<int, int, double>> seen;
+        for (const auto& n : snap.notes) {
+            const bool line = std::abs(std::remainder(n.startBeat, raster)) < 1e-6;
+            const bool chord = std::any_of(snap.arrangement.chords.begin(), snap.arrangement.chords.end(), [&](const auto& c) { return std::abs(c.startBeat - n.startBeat) < 1e-6; });
+            CHECK(line || chord, "note at %f, raster %s, case %d", n.startBeat, quantizeGrids()[size_t(s.quantize)].id.c_str(), k);
+            CHECK(seen.insert({int(n.part), n.pitch, n.startBeat}).second, "a note twice, case %d", k);
+        }
+        CHECK(!snap.notes.empty(), "case %d", k);
+    }
+    Seed s = makeBaseSeed();
+    s.quantize = quantizeIndex("1/16T");
+    const auto back = seedFromJsonText(toJson(s).dump());
+    CHECK(back && back->quantize == s.quantize, "quantize saved and loaded");
+}
+
 int main() {
     testFullDensity();
     testDensitySteps();
     testVariations();
     testFixedChordsStay();
+    testTurns();
+    testQuantize();
     testScaleFollowsProgression();
     testThrownGenes();
     testSpeed();

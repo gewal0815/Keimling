@@ -2,6 +2,7 @@
 // randomised chord arrangement of 1..128 bars, using only playable chords.
 #pragma once
 
+#include "Bridge.h"
 #include "ChordEngine.h"
 
 #include <cmath>
@@ -71,10 +72,10 @@ struct Arrangement {
 };
 
 // A chord the user chose or locked. Kept as scale degree + type, so it follows
-// the key. `half` is the second half of a bar (used with 2 chords per bar).
+// the key. `pos` is the place inside the bar in sixteenths, 8 = the second half.
 struct FixedChord {
     int bar = 0;
-    int half = 0;
+    int pos = 0;
     int degree = 0;                // 0..6
     int typeIndex = 0;             // index into chordTypes()
 };
@@ -182,9 +183,16 @@ struct ArrangerSettings {
     // 0..1: how full it is. 1 = bass, pad and arpeggio in every bar. Below 0 the
     // presence genes roll the dice for each bar, as seeds of version 1 expect.
     double density = -1.0;
-    // A written progression, one chord per bar from bar 0 on, repeated over the loop.
+    // A written progression from bar 0 on, repeated over the loop. Every bar has a chord
+    // on the one and may have more behind it.
     // Comes before `progression`; chosen chords (`fixed`) still win.
     std::vector<FixedChord> composed;
+    // Chord changes inside the bar (phrased only), see Bridge.h: the note value they fall
+    // on (0 = none, 2, 4, 8, 16), how many (0..1) and their own dice, so that the changes
+    // can be thrown again while the chords on the one stay.
+    int turns = 0;
+    double turnAmount = 0.5;
+    uint64_t turnSeed = 0;
 };
 
 namespace detail {
@@ -237,7 +245,7 @@ inline bool plainDegree(ScaleType sc, int d) {
 
 // One place for a chord in the loop.
 struct Place {
-    int bar = 0, half = 0;
+    int bar = 0, pos = 0;     // pos in sixteenths
     double start = 0.0, length = 4.0;
     int degree = 0;
     int type = -1;            // written chord type, -1 = the dice decide
@@ -245,6 +253,7 @@ struct Place {
     int phrase = 0;           // counts phrases from 0
     bool contrast = false;    // the phrase that answers with something else
     bool last = false;        // ends its phrase
+    bool moving = false;      // its bar has changes inside: the groove runs on, the notes follow
 };
 
 // How one phrase plays its patterns. The default changes nothing.
@@ -310,7 +319,7 @@ public:
         for (int i = 0; i < totalSlots; ++i) {
             Place p;
             p.bar = i / chordsPerBar;
-            p.half = i % chordsPerBar;
+            p.pos = i % chordsPerBar * a.beatsPerBar * 2;
             p.start = i * length;
             p.length = length;
             p.degree = degrees[size_t(i)];
@@ -325,7 +334,7 @@ public:
         for (const auto& f : s.fixed) {
             if (f.degree < 0 || f.degree > 6 || f.typeIndex < 0 || f.typeIndex >= int(chordTypes().size())) continue;
             for (size_t i = 0; i < places.size(); ++i)
-                if (places[i].bar == f.bar && places[i].half == f.half) {
+                if (places[i].bar == f.bar && places[i].pos == f.pos) {
                     fixed[i] = &f;
                     places[i].degree = f.degree;
                 }
@@ -362,7 +371,12 @@ public:
             Rng slotRng(mix(s.seed, 0x1000u + uint64_t(place.colour)));
             Rng& typeRng = s.stable ? slotRng : rng;
             shuffleWeighted(typeRng, types, g[gene::Complexity], s.stable ? 0.6 : 0.0);
-            if (s.phrased && place.half == 0 && place.bar % 4 == 0)  // a phrase opens with a clear major or minor chord
+            if (place.moving && place.length <= 1.0)  // in passing a plain chord is clearer
+                std::stable_partition(types.begin(), types.end(), [&](int t) {
+                    const int c = chordTypes()[size_t(t)].complexity;
+                    return c == 0 || (c == 2 && place.length > 0.5);
+                });
+            if (s.phrased && place.pos == 0 && place.bar % 4 == 0)  // a phrase opens with a clear major or minor chord
                 std::stable_partition(types.begin(), types.end(), [](int t) {
                     const auto& iv = chordTypes()[size_t(t)].intervals;
                     return iv[1] == 3 || iv[1] == 4;
@@ -503,7 +517,7 @@ private:
         for (int i = 0; i < slots; ++i) {
             Place x;
             x.bar = i / chordsPerBar;
-            x.half = i % chordsPerBar;
+            x.pos = i % chordsPerBar * a.beatsPerBar * 2;
             x.length = double(a.beatsPerBar) / chordsPerBar;
             x.start = i * x.length;
             x.phrase = i / phraseLen;
@@ -518,12 +532,15 @@ private:
         }
 
         const bool written = !s.composed.empty();
+        const int writtenBars = written ? s.composed.back().bar + 1 : 0;
+        const bool writtenTurns = std::any_of(s.composed.begin(), s.composed.end(), [](const FixedChord& c) { return c.pos > 0; });
         if (written) {
-            for (auto& x : p) {
-                const auto& c = s.composed[size_t(x.bar) % s.composed.size()];
-                x.degree = std::clamp(c.degree, 0, 6);
-                x.type = c.typeIndex;
-            }
+            for (auto& x : p)
+                for (const auto& c : s.composed)
+                    if (c.pos == 0 && c.bar == x.bar % writtenBars) {
+                        x.degree = std::clamp(c.degree, 0, 6);
+                        x.type = c.typeIndex;
+                    }
         } else if (!drone) {
             for (int start = 0; start < slots; start += phraseLen) {
                 const int end = std::min(slots, start + phraseLen), n = end - start;
@@ -562,13 +579,13 @@ private:
                 bool split = rng.chance(0.08 + 0.2 * tension) && p[i].last && !drone && !written && p.size() > 2 && pass >= 0;
                 bool first = false, second = false;
                 for (const auto& f : s.fixed)
-                    if (f.bar == p[i].bar) (f.half == 1 ? second : first) = true;
+                    if (f.bar == p[i].bar) (f.pos == a.beatsPerBar * 2 ? second : first) = true;
                 if (first) split = false;    // a chosen chord keeps its whole bar ...
                 if (second) split = true;    // ... unless the second half was chosen too
                 if (!split) continue;
                 out.back().length *= 0.5;
                 Place x = out.back();
-                x.half = 1;
+                x.pos = a.beatsPerBar * 2;
                 x.start += x.length;
                 x.degree = pass >= 0 ? pass : now;
                 x.type = -1;
@@ -578,7 +595,75 @@ private:
             }
             p = std::move(out);
         }
+        addTurns(p, a, s, writtenTurns, writtenBars, tension, usable, minor);
         return p;
+    }
+
+    // Chord changes inside the bars: written ones, thrown ones and places the user chose.
+    static void addTurns(std::vector<detail::Place>& p, const Arrangement& a, const ArrangerSettings& s, bool writtenTurns, int writtenBars,
+                         double tension, const std::array<bool, 7>& usable, bool minor) {
+        using namespace detail;
+        // Splits the place that holds this moment of its bar.
+        auto put = [](std::vector<Place>& list, int bar, int pos, int degree, int type) {
+            for (size_t i = list.size(); i-- > 0;) {
+                Place& x = list[i];
+                if (x.bar != bar || x.pos >= pos) continue;
+                const double at = double(pos - x.pos) * 0.25;
+                if (at > x.length - 0.2) return;
+                Place y = x;
+                y.pos = pos;
+                y.start += at;
+                y.length -= at;
+                y.degree = degree;
+                y.type = type;
+                y.colour = x.colour + 200 * (pos - x.pos);
+                x.length = at;
+                x.last = false;
+                list.insert(list.begin() + long(i) + 1, y);
+                for (auto& z : list) if (z.bar == bar) z.moving = true;
+                return;
+            }
+        };
+        std::vector<bool> chosen(size_t(a.bars), false);  // the user decides about these bars
+        for (const auto& f : s.fixed) if (f.bar >= 0 && f.bar < a.bars) chosen[size_t(f.bar)] = true;
+
+        std::vector<Place> out;
+        out.reserve(p.size() * 4);
+        const int grid = turnGrid(s.turns);
+        const uint64_t dice = mix(s.seed, s.turnSeed ^ 0x9000u);
+        for (size_t i = 0; i < p.size(); ++i) {
+            const Place& x = p[i];
+            out.push_back(x);
+            if (chosen[size_t(x.bar)]) continue;
+            if (writtenTurns) {
+                for (const auto& c : s.composed)
+                    if (c.pos > 0 && c.bar == x.bar % writtenBars) put(out, x.bar, c.pos, std::clamp(c.degree, 0, 6), c.typeIndex);
+                continue;
+            }
+            if (grid == 0) continue;
+            const int inPhrase = x.bar % 4;
+            Rng when(mix(dice, 0x100u + uint64_t(x.colour)));
+            const double often = (0.45 + 0.55 * s.turnAmount) * (inPhrase == 0 ? 0.85 : 1.0);
+            const bool moves = when.chance(often) || x.last || s.turnAmount >= 0.99;
+            // The rhythm of the changes comes back in every phrase: statement in the bars
+            // 1 and 3, answer in 2, more movement in 4.
+            const int kind = inPhrase == 1 ? 1 : inPhrase == 3 ? 2 : 0;
+            Rng rhythm(mix(dice, uint64_t(kind) + (x.contrast ? 10u : 0u) + uint64_t(x.pos) * 32u));
+            const int length = int(std::lround(x.length * 4.0));
+            auto places = turnMotif(rhythm, grid, s.turnAmount, length, kind == 2);
+            if (!moves || places.empty()) continue;
+            // The second half of a repeated phrase takes another way.
+            Rng path(mix(dice, 0x5000u + uint64_t(x.colour) + (inPhrase >= 2 ? 0x10000u * uint64_t(x.phrase) : 0u)));
+            const int next = p[(i + 1) % p.size()].degree;
+            for (int& q : places) q += x.pos;  // heavy and light count from the one of the bar
+            const auto degrees = bridge(path, x.degree, next, places, usable,
+                                        [&](int from, int to) { return degreeWeight(from, to, tension, minor); });
+            for (size_t k = 0; k < degrees.size(); ++k) put(out, x.bar, places[k], degrees[k], -1);
+        }
+        for (const auto& f : s.fixed)
+            if (f.pos > 0 && std::none_of(out.begin(), out.end(), [&](const Place& x) { return x.bar == f.bar && x.pos == f.pos; }))
+                put(out, f.bar, f.pos, std::clamp(f.degree, 0, 6), -1);
+        p = std::move(out);
     }
 
     // Voices the last chord so that it moves smoothly from the one before and into the first.
@@ -675,6 +760,62 @@ private:
     static int chordThird(const Chord& c) { return chordTypes()[size_t(c.typeIndex)].intervals[1]; }
     static int chordFifth(const Chord& c) { return chordTypes()[size_t(c.typeIndex)].intervals[2]; }
 
+    // One chord of a bar with changes: the root right at the change, then whatever the
+    // groove plays until the next one. All times count from the one of the bar.
+    template <class Add>
+    static void movingBass(const BarSlot& slot, double from, int root, int fifth, int third, int style, int mode,
+                           const detail::Groove& groove, int beats, Add&& add) {
+        struct Hit { double at; int pitch; double length; };
+        const double end = from + slot.lengthBeats;
+        std::vector<Hit> line{{from, root, style <= 1 ? 0.45 : slot.lengthBeats}};
+        auto more = [&](double at, int pitch, double length) {
+            if (at > from + 0.2 && at < end - 1e-6) line.push_back({at, pitch, length});
+        };
+        if (style == 0) {
+            for (int b = 0; b < beats; ++b) more(b + 0.5, root, 0.4);
+        } else if (style == 1) {
+            for (int k = 0; k < beats * 2; ++k) more(k * 0.5, root + (k % 2 ? 12 : 0), 0.42);
+        } else if (style == 3) {
+            const int walk[4] = {root, third, fifth, third};
+            size_t n = 1;
+            for (int b = 0; b < beats; ++b)
+                if (b > from + 0.2) more(b, walk[n++ % 4], 0.92);
+        } else if (style == 4) {
+            for (int base = 0; base < beats; base += 4)
+                for (double h : {0.0, 1.5, 3.0}) more(base + h, h == 3.0 ? fifth : root, 1.4);
+        } else if (mode > 0) {
+            for (int b = 0; b < beats; ++b) {
+                const double push = groove.bass == 2 ? 0.5 : groove.bass == 1 && b == 1 ? 0.5 : 0.0;
+                more(b + push, mode == 2 && b % 2 ? fifth : root, 0.9);
+            }
+        }
+        for (size_t i = 0; i < line.size(); ++i) {
+            const double until = i + 1 < line.size() ? line[i + 1].at : end;
+            add(Part::Bass, line[i].pitch, line[i].at - from, std::min(line[i].length, (until - line[i].at) * 0.95), i > 0 ? 0.85 : from > 0.0 ? 0.94 : 1.0);
+        }
+    }
+
+    template <class Hit>
+    static void movingPad(double L, double from, int rhythm, int beats, Hit&& hit) {
+        std::vector<double> at{from};
+        double length = L;
+        auto more = [&](double t) { if (t > from + 0.2 && t < from + L - 1e-6) at.push_back(t); };
+        switch (rhythm) {
+            case 0: length = 0.4; for (int b = 0; b < beats; ++b) more(b + 0.5); break;
+            case 1: length = 0.8; for (int b = 0; b < beats; ++b) more(b); break;
+            case 2: length = 0.35; for (int k = 0; k < beats * 2; ++k) more(k * 0.5); break;
+            case 4: length = 1.9; for (int b = 0; b < beats; b += 2) more(b); break;
+            case 5: length = 2.3; for (int b = 0; b < beats; b += 4) more(b + 1.5); break;
+            case 6: length = 1.35; for (int b = 0; b < beats; b += 4) { more(b + 1.5); more(b + 3.0); } break;
+            default: break;
+        }
+        if (rhythm == 0 && from == 0.0 && at.size() > 1) at.erase(at.begin());  // stays an off-beat
+        for (size_t i = 0; i < at.size(); ++i) {
+            const double until = i + 1 < at.size() ? at[i + 1] : from + L;
+            hit(at[i] - from, std::min(length, until - at[i]), i > 0 ? 0.62 : 0.72);
+        }
+    }
+
     static void orchestrate(Arrangement& a, const Genome& g, Rng& shared, const ArrangerSettings& s,
                             const std::vector<detail::Place>& places) {
         using namespace detail;
@@ -722,6 +863,10 @@ private:
                 a.notes.push_back({pitch, slot.startBeat + at, len, std::clamp(int(std::lround(v)), 1, 127), part});
             };
             const double L = slot.lengthBeats;
+            // In a bar with chord changes the patterns run through the whole bar; each chord
+            // plays the part of them that falls into its time, and starts with a hit of its own.
+            const bool moving = place.moving;
+            const double from = moving ? place.pos * 0.25 : 0.0;
 
             // Bass: root in octave 2 (always plays, it anchors the loop).
             int bass = 36 + (slot.chord.rootPc % 12);
@@ -730,7 +875,8 @@ private:
             const int fifthUp = chordFifth(slot.chord);
             const int fifth = bass + (bassStyle == 2 && s.density < 0.0 ? 7 : fifthUp);
             const int hits = int(L);
-            switch (bassStyle) {
+            if (moving) movingBass(slot, from, bass, fifth, bass + chordThird(slot.chord), bassStyle, bassMode, groove, a.beatsPerBar, add);
+            else switch (bassStyle) {
                 case 0:  // off-beat 8ths; the root on the one keeps the ground
                     add(Part::Bass, bass, 0.0, 0.4, 1.0);
                     for (int b = 0; b < hits; ++b) add(Part::Bass, bass, b + 0.5, 0.4, 0.9);
@@ -819,13 +965,14 @@ private:
                     const int n = int(notes.size());
                     for (int k = 0; k < n; ++k) {
                         const int order = strum >= 0.0 ? n - 1 - k : k;  // > 0: high to low
-                        const double late = std::abs(strum) * 0.25 * order / std::max(1, n - 1);
+                        const double late = std::abs(strum) * 0.25 * order / std::max(1, n - 1) * (moving ? std::min(1.0, len) : 1.0);
                         add(Part::Pad, notes[size_t(k)], at + late, std::max(0.05, len - late), scale);
                     }
                 };
                 const bool sparse = s.density >= 0.0 && padFull < 0.2;  // few long chords
                 const bool vary = groove.pad > 0 && L >= 4.0 && !sparse;
-                switch (sparse ? 3 : padRhythm) {
+                if (moving) movingPad(L, from, sparse ? 3 : padRhythm, a.beatsPerBar, hit);
+                else switch (sparse ? 3 : padRhythm) {
                     case 0: for (double t = 0.5; t < L; t += 1.0) hit(t, 0.4, 0.7); break;                       // off-beats
                     case 1: for (double t = 0.0; t < L; t += 1.0) hit(t, 0.8, t == 0.0 ? 0.74 : 0.62); break;    // quarters
                     case 2: for (double t = 0.0; t < L; t += 0.5) hit(t, 0.35, std::fmod(t, 1.0) == 0.0 ? 0.7 : 0.55); break;
@@ -874,19 +1021,21 @@ private:
                 if (dir == 1) std::reverse(seq.begin(), seq.end());
                 if (dir == 2 && seq.size() > 2)
                     for (size_t i = seq.size() - 2; i > 0; --i) seq.push_back(seq[i]);
-                const int steps = int(L * arpPerBeat);
+                const int first = int(std::ceil(from * arpPerBeat - 1e-6));
+                const int steps = moving ? int(std::ceil((from + L) * arpPerBeat - 1e-6)) : int(L * arpPerBeat);
                 const double len = 1.0 / arpPerBeat;
                 static const bool fiveOfEight[8] = {true, false, true, true, false, true, true, false};
                 static const bool threeThreeTwo[8] = {true, false, false, true, false, false, true, false};
-                size_t played = size_t(groove.arpStart);
-                for (int k = 0; k < steps; ++k) {
+                size_t played = size_t(groove.arpStart + first);
+                for (int k = first; k < steps; ++k) {
                     const bool run = groove.fill && k >= steps - arpPerBeat;  // every step in the last beat
                     if (!run && arpPattern == 0 && !fiveOfEight[k % 8]) continue;
                     if (!run && arpPattern == 2 && !threeThreeTwo[k % 8]) continue;
                     if (k % arpPerBeat != 0 && arpFull < 0.95 && arpRng.chance((0.95 - arpFull) * 0.6)) continue;
                     const int p = arpDir == 3 ? seq[size_t(arpRng.range(0, int(seq.size()) - 1))] : seq[played % seq.size()];
                     ++played;
-                    add(Part::Arp, p, k * len, len * arpGate, k % arpPerBeat == 0 ? 0.8 : 0.65);
+                    const double at = k * len - from;
+                    add(Part::Arp, p, at, moving ? std::min(len * arpGate, L - at) : len * arpGate, k % arpPerBeat == 0 ? 0.8 : 0.65);
                 }
             }
         }

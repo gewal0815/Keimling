@@ -4,6 +4,7 @@
 
 #include "Factory.h"
 #include "Presets.h"
+#include "Recipes.h"
 
 #include <cmath>
 
@@ -356,6 +357,9 @@ juce::var KeimlingProcessor::harmonyVar() const {
     o->setProperty("prog", s.progression);
     o->setProperty("fixed", int(s.fixedChords.size()));
     o->setProperty("ai", aiVar());
+    o->setProperty("turns", s.turns);                // chord changes inside the bar
+    o->setProperty("turnAmount", r4(s.turnAmount));
+    o->setProperty("quantize", s.quantize);
     o->setProperty("written", !s.composed.empty());  // chords proposed by the language model
     o->setProperty("stage", int(s.currentStage));
     o->setProperty("autoAdvance", s.autoAdvance);
@@ -400,7 +404,10 @@ juce::var KeimlingProcessor::harmonyVar() const {
     return root;
 }
 
-// Chords of one stage: [start, length, name, bar, half, fixed].
+// The place of a chord inside its bar in sixteenths, as in FixedChord.
+static int posOf(const keimling::BarSlot& c, int beatsPerBar = 4) { return int(std::lround((c.startBeat - c.bar * beatsPerBar) * 4.0)); }
+
+// Chords of one stage: [start, length, name, bar, pos, fixed].
 juce::var KeimlingProcessor::chordsVar(int stage) const {
     using namespace keimling;
     std::vector<FixedChord> fixed;
@@ -417,14 +424,14 @@ juce::var KeimlingProcessor::chordsVar(int stage) const {
     const juce::var root(o);
     juce::Array<juce::var> chords;
     for (const auto& c : snap.arrangement.chords) {
-        const int half = c.startBeat - c.bar * snap.beatsPerBar > 0.01 ? 1 : 0;
-        const bool f = std::any_of(fixed.begin(), fixed.end(), [&](const auto& x) { return x.bar == c.bar && x.half == half; });
+        const int pos = posOf(c, snap.beatsPerBar);
+        const bool f = std::any_of(fixed.begin(), fixed.end(), [&](const auto& x) { return x.bar == c.bar && x.pos == pos; });
         juce::Array<juce::var> x;
         x.add(c.startBeat);
         x.add(c.lengthBeats);
         x.add(juce::String(c.chord.name()));
         x.add(c.bar);
-        x.add(half);
+        x.add(pos);
         x.add(f ? 1 : 0);
         chords.add(juce::var(x));
     }
@@ -456,7 +463,7 @@ juce::var KeimlingProcessor::notesVar(int stage, double from, double to) const {
 
 // What could stand at this place instead: every playable chord of the key, best
 // fit between its neighbours first. The notes are there for listening.
-juce::var KeimlingProcessor::choicesVar(int stage, int bar, int half) const {
+juce::var KeimlingProcessor::choicesVar(int stage, int bar, int pos) const {
     using namespace keimling;
     HSeed s;
     {
@@ -469,7 +476,7 @@ juce::var KeimlingProcessor::choicesVar(int stage, int bar, int half) const {
     const auto& chords = ls->stage[size_t(stage)].arrangement.chords;
     size_t at = chords.size();
     for (size_t i = 0; i < chords.size(); ++i)
-        if (chords[i].bar == bar && (chords[i].startBeat - bar * 4.0 > 0.01 ? 1 : 0) == half) at = i;
+        if (chords[i].bar == bar && posOf(chords[i]) == pos) at = i;
     if (at == chords.size()) return out;
     const auto& cur = chords[at].chord;
     const auto& before = chords[(at + chords.size() - 1) % chords.size()].chord;
@@ -596,8 +603,8 @@ juce::String chordNameOf(const std::vector<KeimlingProcessor::TrackNote>& notes,
 }
 }  // namespace
 
-// Chords of the linked clip: [start, length, name, bar, half, fixed, edited, stage].
-// Bar and half point into the loop of the stage, so a click edits that chord.
+// Chords of the linked clip: [start, length, name, bar, pos, fixed, edited, stage].
+// Bar and pos point into the loop of the stage, so a click edits that chord.
 juce::var KeimlingProcessor::clipChordsVar() const {
     using namespace keimling;
     juce::Array<juce::var> chords;
@@ -618,15 +625,15 @@ juce::var KeimlingProcessor::clipChordsVar() const {
             if (c.bar != inLoop) continue;
             const double offset = c.startBeat - c.bar * bpb, start = double(bar * bpb) + offset;
             if (start >= clip_.beats) continue;
-            const int half = offset > 0.01 ? 1 : 0;
+            const int pos = posOf(c, bpb);
             const double len = std::min(c.lengthBeats, clip_.beats - start);
-            const bool f = std::any_of(fixed.begin(), fixed.end(), [&](const auto& x) { return x.bar == c.bar && x.half == half; });
+            const bool f = std::any_of(fixed.begin(), fixed.end(), [&](const auto& x) { return x.bar == c.bar && x.pos == pos; });
             juce::Array<juce::var> x;
             x.add(start);
             x.add(len);
             x.add(edited ? chordNameOf(clip_.notes, start, start + len) : juce::String(c.chord.name()));
             x.add(c.bar);
-            x.add(half);
+            x.add(pos);
             x.add(f ? 1 : 0);
             x.add(edited ? 1 : 0);
             x.add(stage);
@@ -782,18 +789,19 @@ bool KeimlingProcessor::askEar(const std::array<bool, 3>& layers) {
         std::lock_guard<std::mutex> lock(bankMutex_);
         q.seed = bank_.active();
     }
-    asked_ = {true, false, true, layers, soundSlot_, editCount_.load()};
+    asked_ = {true, false, true, false, layers, soundSlot_, editCount_.load()};
     ai_.start(std::move(q));
     ++harmonyVersion_;
     return true;
 }
 
-bool KeimlingProcessor::askAi(bool everything) {
+bool KeimlingProcessor::askAi(bool everything, bool turnsOnly) {
     const auto set = ai::loadSettings();
     if (!set.on || !ai::key::present()) return false;
     ai::Request q;  // the key is read on the other thread, the keychain may ask the user first
     q.model = set.model;
     q.everything = everything;
+    q.turnsOnly = turnsOnly;
     q.dice = dice();
     {
         std::lock_guard<std::mutex> lock(bankMutex_);
@@ -804,7 +812,7 @@ bool KeimlingProcessor::askAi(bool everything) {
         keimling::throwGenes(q.seed.genome, rng);  // for the genes the model is not asked about
     }
     if (everything) q.scene = scene({true, true, true});
-    asked_ = {true, everything, false, {}, soundSlot_, editCount_.load()};
+    asked_ = {true, everything, false, turnsOnly, {}, soundSlot_, editCount_.load()};
     ai_.start(std::move(q));
     ++harmonyVersion_;
     return true;
@@ -844,6 +852,11 @@ void KeimlingProcessor::takeAi() {
         tell(r.note);
         return;
     }
+    if (asked_.turns) {  // our own changes play already
+        if (r.ok) editHarmony({}, [&](HSeed& s) { s.composed = r.seed.composed; });
+        tell(r.ok ? r.note : r.note + " " + u8("Es bleibt bei den Akkordwechseln von Keimling."));
+        return;
+    }
     if (!r.ok) {
         localVariation(asked_.everything);
         tell(r.note + " Diese Variation kommt von Keimling selbst.");
@@ -853,6 +866,7 @@ void KeimlingProcessor::takeAi() {
         s.genome = r.seed.genome;
         s.composed = r.seed.composed;
         s.randomSeed = r.seed.randomSeed;
+        s.turnSeed = r.seed.turnSeed;
         s.stableChords = r.seed.stableChords;
         s.phrased = r.seed.phrased;
         s.stages = r.seed.stages;
@@ -906,6 +920,114 @@ juce::var KeimlingProcessor::aiSettings(const juce::var& a) {
     return root;
 }
 
+juce::var KeimlingProcessor::recipesVar() const {
+    auto* o = new juce::DynamicObject();
+    const juce::var root(o);
+    juce::Array<juce::var> fac, own;
+    for (const auto& f : recipe::factory()) {
+        auto* x = new juce::DynamicObject();
+        x->setProperty("name", juce::String::fromUTF8(f.name));
+        x->setProperty("group", juce::String::fromUTF8(f.group));
+        fac.add(juce::var(x));
+    }
+    for (const auto& f : recipe::list()) {
+        auto* x = new juce::DynamicObject();
+        x->setProperty("id", f.id);
+        x->setProperty("name", f.name);
+        own.add(juce::var(x));
+    }
+    o->setProperty("factory", fac);
+    o->setProperty("own", own);
+    o->setProperty("opened", openedRecipe_);
+    return root;
+}
+
+// The dialog behind "Neue Variation". Every choice plays at once; with "ai" the language
+// model writes its own chord changes afterwards.
+juce::var KeimlingProcessor::recipeCommand(const juce::String& name, const juce::var& a, bool& handled) {
+    using namespace keimling;
+    handled = true;
+    auto askTurns = [&] {
+        bool moves;
+        {
+            std::lock_guard<std::mutex> lock(bankMutex_);
+            moves = bank_.active().turns > 0;
+        }
+        if (moves && bool(a["ai"])) askAi(false, true);
+        return harmonyVar();
+    };
+    if (name == "h.turns") {  // v: 0, 2, 4, 8 or 16; amount 0..1. The chords on the one stay.
+        const auto r = dice();
+        editHarmony(a.hasProperty("v") ? juce::String() : juce::String("turnAmount"), [&](HSeed& s) {
+            if (a.hasProperty("v")) s.turns = turnGrid(int(a["v"]));
+            if (a.hasProperty("amount")) s.turnAmount = juce::jlimit(0.0f, 1.0f, float(a["amount"]));
+            s = varyTurns(s, r);
+        });
+        return askTurns();
+    }
+    if (name == "h.quantize") {
+        const int i = juce::jlimit(0, int(quantizeGrids().size()) - 1, int(a["i"]));
+        return editHarmony({}, [&](HSeed& s) { s.quantize = i; });
+    }
+    if (name == "h.recipes") return recipesVar();
+    if (name == "h.recipe") {
+        if (a.hasProperty("id")) {
+            const auto own = recipe::read(recipe::fileOf(a["id"].toString()));
+            if (!own) return false;
+            return editHarmony({}, [&](HSeed& s) { recipe::applyOwn(*own, s); });
+        }
+        const int i = int(a["i"]);
+        if (i < 0 || i >= int(recipe::factory().size())) return false;
+        const auto r = dice();
+        editHarmony({}, [&](HSeed& s) {
+            recipe::apply(recipe::factory()[size_t(i)], s);
+            s = vary(s, r);
+        });
+        return askTurns();
+    }
+    if (name == "h.recipeSave") {
+        HSeed s;
+        {
+            std::lock_guard<std::mutex> lock(bankMutex_);
+            s = bank_.active();
+        }
+        const auto id = recipe::save(a["name"].toString(), s);
+        auto r = recipesVar();
+        r.getDynamicObject()->setProperty("saved", id);
+        return r;
+    }
+    if (name == "h.recipeDelete") {
+        recipe::remove(a["id"].toString());
+        return recipesVar();
+    }
+    if (name == "h.recipeOpen") {  // a file from somewhere else becomes one of the user's own
+        auto take = [this](const juce::File& f) {
+            juce::String called;
+            const auto s = recipe::read(f, &called);
+            if (!s) { tell(u8("Das ist keine Keimling-Vorlage.")); return false; }
+            if (called.isEmpty()) called = f.getFileNameWithoutExtension();
+            const auto id = f.getParentDirectory() == recipe::folder() ? f.getFileNameWithoutExtension() : recipe::save(called, *s);
+            editHarmony({}, [&](HSeed& to) { recipe::applyOwn(*s, to); });
+            openedRecipe_ = id;
+            tell("Vorlage geladen: " + called);
+            return true;
+        };
+        if (a.hasProperty("path")) {
+            const auto path = a["path"].toString();
+            return juce::File::isAbsolutePath(path) && take(juce::File(path));
+        }
+        recipe::folder().createDirectory();
+        chooser_ = std::make_unique<juce::FileChooser>(u8("Vorlage laden"), recipe::folder(), "*.json");
+        using F = juce::FileBrowserComponent;
+        chooser_->launchAsync(F::openMode | F::canSelectFiles, [take](const juce::FileChooser& c) {
+            if (c.getResult() != juce::File()) take(c.getResult());
+        });
+        return true;
+    }
+    handled = false;
+    return {};
+}
+
 juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce::var& a, bool& handled) {
     using namespace keimling;
     handled = true;
@@ -924,12 +1046,12 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
     const auto k = a["k"].toString();
     const double v = double(a["v"]);
     const int stage = juce::jlimit(0, kNumStages - 1, int(a["s"]));
-    const int bar = juce::jlimit(0, kMaxBars - 1, int(a["bar"])), half = juce::jlimit(0, 1, int(a["half"]));
+    const int bar = juce::jlimit(0, kMaxBars - 1, int(a["bar"])), pos = juce::jlimit(0, 15, int(a["pos"]));
 
     if (name == "h.state") return harmonyVar();
     if (name == "h.chords") return chordsVar(stage);
     if (name == "h.notes") return notesVar(stage, double(a["from"]), double(a["to"]));
-    if (name == "h.choices") return choicesVar(stage, bar, half);
+    if (name == "h.choices") return choicesVar(stage, bar, pos);
     if (name == "h.clipChords") return clipChordsVar();
     if (name == "h.clipNotes") return clipNotesVar(double(a["from"]), double(a["to"]));
     if (name == "h.send") {
@@ -966,6 +1088,9 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         o->setProperty("progs", prog);
         o->setProperty("genes", genes);
         o->setProperty("factory", fac);
+        juce::Array<juce::var> grids;
+        for (const auto& q : quantizeGrids()) grids.add(u8(q.id));
+        o->setProperty("quantize", grids);
         return juce::var(o);
     }
     if (name == "h.geneText") return harmonyGeneText(juce::jlimit(0, kNumGenes - 1, int(a["i"])), juce::jlimit(0.0f, 1.0f, float(v)));
@@ -1027,6 +1152,8 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         if (!bool(a["ai"]) || !askEar(layers)) growHere(layers);
         return harmonyVar();
     }
+    if (auto r = recipeCommand(name, a, handled); handled) return r;
+    handled = true;
     if (name == "h.ki") return aiSettings(a);
     if (name == "h.kiStop") {
         ai_.stop();
@@ -1039,42 +1166,41 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
         if (!ls) return false;
         for (const auto& c : ls->stage[size_t(stage)].arrangement.chords)
-            if (c.bar == bar && (c.startBeat - bar * 4.0 > 0.01 ? 1 : 0) == half) { out = c.chord; return true; }
+            if (c.bar == bar && posOf(c) == pos) { out = c.chord; return true; }
         return false;
     };
-    // A passing chord shares its bar with the main one. Holding one of the two holds
-    // both, otherwise the bar would close up again.
+    // Chords that share a bar are held together, otherwise the bar would close up again.
     auto holdOther = [&](HSeed& s) {
         const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
         if (!ls) return;
         for (const auto& c : ls->stage[size_t(stage)].arrangement.chords)
-            if (const int h = c.startBeat - c.bar * 4.0 > 0.01 ? 1 : 0; c.bar == bar && h != half &&
-                std::none_of(s.fixedChords.begin(), s.fixedChords.end(), [&](const auto& f) { return f.bar == bar && f.half == h; }))
+            if (const int h = posOf(c); c.bar == bar && h != pos &&
+                std::none_of(s.fixedChords.begin(), s.fixedChords.end(), [&](const auto& f) { return f.bar == bar && f.pos == h; }))
                 s.fixedChords.push_back({bar, h, c.chord.degree, c.chord.typeIndex});
     };
     if (name == "h.fix")
-        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, int(a["d"]), int(a["t"])}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, pos, int(a["d"]), int(a["t"])}); });
     if (name == "h.lock") {
         Chord c;
         if (!chordAt(c)) return false;
-        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, c.degree, c.typeIndex}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, pos, c.degree, c.typeIndex}); });
     }
     if (name == "h.unlock")
         return edit({}, [&](HSeed& s) {
             auto& f = s.fixedChords;
-            f.erase(std::remove_if(f.begin(), f.end(), [&](const auto& x) { return x.bar == bar && x.half == half; }), f.end());
+            f.erase(std::remove_if(f.begin(), f.end(), [&](const auto& x) { return x.bar == bar && x.pos == pos; }), f.end());
         });
     if (name == "h.lockAll") {
         const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
         if (!ls) return false;
         return edit({}, [&](HSeed& s) {
             for (const auto& c : ls->stage[size_t(stage)].arrangement.chords)
-                s.fixedChords.push_back({c.bar, c.startBeat - c.bar * 4.0 > 0.01 ? 1 : 0, c.chord.degree, c.chord.typeIndex});
+                s.fixedChords.push_back({c.bar, posOf(c), c.chord.degree, c.chord.typeIndex});
         });
     }
     if (name == "h.unlockAll") return edit({}, [](HSeed& s) { s.fixedChords.clear(); });
     if (name == "h.reroll") {  // another fitting chord for this place
-        const auto list = choicesVar(stage, bar, half);
+        const auto list = choicesVar(stage, bar, pos);
         std::vector<double> w;
         if (auto* arr = list.getArray())
             for (const auto& x : *arr) w.push_back(bool(x["cur"]) ? 0.0 : double(x["f"]));
@@ -1082,7 +1208,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         const int i = r.weighted(w);
         if (i < 0) return harmonyVar();
         const auto x = list[i];
-        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, half, int(x["d"]), int(x["t"])}); });
+        return edit({}, [&](HSeed& s) { holdOther(s); s.fixedChords.push_back({bar, pos, int(x["d"]), int(x["t"])}); });
     }
 
     // ---- Sound of a layer, macros, performance controls ----

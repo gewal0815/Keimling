@@ -61,6 +61,8 @@ body.plt #vS{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);g
 .tile.play{outline:2px solid var(--acc);outline-offset:-2px}
 .tile.sel{box-shadow:0 0 0 2px var(--ink) inset}
 .tile.thin{padding:0 3px;font-size:12px}
+.tile.in{background:#234c39;font-weight:500}.tile.in small{display:none}.tile.in.fix{background:#4a3a1f}.tile.in.ed{background:#1d3650}
+#pop .fr{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;align-items:center;font-size:14px}#pop .fr>span:first-child{color:var(--mut)}#pop .fr select,#pop .fr input{min-width:0}
 #roll{position:absolute;left:0;top:54px;display:block;pointer-events:none}
 .low{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:12px;min-height:0}
 .scr{padding-right:12px;overflow:auto;min-height:0;scrollbar-color:var(--line) transparent}
@@ -123,7 +125,7 @@ footer{padding:2px 14px 10px}
 .it b{display:block;font-weight:600}
 .it small{display:block;font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pop{position:fixed;z-index:8;background:#17291f;border:1px solid var(--moss);border-radius:12px;padding:12px;width:430px;max-width:94vw;max-height:64vh;overflow:auto;display:none;flex-direction:column;gap:9px;box-shadow:0 12px 40px #000a;scrollbar-color:var(--line) transparent}
-#pop.open{display:flex}
+#pop.open{display:flex}#pop [hidden]{display:none}
 #pop h3{margin:0;font-size:15px}
 .cg{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:5px}
 .cg button{padding:0 4px;font-size:13px}
@@ -160,7 +162,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <label class="fld">Takte <input id="bars" type="number" min="1" max="128" style="width:66px"></label>
 <span class="seg opt" id="barq"><button data-v="4">4</button><button data-v="8">8</button><button data-v="16">16</button><button data-v="32">32</button></span>
 <span class="sp"></span>
-<button id="var" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button>
+<button id="var" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben. Rechtsklick: Akkordwechsel im Takt, Quantisieren, Vorlagen">Neue Variation</button>
 <button id="lockall">Alle festhalten</button>
 </div>
 <div id="lane"><div id="tiles"></div><canvas id="roll"></canvas></div>
@@ -187,7 +189,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <div class="row"><button class="pri" id="plant">Hier pflanzen</button><button id="regrow">Neue Äste</button><button id="rand">Zufallsklang</button><button id="resetAll">Alles auf Grundwert</button></div>
 </section>
 <section class="card" style="gap:5px"><div id="layers"></div></section></div>
-<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben.">Neue Variation</button><div id="mini"><div></div></div><button class="send" title="Schreibt alle Akkorde als MIDI in die Spur, auch über von Hand geänderte Takte">In die Spur</button><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button><button id="grow" title="Züchtet neue Klänge für Bass, Pad und Arpeggio aus der DNA. Die Noten bleiben.">Neue Klänge</button><button id="hear" title="Die KI hört sich den Klang an und plant neue Klänge für Bass, Pad und Arpeggio. Jev prüft die Analyse.">KI hört zu</button><button id="report" hidden>Analyse</button></div>
+<div class="strip"><button id="var2" class="pri" title="Neue Akkorde und Muster. Festgehaltene Akkorde bleiben. Rechtsklick: Akkordwechsel im Takt, Quantisieren, Vorlagen">Neue Variation</button><div id="mini"><div></div></div><button class="send" title="Schreibt alle Akkorde als MIDI in die Spur, auch über von Hand geänderte Takte">In die Spur</button><button id="scatter" title="Setzt Bass, Pad und Arpeggio auf zufällige Äste">Ebenen verteilen</button><button id="grow" title="Züchtet neue Klänge für Bass, Pad und Arpeggio aus der DNA. Die Noten bleiben.">Neue Klänge</button><button id="hear" title="Die KI hört sich den Klang an und plant neue Klänge für Bass, Pad und Arpeggio. Jev prüft die Analyse.">KI hört zu</button><button id="report" hidden>Analyse</button></div>
 </div>
 </main>
 <div id="knobs"></div>
@@ -436,7 +438,7 @@ function openPop(anchor,build){const p=$('pop');p.style.maxHeight='';p.replaceCh
 const r=anchor.getBoundingClientRect(),w=p.offsetWidth,h=p.offsetHeight;
 p.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left))+'px';
 p.style.top=(r.bottom+6+h<innerHeight?r.bottom+6:Math.max(8,r.top-h-6>8?r.top-h-6:innerHeight-h-8))+'px'}
-function closePop(){if(!popFor)return;$('pop').classList.remove('open');popFor=null;selT=null;document.querySelectorAll('.tile.sel').forEach(t=>t.classList.remove('sel'))}
+function closePop(){if(!popFor)return;varUp=null;$('pop').classList.remove('open');popFor=null;selT=null;document.querySelectorAll('.tile.sel').forEach(t=>t.classList.remove('sel'))}
 addEventListener('pointerdown',e=>{if(popFor&&!$('pop').contains(e.target)&&!popFor.contains(e.target))closePop()},true);
 $('more').onclick=()=>{if(popFor===$('more')){closePop();return}openPop($('more'),p=>{p.style.width='300px';
 const add=(t,fn)=>p.append(el('button',{textContent:t,style:'text-align:left',onclick:()=>{closePop();fn()}}));
@@ -566,13 +568,46 @@ $('barq').onclick=e=>{const b=e.target.closest('[data-v]');if(b)setH('loopBars',
 /* Mit Schlüssel fragt Keimling die KI, die Antwort kommt später; ohne sie gibt es sofort eine eigene Variation */
 const askAi=(cmd,done)=>()=>{if(H&&H.ai&&H.ai.busy){hrun('h.kiStop');return}hrun(cmd,{ai:true}).then(r=>{if(r&&r.ai&&!r.ai.busy&&done)toast(done)})};
 $('var').onclick=askAi('h.variation');
+/* Rechtsklick auf „Neue Variation“: jede Auswahl spielt sofort */
+const TURN=[[0,'Ganzer Takt'],[2,'1/2'],[4,'1/4'],[8,'1/8'],[16,'1/16']],recSel={};let varUp=null;
+function varPop(anchor){if(!H||!info)return;let rec={factory:[],own:[]},ki=false,note=H.ai?H.ai.n:0;
+const go=(cmd,a)=>hrun(cmd,{...a,ai:true});
+const pick=el('select',{style:'flex:1'}),del=el('button',{textContent:'Löschen',title:'Löscht diese eigene Vorlage'}),name=el('input',{placeholder:'Name der Vorlage',maxLength:60,style:'flex:1'}),
+saveRow=el('div',{className:'row',hidden:true}),seg=el('span',{className:'seg'}),often=el('input',{type:'range',min:0,max:1,step:.05}),oftenT=el('span',{className:'note',style:'flex:none;width:72px'}),
+qu=el('select'),play=el('button'),undo=el('button',{textContent:'Rückgängig',onclick:()=>hrun('h.undo')}),state=el('div',{className:'note'});
+name.setAttribute('aria-label','Name der Vorlage');pick.setAttribute('aria-label','Vorlage');qu.setAttribute('aria-label','Quantisieren');often.setAttribute('aria-label','Wie oft');
+const list=r=>{if(!r||!r.factory)return;rec=r;const g=new Map();r.factory.forEach((x,i)=>{if(!g.has(x.group))g.set(x.group,el('optgroup',{label:x.group}));g.get(x.group).append(el('option',{value:'f'+i,textContent:x.name}))});
+pick.replaceChildren(el('option',{value:'',textContent:'Vorlage wählen'}),...(r.own.length?[el('optgroup',{label:'Eigene'},...r.own.map(x=>el('option',{value:'o'+x.id,textContent:x.name})))]:[]),...g.values());up()};
+pick.onchange=()=>{const v=pick.value;recSel[H.slot]=v;if(v)go('h.recipe',v[0]==='f'?{i:+v.slice(1)}:{id:v.slice(1)}).then(r=>{if(!r)toast('Diese Vorlage lässt sich nicht lesen')});up()};
+del.onclick=()=>call('h.recipeDelete',{id:(recSel[H.slot]||'').slice(1)}).then(r=>{recSel[H.slot]='';list(r);toast('Vorlage gelöscht')});
+const save=()=>{const n=name.value.trim();if(!n){name.focus();return}call('h.recipeSave',{name:n}).then(r=>{if(!r||!r.saved){toast('Speichern fehlgeschlagen');return}saveRow.hidden=true;recSel[H.slot]='o'+r.saved;list(r);toast('Vorlage gespeichert: '+n)})};
+name.onkeydown=e=>{if(e.key==='Enter')save()};saveRow.append(name,el('button',{className:'pri',textContent:'Sichern',onclick:save}));
+seg.append(...TURN.map(([v,t])=>el('button',{textContent:t,onclick:()=>go('h.turns',{v})})));
+const word=v=>v<.2?'selten':v<.45?'ab und zu':v<.7?'öfter':v<.95?'oft':'immer';
+often.oninput=()=>oftenT.textContent=word(+often.value);often.onchange=()=>go('h.turns',{amount:+often.value});
+qu.append(el('option',{value:0,textContent:'Aus'}),...[['Gerade',''],['Triolisch','T'],['Punktiert','.']].map(([l,m])=>el('optgroup',{label:l},...info.quantize.map((q,i)=>[q,i]).filter(([q])=>q&&q.replace(/[\d/]/g,'')===m).map(([q,i])=>el('option',{value:i,textContent:q})))));
+qu.onchange=()=>hrun('h.quantize',{i:+qu.value});play.onclick=()=>$('playb').click();
+const up=()=>{const v=recSel[H.slot]||'';pick.value=v;if(pick.value!==v)pick.value='';del.style.display=pick.value[0]==='o'?'':'none';
+[...seg.children].forEach((b,i)=>b.classList.toggle('on',TURN[i][0]===H.turns));often.disabled=!H.turns;if(document.activeElement!==often||!often.matches(':active'))often.value=H.turnAmount;oftenT.textContent=H.turns?word(+often.value):'';
+if(document.activeElement!==qu)qu.value=H.quantize;play.textContent=$('playb').textContent;undo.disabled=!H.undo;
+const a=H.ai||{};if(a.n!==note){note=a.n;call('h.recipes').then(r=>{if(r&&r.opened&&r.opened!==rec.opened)recSel[H.slot]='o'+r.opened;list(r)})}
+state.textContent=a.busy?'Keimling spielt schon seine eigene Fassung, die KI schreibt noch …':H.turns&&ki&&a.note?a.note:H.turns?(ki?'Nach jeder Auswahl schreibt die KI eigene Wechsel, Jev prüft Harmonie und Übergänge.':'Keimling prüft jeden Wechsel nach Harmonieregeln. Mit KI-Schlüssel (Mehr, KI) schreibt auch die KI Wechsel.'):'Jeder Takt behält seinen Grundakkord.'};
+openPop(anchor,p=>{p.style.width='460px';const row=(t,...x)=>el('div',{className:'fr'},el('span',{textContent:t}),el('div',{className:'row',style:'flex-wrap:nowrap'},...x));
+p.append(el('div',{className:'row'},el('h3',{textContent:'Neue Variation'}),el('span',{className:'sp'}),play,el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
+row('Vorlage',pick,del),row('',el('button',{textContent:'Laden …',title:'Öffnet eine Vorlage aus einer Datei',onclick:()=>call('h.recipeOpen')}),el('button',{textContent:'Speichern',title:'Speichert Akkorde, Muster und diese Einstellungen als eigene Vorlage',onclick:()=>{saveRow.hidden=!saveRow.hidden;const o=rec.own.find(x=>'o'+x.id===recSel[H.slot]);name.value=o?o.name:'';if(!saveRow.hidden)name.focus()}})),saveRow,
+row('Akkordwechsel',seg),row('Wie oft',often,oftenT),row('Quantisieren',qu),
+...(H.fixed?[el('div',{className:'note',textContent:'Takte mit festgehaltenen Akkorden bleiben, wie sie sind.'})]:[]),state,
+el('div',{className:'row'},el('button',{className:'pri',textContent:'Neu würfeln',onclick:()=>go('h.variation',{})}),undo));up()});
+{const p=$('pop'),y=$('lane').getBoundingClientRect().bottom+6;if(mode==='akk'&&y+p.offsetHeight<innerHeight-8)p.style.top=y+'px'}/* die Akkorde bleiben zu sehen */
+varUp=up;call('h.recipes').then(list);call('h.ki').then(k=>{ki=!!(k&&k.has&&k.on);up()})}
+for(const id of['var','var2'])$(id).addEventListener('contextmenu',e=>{e.preventDefault();if(popFor===$(id))closePop();else varPop($(id))});
 $('rnd').onclick=askAi('h.randomGenes','Harmonie-Gene und Klänge gewürfelt');
 $('hear').onclick=askAi('h.grow','Ohne KI-Schlüssel: Klänge direkt aus der DNA gewachsen. Schlüssel eintragen unter Mehr, KI.');
 $('report').onclick=()=>{const r=H&&H.ai&&H.ai.report;if(r)openPop($('report'),p=>{p.style.width='420px';p.append(el('b',{textContent:'Was die KI gehört hat'}),...r.layers.map((x,i)=>el('div',{className:'note'},el('b',{textContent:LN[i]+': '}),x.heard+(ISSUE[x.issue]?' ('+ISSUE[x.issue]+')':''))),el('div',{textContent:r.text}),el('div',{className:'note',textContent:r.jev<0?'Jev war nicht erreichbar.':'Jev hält die Analyse zu '+pct(r.jev)+' für stimmig.'}))})};
 const ISSUE={'too quiet':'zu leise','too loud':'zu laut','too dull':'zu dumpf','too harsh':'zu scharf','muddy':'matschig','lifeless':'leblos','noisy':'verrauscht','out of tune':'verstimmt','does not fit':'passt nicht'};
 let aiN=null;
 function drawAi(){const a=H.ai;if(!a)return;$('report').hidden=!a.report;for(const [id,t] of [['var','Neue Variation'],['rnd','Gene würfeln'],['hear','KI hört zu']]){const b=$(id);b.classList.toggle('busy',a.busy);if(b.dataset.t==null)b.dataset.t=b.title;b.title=a.busy?'Klick bricht ab':b.dataset.t;const x=a.busy?(a.listen?'KI hört zu …':'KI denkt …'):t;if(b.textContent!==x)b.textContent=x}
-if(aiN!==null&&a.n!==aiN&&a.note)toast(a.note,a.note.length>40?5000:2500);aiN=a.n}
+if(aiN!==null&&a.n!==aiN&&a.note)toast(a.note,a.note.length>40?5000:2500);aiN=a.n;if(varUp)varUp()}
 function kiPop(){const m=$('more');openPop(m,p=>{p.style.width='380px';call('h.ki').then(k=>{if(!k||popFor!==m)return;const build=k=>{p.replaceChildren();
 const inp=el('input',{type:'password',autocomplete:'off',spellcheck:false,placeholder:k.has?'Schlüssel ist gespeichert':'sk-or-…',style:'flex:1;min-width:0'});inp.setAttribute('aria-label','OpenRouter-Schlüssel');
 const save=()=>{const v=inp.value.trim();inp.value='';if(v)call('h.ki',{key:v}).then(r=>{if(!r||!r.saved){toast('Der Schlüssel konnte nicht gespeichert werden');return}build(r);toast('Schlüssel gespeichert, wird geprüft')})};
@@ -695,22 +730,25 @@ function needChords(){if(!H)return;const s=shown(),k=H.clip?'clip'+H.clip+'/'+H.
 call(H.clip?'h.clipChords':'h.chords',{s}).then(c=>{if(!c||!c.chords||want!==k)return;C=c;nKey='';drawTiles();uiPos()})}
 let PPB=20;/* Pixel pro Schlag */
 function tiles(box,ppb){box.style.width=(C.loopLen*ppb)+'px';
-box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[6]?' ed':c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':''),title:c[6]?'Im Arrangement von Hand geändert. Bleibt so, bis du „In die Spur“ drückst':c[5]?'Festgehalten: bleibt bei neuen Variationen':''});
+box.replaceChildren(...C.chords.map((c,i)=>{const b=el('button',{className:'tile'+(c[6]?' ed':c[5]?' fix':'')+(selT&&selT[0]===c[3]&&selT[1]===c[4]?' sel':'')+(c[4]&&c[1]<2?' in':'')+(c[1]*ppb<50?' thin':''),title:c[2]+(c[4]?' auf Schlag '+beatN(c[4]):'')+'. '+(c[6]?'Im Arrangement von Hand geändert. Bleibt so, bis du „In die Spur“ drückst':c[5]?'Festgehalten: bleibt bei neuen Variationen':'')});
 b.append(el('span',{textContent:c[2]}),el('small',{textContent:(c[4]?'':'Takt '+(C.clip?Math.floor(c[0]/C.bpb)+1:c[3]+1))+(c[6]?' geändert':c[5]?' fest':'')}));b.style.left=(c[0]*ppb+1)+'px';b.style.width=(c[1]*ppb-2)+'px';b.onclick=()=>chordPop(i);return b}))}
-function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,50/Math.min(...C.chords.map(c=>c[1]))));
-const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,56/Math.min(...C.chords.map(c=>c[1])));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
+/* Pixel pro Schlag, damit der kürzeste Akkord lesbar bleibt; ganz kurze bekommen weniger, sonst wird die Spur endlos */
+const wide=px=>{const m=Math.min(...C.chords.map(c=>c[1]));return m>=1?px/m:Math.max(px,30/m)};
+const beatN=q=>(1+q/4).toLocaleString('de-DE');
+function drawTiles(){if(!C)return;lastPlay=-1;const m=$('mini'),mw=m.clientWidth;if(mw)tiles(m.firstElementChild,Math.max(mw/C.loopLen,wide(50)));
+const L=$('lane'),w=L.clientWidth;if(!w)return;PPB=Math.max(w/C.loopLen,wide(56));if(C.loopLen*PPB<w+2)PPB=w/C.loopLen;
 tiles($('tiles'),PPB)}
 /* Erst im nächsten Bild und nur bei neuer Breite: die Akkorde können einen Rollbalken bringen, der die Höhe ändert */
 let roW='',roF=0;const ro=new ResizeObserver(()=>{cancelAnimationFrame(roF);roF=requestAnimationFrame(()=>{const w=$('lane').clientWidth+'/'+$('mini').clientWidth;if(w!==roW){roW=w;drawTiles()}})});ro.observe($('lane'));ro.observe($('mini'));
 function follow(L,t){if(L.scrollWidth<=L.clientWidth+2||popFor)return;const x=t.offsetLeft;if(x<L.scrollLeft||x+t.offsetWidth>L.scrollLeft+L.clientWidth)L.scrollLeft=Math.max(0,x-8)}
 async function listen(ns){if(P.r)return;clearTimeout(listen.t);(listen.on||[]).forEach(n=>call('noteOff',{n,raw:true}));listen.on=ns;ns.forEach(n=>call('noteOn',{n,v:.7,raw:true}));listen.t=setTimeout(()=>{ns.forEach(n=>call('noteOff',{n,raw:true}));listen.on=[]},900)}
 const ROM=['I','II','III','IV','V','VI','VII'];
-async function chordPop(i){const c=C.chords[i],s=C.clip?c[7]:C.s,at={s,bar:c[3],half:c[4]};selT=[c[3],c[4]];
+async function chordPop(i){const c=C.chords[i],s=C.clip?c[7]:C.s,at={s,bar:c[3],pos:c[4]};selT=[c[3],c[4]];
 const list=await call('h.choices',at)||[];const cur=list.find(x=>x.cur);
 const row=mode==='plt'?$('mini'):$('lane');const tile=()=>row.firstElementChild.children[i]||row;
 const again=r=>{applyH(r);selT=[c[3],c[4]];const wait=()=>(C.clip||want.endsWith('/'+s))&&C.cv>=H.cv?setTimeout(()=>chordPop(i)):setTimeout(wait,30);wait()};
 openPop(tile(),p=>{p.style.width='450px';tile().classList.add('sel');
-p.append(el('div',{className:'row'},el('h3',{textContent:(C.clip?STG[s]+', ':'')+'Takt '+(c[3]+1)+(c[4]?', zweite Hälfte':'')+': '+c[2]}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
+p.append(el('div',{className:'row'},el('h3',{textContent:(C.clip?STG[s]+', ':'')+'Takt '+(c[3]+1)+(c[4]?', Schlag '+beatN(c[4]):'')+': '+c[2]}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
 el('div',{className:'row'},el('button',{textContent:'Anhören',disabled:P.r||!cur,onclick:()=>listen(cur.notes)}),el('button',{textContent:'Neu würfeln',onclick:()=>call('h.reroll',at).then(again)}),
 el('button',{textContent:c[5]?'Lösen':'Festhalten',onclick:()=>call(c[5]?'h.unlock':'h.lock',at).then(again)})));
 if(c[6])p.append(el('div',{className:'note',style:'color:#bcd8f7',textContent:'Dieser Takt wurde im Arrangement geändert und bleibt dort so. „In die Spur“ überschreibt ihn.'}));

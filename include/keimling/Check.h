@@ -121,6 +121,38 @@ inline std::vector<int> chordLine(const Seed& seed) {
     return out;
 }
 
+// The chord changes inside the bar go, the chords on the one stay.
+inline void dropTurns(Seed& s) {
+    s.composed.erase(std::remove_if(s.composed.begin(), s.composed.end(), [](const FixedChord& c) { return c.pos > 0; }), s.composed.end());
+}
+
+// How many of the chords in b are the same as in a at their place.
+inline double sameChords(const std::vector<int>& a, const std::vector<int>& b) {
+    size_t same = 0;
+    for (size_t k = 0; k < std::min(a.size(), b.size()); ++k) same += a[k] == b[k];
+    return double(same) / double(std::max<size_t>(1, b.size()));
+}
+
+// Only the chord changes inside the bar are thrown again, the best of several throws.
+inline Seed varyTurns(const Seed& from, uint64_t dice, int throws = 12) {
+    Seed base = from;
+    base.stableChords = base.phrased = true;
+    dropTurns(base);
+    if (base.turns == 0) return base;
+    Rng rng(dice);
+    const auto now = chordLine(from);
+    Seed best = base;
+    double bestScore = -1.0;
+    for (int i = 0; i < throws; ++i) {
+        Seed s = base;
+        s.turnSeed = rng.next();
+        const auto line = chordLine(s);
+        const double score = judge(s).score - 30.0 * sameChords(now, line);
+        if (i == 0 || score > bestScore) { bestScore = score; best = s; }
+    }
+    return best;
+}
+
 // A new variation: many throws, the best one that differs from the chords now.
 inline Seed vary(const Seed& from, uint64_t dice, int throws = 24) {
     Rng rng(dice);
@@ -132,11 +164,10 @@ inline Seed vary(const Seed& from, uint64_t dice, int throws = 24) {
         s.randomSeed = rng.next();
         s.stableChords = s.phrased = true;
         s.composed.clear();
+        s.turnSeed = rng.next();
         double score = judge(s).score;
         const auto line = chordLine(s);
-        size_t same = 0;
-        for (size_t k = 0; k < std::min(line.size(), now.size()); ++k) same += line[k] == now[k];
-        score -= 30.0 * double(same) / double(std::max<size_t>(1, line.size())) + (line == now ? 1000.0 : 0.0);
+        score -= 30.0 * sameChords(now, line) + (line == now ? 1000.0 : 0.0);
         if (i == 0 || score > bestScore) { bestScore = score; best = s; }
     }
     return best;

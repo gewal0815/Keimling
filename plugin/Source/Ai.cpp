@@ -181,7 +181,22 @@ static std::vector<Chord> allowed (const Seed& s)
         if (detail::plainDegree (scaleOf (s), c.degree) && chordTypes()[size_t (c.typeIndex)].intervals[2] == 7) out.push_back (c);
     return out;
 }
-static int phraseCount (const Seed& s) { return std::clamp ((s.loopBars + 3) / 4, 1, 8); }
+static int phraseCount (const Seed& s) { return std::clamp ((s.loopBars + 3) / 4, 1, s.turns > 0 ? 4 : 8); }
+
+// Places inside a bar as a musician counts them: "2", "2.5", "2.75".
+static String beatName (int pos) { return pos % 4 == 0 ? String (1 + pos / 4) : String (1.0 + pos * 0.25, pos % 2 != 0 ? 2 : 1); }
+static juce::StringArray beatNames (int grid)
+{
+    juce::StringArray out;
+    for (int p = 16 / grid; p < 16; p += 16 / grid) out.add (beatName (p));
+    return out;
+}
+// How many changes the model is asked for, about.
+static int turnCount (const Seed& s, int bars)
+{
+    const int most = s.turns == 2 ? 1 : s.turns == 4 ? 3 : s.turns == 8 ? 4 : 5;
+    return juce::jmax (1, juce::roundToInt (bars * (0.5 + 0.5 * double (s.turnAmount)) * (1.0 + double (s.turnAmount) * (most - 1))));
+}
 
 // How many bars the model is asked to change. Half of that is enough to pass.
 static int toChange (const Seed& s)
@@ -190,11 +205,24 @@ static int toChange (const Seed& s)
     return juce::jmax (1, s.progression > 0 ? bars / 3 : bars * 5 / 8);
 }
 
-static String chordsText (const Seed& s)
+// inside: also the changes within the bars. The model that writes new ones is not shown the old ones, it would copy them.
+static String chordsText (const Seed& s, bool inside = true)
 {
     String t;
     int bar = -1;
     const bool flat = flatKey (s);
+    if (s.turns > 0)   // the changes with their beats: "Am, Em on beat 4.5 | F"
+    {
+        for (const auto& c : buildSnapshot (s, s.currentStage).arrangement.chords)
+        {
+            if (c.bar >= 16) break;
+            const int pos = juce::roundToInt ((c.startBeat - c.bar * 4) * 4.0);
+            if (pos > 0 && ! inside) continue;
+            t << (pos > 0 ? ", " : c.bar > 0 ? " | " : "") << spelled (u8 (c.chord.name()), flat);
+            if (pos > 0) t << " on beat " << beatName (pos);
+        }
+        return t;
+    }
     for (const auto& c : buildSnapshot (s, s.currentStage).arrangement.chords)
     {
         if (c.bar >= 32) break;
@@ -214,7 +242,21 @@ String requestBody (const Request& q, int direction)
     juce::StringArray names;
     for (const auto& c : allowed (s)) names.addIfNotAlreadyThere (spelled (u8 (c.name()), flat));
 
+    static const char* const insideHelp =
+        " inside lists the chord changes within the bars: bar, beat and chord. The chord on beat 1 is the main chord of the bar. "
+        "On beat 3 use chords that share notes with the main chord, on light beats passing chords. "
+        "The last change of a bar leads by function into the main chord of the next bar, in the last bar back into the first one. "
+        "The rhythm of the changes is a motif: bars 1 and 3 of a phrase are alike, bar 4 moves most. "
+        "Some bars stay calm. Every change goes to another root than the chord before, and list the changes in time order.";
     juce::NamedValueSet p;
+    juce::NamedValueSet turn;
+    if (s.turns > 0)
+    {
+        turn.set ("bar", number (1, juce::jmin (s.loopBars, phrases * 4)));
+        turn.set ("beat", words (beatNames (s.turns)));
+        turn.set ("chord", words (names));
+    }
+    const auto inside = obj ({ { "type", "array" }, { "items", s.turns > 0 ? object (turn) : var() } });
     p.set ("phrases", obj ({ { "type", "array" }, { "items", obj ({ { "type", "array" }, { "items", words (names) } }) } }));
     p.set ("bass_style", words (bassStyles));
     p.set ("bass_octave", words (bassOctaves));
@@ -235,6 +277,8 @@ String requestBody (const Request& q, int direction)
     {
         for (const auto* k : soundKeys) p.set (k, characterSchema());   // Keimling grows the sounds from these
     }
+    if (q.turnsOnly) p.clear();
+    if (s.turns > 0) p.set ("inside", inside);
 
     static const char* const directions[] = {
         "Stay close to the current chords and make them stronger.",
@@ -248,6 +292,9 @@ String requestBody (const Request& q, int direction)
                  "Neighbouring chords connect by function. Never use the same chord more than twice in a row and do not repeat a phrase unchanged. "
                  "Bass, pad and arpeggio patterns fit together and to the style: when one is busy, the others leave room. "
                  "The stages keimen, wachsen and bluehen rise in energy. Numbers go from low to high.";
+    if (q.turnsOnly)
+        sys = String ("You are a producer and harmony expert. A loop has one main chord per bar. You add chord changes inside the bars, so that the harmony keeps moving and still sounds natural. Answer with JSON only.") + insideHelp;
+    else if (s.turns > 0) sys << insideHelp;
     if (q.everything) sys << " bass_sound, pad_sound and arp_sound describe new synthesizer sounds. " << traitHelp();
     String user;
     user << "Key: " << keyName (s) << " " << scaleName (scaleOf (s))
@@ -255,16 +302,25 @@ String requestBody (const Request& q, int direction)
     if (! prog.degrees.empty())
         user << "The user chose the progression \"" << u8 (prog.name) << "\"" << (*prog.group ? " from the style " + u8 (prog.group) : String())
              << ". It must stay recognisable. ";
-    user << "Current chords: " << chordsText (s) << ". ";
+    user << (s.turns > 0 ? "Main chords: " : "Current chords: ") << chordsText (s, false) << ". ";
     String held;
     for (const auto& f : s.fixedChords)
-        if (f.half == 0 && f.bar < phrases * 4)
+        if (f.pos == 0 && f.bar < phrases * 4)
             held << " bar " << (f.bar + 1) << " " << spelled (String (pitchClassName ((detail::geneIndex (s.genome[gene::Key], 12) + scaleSteps (scaleOf (s))[size_t (f.degree)]) % 12))
                          + chordTypes()[size_t (f.typeIndex)].suffix, flat) << ",";
     if (held.isNotEmpty()) user << "These chords are fixed, write around them:" << held.dropLastCharacters (1) << ". ";
+    if (s.turns > 0)
+        user << "Write about " << turnCount (s, juce::jmin (s.loopBars, phrases * 4)) << " changes inside the bars in all"
+             << (s.turns > 4 ? String (", some of them on the ") + (s.turns == 8 ? "eighths" : "sixteenths") + " between the beats. " : String (". "));
     const int change = toChange (s);
+    if (! q.turnsOnly)
     user << "This is a new variation: at least " << change << " of the " << phrases * 4 << (change == 1 ? " bars gets another chord than now. " : " bars get another chord than now. ");
-    user << directions[direction % 3] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
+    static const char* const turnDirections[] = {
+        "Few and strong: let the changes land where they are felt.",
+        "Flowing: neighbouring chords and common tones, like a walking line.",
+        "Surprising but clear: anticipate the next chord, use stronger functions.",
+    };
+    user << (q.turnsOnly ? turnDirections : directions)[direction % 3] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
     if (q.everything) user << " Sounds: lean towards \"" << mood (q.dice + (uint64_t) direction) << "\" where it fits.";
 
     juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", user } }) };
@@ -280,12 +336,58 @@ String requestBody (const Request& q, int direction)
 // ---------------------------------------------------------------------------
 // What we take from an answer. Anything odd is refused, nothing is trusted.
 // ---------------------------------------------------------------------------
+// The changes inside the bars, put behind the chords on the one. What is out of place is left out.
+static bool addInside (const var& list, const Request& q, int bars, std::vector<FixedChord>& line, String& why)
+{
+    const auto chords = allowed (q.seed);
+    const auto beats = beatNames (q.seed.turns);
+    const bool flat = flatKey (q.seed);
+    int taken = 0;
+    if (const auto* a = list.getArray())
+        for (const auto& one : *a)
+        {
+            const int bar = (int) one["bar"] - 1, beat = beats.indexOf (one["beat"].toString());
+            const auto it = std::find_if (chords.begin(), chords.end(), [&] (const Chord& c) { return one["chord"].toString() == spelled (u8 (c.name()), flat); });
+            if (it == chords.end()) { why = "unknown chord " + one["chord"].toString().substring (0, 20); return false; }
+            const FixedChord c { bar, (beat + 1) * 16 / q.seed.turns, it->degree, it->typeIndex };
+            if (bar < 0 || bar >= bars || beat < 0) continue;
+            if (std::any_of (q.seed.fixedChords.begin(), q.seed.fixedChords.end(), [&] (const FixedChord& f) { return f.bar == bar; })) continue;
+            if (std::any_of (line.begin(), line.end(), [&] (const FixedChord& f) { return f.bar == bar && f.pos == c.pos; })) continue;
+            line.push_back (c);
+            ++taken;
+        }
+    std::sort (line.begin(), line.end(), [] (const FixedChord& x, const FixedChord& y) { return x.bar * 16 + x.pos < y.bar * 16 + y.pos; });
+    // Another colour of the same chord is no change.
+    for (size_t i = line.size(); i-- > 1;)
+        if (line[i].pos > 0 && line[i].degree == line[i - 1].degree)
+        {
+            line.erase (line.begin() + (long) i);
+            --taken;
+        }
+    if (taken * 4 < turnCount (q.seed, bars)) { why = "too few changes"; return false; }
+    return true;
+}
+
 bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Character, 3>& sounds, String& why)
 {
     out = q.seed;
     const auto list = allowed (q.seed);
     const bool flat = flatKey (q.seed);
     std::vector<FixedChord> line;
+    if (q.turnsOnly)
+    {
+        const int bars = juce::jmin (q.seed.loopBars, phraseCount (q.seed) * 4);
+        for (const auto& c : buildSnapshot (q.seed, q.seed.currentStage).arrangement.chords)   // bars the model did not see keep their changes
+            if (const int pos = juce::roundToInt ((c.startBeat - c.bar * 4) * 4.0); pos == 0 || c.bar >= bars)
+                line.push_back ({ c.bar, pos, c.chord.degree, c.chord.typeIndex });
+        if (! addInside (v["inside"], q, bars, line, why)) return false;
+        out.composed = line;
+        out.stableChords = out.phrased = true;
+        sanitise (out);
+        const auto verdict = judge (out);
+        why = verdict.why();
+        return verdict.ok();
+    }
     if (const auto* ph = v["phrases"].getArray())
         for (const auto& one : *ph)
             if (const auto* chords = one.getArray())
@@ -304,9 +406,13 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
         run = line[i].degree == line[i - 1].degree && line[i].typeIndex == line[i - 1].typeIndex ? run + 1 : 1;
         if (run > 4) { why = "stuck on one chord"; return false; }
     }
+    // Without usable changes inside the bars Keimling builds its own bridges between these chords.
+    if (q.seed.turns > 0)
+        if (auto all = line; addInside (v["inside"], q, (int) line.size(), all, why)) line = all;
     out.composed = line;
     out.stableChords = out.phrased = true;
     out.randomSeed = q.dice ^ 0x9E3779B97F4A7C15ull;
+    out.turnSeed = q.dice * 0x9E3779B97F4A7C15ull;
 
     bool ok = true;
     auto word = [&] (const char* name, const juce::StringArray& from, int g)
@@ -349,7 +455,14 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
     sanitise (out);
     const auto verdict = judge (out);
     if (! verdict.ok()) { why = verdict.why(); return false; }
-    const auto was = chordLine (q.seed), now = chordLine (out);
+    auto ones = [] (const Seed& s)   // the main chords, changes inside the bars do not count
+    {
+        std::vector<int> x;
+        for (const auto& c : buildSnapshot (s, s.currentStage).arrangement.chords)
+            if (s.turns == 0 || c.startBeat - c.bar * 4 < 0.01) x.push_back (c.bar * 1000 + c.chord.rootPc * 20 + c.chord.typeIndex);
+        return x;
+    };
+    const auto was = ones (q.seed), now = ones (out);
     int fresh = 0;
     for (const int c : now) fresh += std::find (was.begin(), was.end(), c) == was.end();
     if (fresh < juce::jmax (1, juce::jmin (q.seed.loopBars, toChange (q.seed)) / 2)) { why = "too close to the chords before"; return false; }
@@ -380,7 +493,7 @@ String jevBody (const Seed& s)
         if (s.layerSounds[i].size() && s.layerSounds[i].find (':') == std::string::npos)   // a name, not a place on the plant
             parts << (i == 0 ? "; sounds: bass " : i == 1 ? ", pad " : ", arpeggio ") << u8 (s.layerSounds[i]);
     const auto state = obj ({ { "key", keyName (s) + " " + scaleName (scaleOf (s)) },
-                              { "chords_one_per_bar", chordsText (s) }, { "parts", parts }, { "stages", stages },
+                              { s.turns > 0 ? "chords_by_bar" : "chords_one_per_bar", chordsText (s) }, { "parts", parts }, { "stages", stages },
                               { "style", u8 (progressions()[size_t (s.progression)].group) } });
     return juce::JSON::toString (obj ({ { "model", "typesafe/jev-1.13" }, { "state", state }, { "questions", obj ({
         { "harmony", choice ("Judge as an experienced producer. The loop repeats. Does each chord lead to the next by function, and does the last chord lead back to the first?",
@@ -531,7 +644,7 @@ Result Job::compose()
             juce::StringArray ask;
             for (const auto& g : good) ask.add (jevBody (g.seed));
             // What the user would get otherwise. A proposal has to be at least as good.
-            if (own < 0.0) ask.add (jevBody (vary (q.seed, q.dice)));
+            if (own < 0.0) ask.add (jevBody (q.turnsOnly ? q.seed : vary (q.seed, q.dice)));
             const auto scores = askAll ({ jevUrl }, ask, 2500);
             if (threadShouldExit()) return {};
             bool anyJev = false;
@@ -555,7 +668,8 @@ Result Job::compose()
                 if (q.everything && q.scene)
                     res.seed.layerSounds = km::growLayers (q.scene->dna, tastes[size_t (best - good.data())], (juce::uint32) q.dice, q.scene->sound);
                 res.ok = true;
-                res.note = anyJev ? u8 ("KI-Vorschlag, von Jev geprüft") : u8 ("KI-Vorschlag, nur mit festen Regeln geprüft");
+                if (q.turnsOnly) res.note = anyJev ? u8 ("Akkordwechsel von der KI, von Jev geprüft") : u8 ("Akkordwechsel von der KI, nur mit festen Regeln geprüft");
+                else res.note = anyJev ? u8 ("KI-Vorschlag, von Jev geprüft") : u8 ("KI-Vorschlag, nur mit festen Regeln geprüft");
                 return res;
             }
             res.note = u8 ("Kein Vorschlag der KI hat die Prüfung bestanden.");

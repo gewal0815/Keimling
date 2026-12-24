@@ -59,6 +59,16 @@ inline double swingShift(double beat, double swing) {
     if (near(frac, 0.25) || near(frac, 0.75)) return swing * 0.25;
     return 0.0;
 }
+
+// The nearest line of the raster, but never into another chord: a chord stays where it
+// starts, whatever the raster, and its notes stay inside it.
+inline double quantizeBeat(double beat, double raster, double chordStart, double chordEnd) {
+    double best = chordStart;
+    const double k = std::floor(beat / raster);
+    for (double x : {k * raster, (k + 1.0) * raster})
+        if (x >= chordStart - 1e-6 && x < chordEnd - 1e-6 && std::abs(x - beat) < std::abs(best - beat) - 1e-9) best = x;
+    return best;
+}
 }  // namespace seq_detail
 
 // Which stage plays in a bar of the song: the stages follow each other by their
@@ -106,6 +116,9 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     as.stable = seed.stableChords;
     as.composed = seed.composed;
     as.phrased = seed.stableChords && seed.phrased;
+    as.turns = seed.turns;
+    as.turnAmount = double(seed.turnAmount);
+    as.turnSeed = seed.turnSeed;
     const double density = double(std::clamp(st.density + densityOffset, 0.0f, 1.0f));
     if (as.stable) as.density = density;
     snap.arrangement = Arranger::generate(g, as);
@@ -123,25 +136,43 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(stage) << 56);
     const double swing = double(st.swing);
     const double loopLen = snap.loopLengthBeats;
+    const double raster = quantizeGrids()[size_t(std::clamp(seed.quantize, 0, int(quantizeGrids().size()) - 1))].beats;
+    const auto& chords = snap.arrangement.chords;
+    const double perBeat = seed.turns ? 4.0 : 2.0;  // the finest step a pad chord starts on
+    size_t slot = 0;
+    std::vector<double> taken(128 * 3, -1.0);  // quantized: the last start per part and pitch
 
     uint64_t idx = 0;
     for (const auto& n : snap.arrangement.notes) {
         ++idx;
         if (n.part != Part::Bass) {
             // Pad notes of one chord share a key so they are kept or dropped together.
-            const uint64_t key = n.part == Part::Pad ? uint64_t(std::llround(std::floor(n.startBeat * 2.0 + 1e-6) * 48.0)) + (1ull << 40) : idx;
+            const uint64_t key = n.part == Part::Pad ? uint64_t(std::llround(std::floor(n.startBeat * perBeat + 1e-6) * 96.0 / perBeat)) + (1ull << 40) : idx;
             if (hash01(thinSeed, key) >= keep) continue;
         }
         int pitch = n.pitch + 12 * st.octaveShift;
         if (n.part == Part::Bass) pitch = std::max(pitch, 24);  // keep bass audible
         if (pitch < 0 || pitch > 127) continue;
         // Strummed pad notes swing together with the first note of their chord.
-        const double grid = n.part == Part::Pad ? std::floor(n.startBeat * 2.0 + 1e-6) * 0.5 : n.startBeat;
+        double grid = n.part == Part::Pad ? std::floor(n.startBeat * perBeat + 1e-6) / perBeat : n.startBeat;
+        double at = n.startBeat, length = n.lengthBeats;
+        if (raster > 0.0 && !chords.empty()) {
+            while (slot + 1 < chords.size() && chords[slot + 1].startBeat <= n.startBeat + 1e-6) ++slot;
+            const double head = chords[slot].startBeat, end = head + chords[slot].lengthBeats;
+            at = quantizeBeat(grid, raster, head, end);
+            // Notes that fall on the same place and pitch are one note, and a single line stays one.
+            auto& seen = taken[size_t(n.part) * 128 + size_t(n.part == Part::Pad ? pitch : 0)];
+            if (std::abs(seen - at) < 1e-6) continue;
+            seen = at;
+            const double over = std::max(0.0, n.startBeat + n.lengthBeats - end);  // what rang into the next chord still may
+            length = std::max(0.02, std::min(n.lengthBeats, end + over - at));
+            grid = at;
+        }
         const double shift = swingShift(grid, swing);
-        double start = n.startBeat + shift;
-        double len = std::max(0.02, n.lengthBeats - shift);
+        double start = at + shift;
+        double len = std::max(0.02, length - shift);
         if (start >= loopLen) continue;
-        len = std::min(len, loopLen - start + n.lengthBeats);  // may ring over the seam
+        len = std::min(len, loopLen - start + length);  // may ring over the seam
         const int vel = std::clamp(int(std::lround(double(n.velocity) * velScale)), 1, 127);
         snap.notes.push_back({pitch, start, len, vel, n.part});
     }

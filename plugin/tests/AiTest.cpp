@@ -26,6 +26,7 @@ static var sample (const var& schema, juce::Random& r, int items)
     if (schema["type"].toString() == "array")
     {
         juce::Array<var> a;
+        if (schema["items"]["type"].toString() == "object") items = 60;   // the changes inside the bars
         for (int i = 0; i < items; ++i) a.add (sample (schema["items"], r, 4));
         return a;
     }
@@ -92,6 +93,7 @@ static ai::Reply fake (const String& url, const String& key, const String& body,
     if (w == World::Broken)
     {
         auto* o = v.getDynamicObject();
+        if (o->hasProperty ("inside")) o->setProperty ("inside", 7);
         if (n % 4 == 0) o->setProperty ("phrases", juce::Array<var> { var (juce::Array<var> { "Xq7", "Am" }) });
         else if (n % 4 == 1) o->removeProperty ("bass_style");
         else if (n % 4 == 2) o->setProperty ("wachsen", 12);
@@ -204,17 +206,55 @@ int aiTests()
         CHECK (layers() == was && ! (bool) p.harmonyVar()["ai"]["busy"], "KI hört zu: Abbrechen lässt den Klang stehen");
     }
 
+    // Chord changes inside the bar: our own at once, then those of the model. The chords on the one stay.
+    {
+        auto ones = [&]
+        {
+            String s;
+            const auto chords = p.command ("h.chords", args ({ { "s", (int) p.harmonyVar()["stage"] } }));
+            for (const auto& c : *chords["chords"].getArray()) if ((int) c[4] == 0) s << c[2].toString() << " ";
+            return s;
+        };
+        auto count = [&] { return p.command ("h.chords", args ({ { "s", 0 } }))["chords"].size(); };
+        p.command ("h.gene", args ({ { "i", 5 }, { "v", 0.5 } }));
+        const auto home = ones();
+        for (const int v : { 2, 4, 8, 16 })
+        {
+            world = int (World::Good);
+            before = line (p);
+            p.command ("h.turns", args ({ { "v", v }, { "ai", true } }));
+            const auto own = line (p);
+            CHECK (own != before && count() > 16 && (bool) p.harmonyVar()["ai"]["busy"], "Akkordwechsel klingen sofort, die KI schreibt noch");
+            CHECK (settle (p) && line (p) != own && note().contains ("Akkordwechsel von der KI") && ones() == home, "Wechsel der KI, Grundakkorde bleiben");
+        }
+        before = line (p);
+        p.command ("h.undo", {});
+        CHECK (line (p) != before && ones() == home, "Rückgängig bringt Keimlings eigene Wechsel");
+        for (const World w : { World::Broken, World::Prose, World::Offline, World::JevNo })
+        {
+            world = int (w);
+            p.command ("h.turns", args ({ { "amount", 0.8 }, { "ai", true } }));
+            const auto own = line (p);
+            CHECK (settle (p) && line (p) == own && note().contains ("Es bleibt bei"), "Ohne guten Vorschlag bleiben Keimlings Wechsel");
+        }
+        CHECK (go (World::Good) && written() && count() > 16, "Neue Variation der KI bringt Wechsel im Takt mit");
+        p.command ("h.turns", args ({ { "v", 0 }, { "ai", true } }));
+        CHECK (count() == 16 && ! (bool) p.harmonyVar()["ai"]["busy"], "Ganzer Takt: ein Akkord je Takt, keine Anfrage");
+    }
+
     // Many different answers: always playable
     int fine = 0;
     for (int i = 0; i < 25; ++i)
     {
         p.command ("h.set", args ({ { "k", "scale" }, { "v", i % 7 } }));
         p.command ("h.set", args ({ { "k", "loopBars" }, { "v", std::array { 1, 4, 8, 16, 32, 64, 3 }[(size_t) i % 7] } }));
+        p.command ("h.turns", args ({ { "v", std::array { 0, 2, 4, 8, 16 }[(size_t) i % 5] } }));
         go (World::Good, i % 2 ? "h.randomGenes" : "h.variation");
         fine += line (p).isNotEmpty() && note().isNotEmpty();
     }
     CHECK (fine == 25, "25 Anfragen in allen Skalen und Längen");
     p.command ("h.set", args ({ { "k", "loopBars" }, { "v", 16 } }));
+    p.command ("h.turns", args ({ { "v", 0 } }));
 
     // Everything that can go wrong ends in a variation of our own
     struct Case { World w; const char* says; const char* name; };

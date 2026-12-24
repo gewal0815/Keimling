@@ -46,6 +46,7 @@ struct Request
 {
     keimling::Seed seed;
     bool everything = false;     // also density and sounds ("Gene würfeln")
+    bool turnsOnly = false;      // the chords on the one stay, only the changes inside the bars are new
     uint64_t dice = 0;
     juce::String key, model;
     std::shared_ptr<const Scene> scene;   // for new sounds: "everything" or "listen"
