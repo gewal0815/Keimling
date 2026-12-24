@@ -170,7 +170,7 @@ textarea{width:100%;height:100px;padding:6px;font:11px ui-monospace,Consolas,mon
 #menu div.h:hover{background:none}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--moss);color:#0d1511;padding:7px 14px;border-radius:9px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50}
 #toast.show{opacity:1}
-#err{position:fixed;left:8px;top:8px;right:8px;background:#5a1d12;color:#fff;font:12px monospace;padding:6px;border-radius:8px;display:none;z-index:60;white-space:pre-wrap}
+#err{position:fixed;right:12px;bottom:12px;max-width:min(420px,calc(100vw - 24px));max-height:40vh;overflow:auto;background:#5a1d12;color:#fff;font:12px monospace;padding:8px 10px;border-radius:8px;display:none;z-index:60;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
 .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px;align-items:end}
 .grid2 label{display:grid;gap:3px;color:var(--mut);font-size:12px}
 table.maps{border-collapse:collapse;width:100%}
@@ -255,7 +255,9 @@ table.maps td,table.maps th{padding:4px 6px;border-bottom:1px solid var(--line);
 <div id="toast"></div>
 <div id="err"></div>
 <script>
-window.addEventListener('error',e=>{const d=document.getElementById('err');d.style.display='block';d.textContent+='Fehler: '+e.message+' (Zeile '+e.lineno+')\n'});
+/* Fehler unten rechts: Klick schließt, sonst nach 12 s. "ResizeObserver loop" ist kein Fehler, der Browser zeichnet nur einen Schritt später */
+window.addEventListener('error',e=>{if(/^ResizeObserver loop/.test(e.message))return;const d=document.getElementById('err'),t='Fehler: '+e.message+' (Zeile '+e.lineno+')\n',hide=()=>{d.style.display='none';d.textContent=''};
+if(!d.textContent.includes(t))d.textContent+=t;d.title='Klicken zum Schließen';d.style.display='block';d.onclick=hide;clearTimeout(d._t);d._t=setTimeout(hide,12000)});
 {
 const $=id=>document.getElementById(id);
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};

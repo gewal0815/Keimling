@@ -10,7 +10,7 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   rl.createInterface({ input: be.stdout }).on('line', l => { let m; try { m = JSON.parse(l); } catch (e) { return; } wait.get(m.id)?.(m.r); wait.delete(m.id); });
   const call = (name, args) => new Promise(r => { wait.set(++id, r); be.stdin.write(JSON.stringify({ id, name, args: args || {} }) + '\n'); });
   const files = fs.readdirSync(stems).filter(f => /\.(wav|mp3|flac)$/i.test(f)).map(f => path.resolve(stems, f));
-  const br = await chromium.launch(), page = await br.newPage({ viewport: { width: 1180, height: 780 }, deviceScaleFactor: 2 }), errs = [];
+  const br = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] }), page = await br.newPage({ viewport: { width: 1180, height: 780 }, deviceScaleFactor: 2 }), errs = [];
   page.setDefaultTimeout(4000);
   page.on('pageerror', e => errs.push(e.message)); page.on('console', m => m.type() === 'error' && errs.push(m.text()));
   await page.exposeFunction('__be', (n, a) => n === 'song.import' ? call(n, { paths: files }) : call(n, a));   // statt des Dateifensters
@@ -77,7 +77,17 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await page.click('#songb'); await pause(200); await page.locator('#pop .it').first().click(); await pause(900);
   ok((await song()).uuid === s.uuid, 'schon zerlegtes Lied wieder geladen');
   for (const [w, h] of [[900, 620], [1500, 950]]) { await page.setViewportSize({ width: w, height: h }); await pause(500); await shot('9-' + w); ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'passt in ' + w + ' × ' + h); }
+  // Lange Schleife: der Rollbalken der Akkordzeile löste früher eine Fehlermeldung über der Kopfzeile aus.
+  await page.setViewportSize({ width: 1180, height: 780 });
+  await page.evaluate(() => { window.__ro = 0; addEventListener('error', e => { if (/ResizeObserver/.test(e.message)) window.__ro++; }); const b = document.getElementById('bars'); b.value = 24; b.dispatchEvent(new Event('change')); });
+  await pause(500);
+  for (const m of ['akk', 'plt', 'akk']) { await page.click(`#mode [data-m=${m}]`); await pause(200); for (const w of [1000, 1400, 1180]) { await page.setViewportSize({ width: w, height: 780 }); await pause(60); } }
+  ok(await page.evaluate(() => window.__ro === 0 && getComputedStyle(document.getElementById('err')).display === 'none'), 'lange Schleife ohne ResizeObserver-Meldung');
   ok(!errs.length, 'keine Fehler auf der Seite ' + errs.join(' | '));
+  await page.evaluate(() => { setTimeout(() => { throw new Error('Probe'); }); }); await page.waitForSelector('#err', { state: 'visible' });
+  const e = await page.locator('#err').boundingBox();
+  ok(e.x + e.width > 1180 - 20 && e.y + e.height > 780 - 20 && e.y > 400, 'ein echter Fehler steht unten rechts');
+  await shot('10-fehler'); await page.click('#err'); ok(!(await page.locator('#err').isVisible()), 'Klick schließt ihn');
   console.log(fails ? fails + ' Fehler' : 'Alle Tests bestanden');
   await br.close(); be.stdin.end(); setTimeout(() => process.exit(fails ? 1 : 0), 500);
 })().catch(e => { console.error(e); process.exit(1); });
