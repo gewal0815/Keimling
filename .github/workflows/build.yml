@@ -62,6 +62,7 @@ jobs:
         run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe
 
       - name: Lied trennen (künstliches Lied, lädt das Modell)
+        env: { KEIMLING_HELFER: 'build\plugin\Keimling_artefacts\Release\Standalone\Keimling.exe' }      # die fertige App trennt, wie beim Benutzer
         run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe lied netz
 
       - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
@@ -120,6 +121,7 @@ jobs:
         run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests
 
       - name: Lied trennen (künstliches Lied, lädt das Modell)
+        env: { KEIMLING_HELFER: build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app/Contents/MacOS/Keimling }      # die fertige App trennt, wie beim Benutzer
         run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests lied netz
 
       - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)

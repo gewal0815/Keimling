@@ -79,8 +79,10 @@ private:
         auto& p = app.processor();
         const int drops = app.dropouts(), loading = app.dropoutsWhileLoading(), plug = p.pluginLatency();
         if (driver.isVisible() != i.panel) { driver.setVisible (i.panel); resized(); }
+        const auto last = app.recent();
         load.setText (U ("Auslastung ") + juce::String (juce::roundToInt (p.perf.load.load() * 100)) + U (" %  ·  Aussetzer ") + juce::String (drops)
                           + (loading > 0 ? U (" (davon ") + juce::String (loading) + U (" beim Laden)") : juce::String())
+                          + (drops > 0 ? U (", letzte Minute ") + juce::String (last.all) : juce::String())
                           + (plug > 0 ? U ("  ·  zusätzlich durch Plugins ") + ms (plug) : juce::String()), juce::dontSendNotification);
         const auto c = app.causes();
         cause.setText (c.longestMs <= 0 ? juce::String()
@@ -143,6 +145,8 @@ AudioApp::AudioApp (juce::PropertiesFile& s) : settings (s)
         o->setProperty ("out", std::round (i.ms (i.latencyOut) * 10) / 10);
         o->setProperty ("cpu", juce::roundToInt (proc->perf.load.load() * 100));
         o->setProperty ("drop", dropouts()); o->setProperty ("dropLoad", dropoutsWhileLoading());
+        const auto last = recent();
+        o->setProperty ("dropNow", last.all); o->setProperty ("why", last.name());
         o->setProperty ("slow", tooSlow (i)); o->setProperty ("tip", advice());
         juce::Array<juce::var> in; for (auto& n : i.inputs) in.add (n);
         o->setProperty ("in", in);
@@ -301,10 +305,10 @@ juce::String AudioApp::advice()
         if (i.panel)
             return U ("Der Puffer ist schon klein, der Treiber rechnet aber eigene Reserve dazu. Klick auf „Treiber-Einstellungen“ und stell den Modus auf „Low Latency“ oder die Reserve (Safe Mode, USB-Puffer) kleiner. Reicht das nicht, nimm dort 32 Samples.");
     }
-    const int all = dropouts(), loading = dropoutsWhileLoading();
-    if (all - loading > 3)
+    const auto last = recent();
+    if (last.all - last.loading > 3)
     {
-        const auto c = causes();
+        const auto c = last.why;
         if (c.computing >= c.interrupted && c.computing >= c.driver)
             return U ("Die Spuren brauchen zu viel Rechenzeit für diesen Puffer. Friere Spuren mit großen Plugins ein (Rechtsklick) oder stell den Puffer eine Stufe größer.");
        #if JUCE_WINDOWS
@@ -352,7 +356,29 @@ AudioApp::Info AudioApp::info()
 
 int AudioApp::dropouts() { return drops[0].count() + drops[1].count(); }
 int AudioApp::dropoutsWhileLoading() { return drops[1].count(); }
-void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); d.interrupted.store (0); } longest.store (0); }
+void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); d.interrupted.store (0); } longest.store (0); marks.clear(); }
+
+AudioApp::Mark AudioApp::mark() const { return { juce::Time::getMillisecondCounterHiRes() / 1000.0, drops[0].count() + drops[1].count(), drops[1].count(), causes() }; }
+
+AudioApp::Recent AudioApp::recent()
+{
+    const auto now = mark();
+    if (marks.empty()) marks.push_back ({ now.time, 0, 0, {} });
+    if (now.time - marks.back().time >= 1.0) marks.push_back (now);
+    while (marks.size() > 2 && now.time - marks[1].time >= 60.0) marks.pop_front();
+    const auto& then = marks.front();
+    auto d = [] (int a, int b) { return std::max (0, a - b); };
+    return { d (now.all, then.all), d (now.loading, then.loading),
+             { d (now.c.computing, then.c.computing), d (now.c.interrupted, then.c.interrupted), d (now.c.driver, then.c.driver), now.c.longestMs } };
+}
+
+juce::String AudioApp::Recent::name() const
+{
+    if (all == 0) return {};
+    if (loading * 2 > all) return U ("beim Laden");
+    if (why.computing >= why.interrupted && why.computing >= why.driver) return U ("Rechenzeit");
+    return why.interrupted >= why.driver ? U ("System unterbricht") : U ("Treiber/USB");
+}
 
 AudioApp::Causes AudioApp::causes() const
 {

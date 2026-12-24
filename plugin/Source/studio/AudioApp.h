@@ -1,6 +1,7 @@
 #pragma once
 #include "StudioProcessor.h"
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <deque>
 
 // Audiogerät der Standalone-App: ASIO (Windows) oder CoreAudio (macOS), Ein- und Ausgänge, MIDI-Eingänge.
 // Hält Gerät, Prozessor und Einstellungen zusammen; Geräte-Eingänge gehen direkt an die Engine.
@@ -31,6 +32,9 @@ public:
     // Woher die Aussetzer bei laufendem Ton kommen: eigene Rechenzeit, vom System unterbrochen, nur vom Treiber gemeldet
     struct Causes { int computing = 0, interrupted = 0, driver = 0; float longestMs = 0; };
     Causes causes() const;
+    // Dasselbe für die letzte Minute: zeigt, was gerade stört, nicht was irgendwann einmal war
+    struct Recent { int all = 0, loading = 0; Causes why; juce::String name() const; };
+    Recent recent();
     void resetDropouts();
     void openDriverPanel();               // eigenes Fenster des Treibers (Puffer, Modus); danach mit den neuen Werten öffnen
     juce::String advice();                // was der Benutzer für weniger Latenz oder Aussetzer tun kann, sonst leer
@@ -61,6 +65,9 @@ private:
 
     struct Drops { std::atomic<int> driver { 0 }, late { 0 }, interrupted { 0 }; int count() const { return std::max (driver.load(), late.load()); } };
     Drops drops[2];                       // [0] bei laufendem Ton, [1] beim Laden von Plugins
+    struct Mark { double time = 0; int all = 0, loading = 0; Causes c; };
+    Mark mark() const;
+    std::deque<Mark> marks;               // Zählerstände, einer je Sekunde; nur Nachrichten-Thread
     // nur im Audio-Callback (und davor in audioDeviceAboutToStart)
     juce::AudioIODevice* device = nullptr;
     int rate = 48000, lastXruns = 0, settle = 0, loadHold = 0;

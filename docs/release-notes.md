@@ -1,4 +1,10 @@
-**Neu: ein Lied auf den Ästen**
+**Neu in 0.2.1: Musik läuft weiter, während ein Lied getrennt wird**
+
+- Die Trennung rechnet jetzt in einem eigenen Programm im Hintergrund, mit niedrigem Vorrang und eigenem Speicher. Einige Prozessorkerne bleiben immer für Audio frei. Dafür dauert ein Lied etwas länger. Abbrechen wirkt sofort.
+- Oben steht, wie viele Aussetzer es in der letzten Minute gab und woher sie kommen: Rechenzeit, System unterbricht, Treiber/USB oder beim Laden.
+- In einer DAW gibt es das eigene Programm nicht, dort bleiben nur Kerne frei.
+
+**Seit 0.2.0: ein Lied auf den Ästen**
 
 - „Lied laden“ links oben auf der Pflanze: WAV oder MP3 bis 5 Minuten. Keimling trennt Bass, Akkorde, Pads, Lead und Stimme und setzt Schnipsel davon auf die sieben Äste. Kick und Schlagzeug bleiben draußen.
 - Innen am Ast „neu gewachsen“, außen „100 % gekreuzt“. Klang-DNA, Makros und „Neue Äste“ wirken auf die Schnipsel.

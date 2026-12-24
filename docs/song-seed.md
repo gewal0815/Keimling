@@ -6,6 +6,12 @@ song and plays in that instrument's rhythm. The DNA works on the snippet everywh
 
 ## The way of a song (`Source/song/`)
 
+The app does all of this in a second process without window or audio device (`Gentle.cpp`, the app started with
+`--lied-trennen`): lower priority, its own memory, and off the first cores (one core in four stays free, at most four).
+Progress comes back as lines of text, cancelling ends the process, and it ends by itself when the app closes. A plugin inside
+a DAW has no such program and computes in the DAW's process with the same number of threads.
+`AudioBench trennung Lied.wav 64 1 [hier]` measures the audio thread meanwhile.
+
 1. `Song.cpp` (`Import`, a thread of its own): read the file, at most five minutes. Several files at once are stems that
    are already apart, their names say which is which (`roleOfFile`).
 2. `Nets.cpp`: OpenVINO runs BS-RoFormer SW (bass, drums, voice, rest) and Basic Pitch (notes) on this computer. Runtime

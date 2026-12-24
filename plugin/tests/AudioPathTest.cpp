@@ -457,7 +457,11 @@ int main (int argc, char** argv)
                 const int steady = app.dropouts() - app.dropoutsWhileLoading();
                 ++p.pluginHost().busy; dev->xruns += 7; blocks (1); --p.pluginHost().busy;
                 CHECK (startUp == 0 && steady >= 2 && app.dropoutsWhileLoading() >= 7, "Aussetzer: Anlauf nicht, Laden getrennt gezaehlt");
-                app.resetDropouts(); CHECK (app.dropouts() == 0, "Aussetzer zuruecksetzen");
+                CHECK (app.recent().all >= 9 && app.recent().loading >= 7 && p.tickVar()["au"]["why"].toString() == "beim Laden", "letzte Minute nennt die Ursache");
+                app.resetDropouts(); CHECK (app.dropouts() == 0 && app.recent().all == 0 && app.recent().name().isEmpty(), "Aussetzer zuruecksetzen");
+                blocks (48000 / 64); dev->xruns += 6; blocks (1);          // die Haltezeit nach dem Laden ist vorbei
+                CHECK (app.recent().name() == "Treiber/USB" && app.advice().contains ("USB"), "Hinweis folgt der letzten Minute");
+                app.resetDropouts();
             }
             // Treiber verschiedener Art: jeder muss auf den kleinsten sinnvollen Puffer kommen oder den Weg dorthin zeigen
             auto with = [&] (Driver d) { app.devices().closeAudioDevice(); driver = d; app.chooseLowLatency(); return app.info(); };

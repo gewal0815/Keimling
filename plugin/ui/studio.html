@@ -1154,8 +1154,8 @@ if(t.r&&t.p){if(recA==null||t.b<recA)recA=was2&&t.b<was2?(P&&P.loop?P.loopStart:
 {const es=$('impStat'),x=t.imp?'Import läuft …':'';if(es.textContent!==x)es.textContent=x}
 {const k=t.fz?t.fz.id+t.fz.prog:'';if(P&&k!==window._fzK){const id=t.fz?t.fz.id:'';if(id!==window._fzId){window._fzId=id;renderHeads();renderInspector()}window._fzK=k;document.querySelectorAll('.th .slot').forEach(b=>{const x=trackById(b.dataset.t);if(x&&b.textContent!==instLabel(x))b.textContent=instLabel(x)})}}
 drawMeters();
-const au=t.au;if(au){noAudio=!au.dev;const b=$('bAudio'),x=au.dev?String(au.type).replace('Windows Audio','Windows').split(' (')[0]+(au.buf?' · '+au.buf+' Samples':'')+' · '+au.ms+' ms · CPU '+au.cpu+' %'+(au.drop>0?' · Aussetzer '+au.drop:''):'Audiogerät wählen';b.style.display='';if(b.textContent!==x)b.textContent=x;
-const tt=au.dev?[au.dev+(au.sr?' · '+au.sr/1000+' kHz':''),au.dropLoad>0?au.dropLoad+' von '+au.drop+' Aussetzern beim Laden von Plugins':'',au.tip||'','Klick: Audio und MIDI'].filter(Boolean).join('\n'):'Audiogerät wählen';if(b.title!==tt)b.title=tt;b.style.color=au.slow?'#e0b050':''}}
+const au=t.au;if(au){noAudio=!au.dev;const b=$('bAudio'),x=au.dev?String(au.type).replace('Windows Audio','Windows').split(' (')[0]+(au.buf?' · '+au.buf+' Samples':'')+' · '+au.ms+' ms · CPU '+au.cpu+' %'+(au.dropNow>0?' · Aussetzer '+au.dropNow+'/min ('+au.why+')':''):'Audiogerät wählen';b.style.display='';if(b.textContent!==x)b.textContent=x;
+const tt=au.dev?[au.dev+(au.sr?' · '+au.sr/1000+' kHz':''),au.drop>0?'Aussetzer seit dem Start: '+au.drop+(au.dropLoad>0?', davon '+au.dropLoad+' beim Laden von Plugins':''):'',au.tip||'','Klick: Audio und MIDI'].filter(Boolean).join('\n'):'Audiogerät wählen';if(b.title!==tt)b.title=tt;b.style.color=au.slow?'#e0b050':''}}
 
 /* ================= Start ================= */
 function connect(){const b=B();if(!b){setTimeout(connect,50);return}
