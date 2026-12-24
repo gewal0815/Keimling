@@ -881,6 +881,13 @@ int main (int argc, char** argv)
         bool found = false;
         for (auto& c : p.project().tracks[3].clips) if (std::abs (c.start - 64) < 1e-6 && std::abs (c.len - 64) < 1e-6 && ! c.notes.empty()) found = true;
         CHECK (found, "Akkord-Generator schreibt 16 Takte ab Takt 17");
+        int empty = 0;
+        for (int i = 0; i < 60; ++i)
+        {
+            p.command ("chords", args ({ { "bars", 16 }, { "key", 0 }, { "scale", 0 }, { "start", 64 } }));
+            for (auto& t : p.project().tracks) for (auto& c : t.clips) if (std::abs (c.start - 64) < 1e-6 && c.notes.empty()) ++empty;
+        }
+        CHECK (empty == 0, "Akkord-Generator schreibt nie einen leeren Clip");
     }
 
     // ---------- Arrangement: mehrere Clips, Instrument wechseln, Automation (Befehle der Oberfläche) ----------

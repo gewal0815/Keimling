@@ -159,7 +159,8 @@ jobs:
   release:
     name: Vorabversion veröffentlichen
     needs: [windows, macos]
-    if: github.event_name == 'workflow_dispatch' && inputs.release != ''
+    # Fehlt gerade ein macOS-Rechner, kommt Windows allein; ein erneuter Lauf der Jobs reicht macOS nach.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != '' && needs.windows.result == 'success' && needs.macos.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -173,6 +174,7 @@ jobs:
           name: Keimling-Windows-x64
           path: win
       - uses: actions/download-artifact@v4
+        if: needs.macos.result == 'success'
         with:
           name: Keimling-macOS-Universal
           path: mac
@@ -185,6 +187,7 @@ jobs:
           (cd KeimlingInstrument_artefacts/Release/VST3 && zip -qr "$GITHUB_WORKSPACE/dist/Keimling-Windows-VST3.zip" .)
           zip -q "$GITHUB_WORKSPACE/dist/Keimling-Windows-App.zip" Keimling.exe
           cd ..
-          for f in mac/*.zip; do cp "$f" "dist/$(basename "$f" .zip | sed 's/^Keimling/Keimling-macOS/').zip"; done
+          for f in mac/*.zip; do [ -e "$f" ] && cp "$f" "dist/$(basename "$f" .zip | sed 's/^Keimling/Keimling-macOS/').zip" || true; done
           ls -la dist
+          if gh release view "$TAG" > /dev/null 2>&1; then gh release upload "$TAG" dist/*.zip --clobber; exit 0; fi
           gh release create "$TAG" dist/*.zip --prerelease --target "$GITHUB_SHA" --title "Keimling ${TAG#v}" --notes-file docs/release-notes.md

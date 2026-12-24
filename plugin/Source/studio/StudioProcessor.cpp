@@ -1162,7 +1162,18 @@ void StudioProcessor::generateChords (const juce::var& a)
     keimling::ArrangerSettings s;
     s.bars = juce::jlimit (1, 128, (int) D (a["bars"], 8));
     s.seed = (uint64_t) (a["seed"].isVoid() ? r.nextInt64() : (juce::int64) a["seed"]);
-    const auto arr = keimling::Arranger::generate (g, s);
+    // Jede der drei Spuren soll etwas spielen: ganz seltene Ebenen gäben manchmal einen leeren Clip.
+    for (const int i : { keimling::gene::PadPresence, keimling::gene::ArpPresence }) g[(size_t) i] = 0.4f + 0.6f * g[(size_t) i];
+    auto arr = keimling::Arranger::generate (g, s);
+    for (int tries = 0; tries < 20; ++tries)
+    {
+        std::array<bool, 3> has {};
+        for (auto& n : arr.notes) has[(size_t) n.part] = true;
+        if (has[0] && has[1] && has[2]) break;
+        g[keimling::gene::ArpPresence] = g[keimling::gene::PadPresence] = 1.0f;
+        ++s.seed;
+        arr = keimling::Arranger::generate (g, s);
+    }
     const double start = std::max (0.0, D (a["start"], 0));
     const double len = arr.loopLengthBeats();
 
