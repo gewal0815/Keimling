@@ -46,6 +46,19 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 - **Erbgut:** 66 Gene in 5 Gruppen. Balken ziehen ändert den Wert, Doppelklick setzt den Grundwert,
   Klick auf das Kürzel sperrt ein Gen gegen Mutation.
 
+**Lied auf den Ästen**
+- **Lied laden** (oben links im Garten): WAV, MP3, FLAC, AIFF oder OGG bis 5 Minuten. Keimling trennt Bass, Akkorde, Pads, Lead
+  und Stimme, schneidet Schnipsel daraus und setzt sie auf die 7 Äste. Kick und Schlagzeug bleiben draußen. Tonart und Tempo kommen vom Lied.
+- Alles rechnet auf dem eigenen Computer, nichts wird hochgeladen. Beim ersten Lied lädt Keimling einmalig rund 440 MB. Die
+  Trennung braucht je Lied einige Minuten und rund 2,5 GB freien Arbeitsspeicher.
+- **Raute am Ast ziehen:** innen „neu gewachsen“ (der Schnipsel in neuen Noten), außen „100 % gekreuzt“ (er bewegt sich und
+  spielt im Rhythmus eines anderen Instruments aus dem Lied). **Neue Äste** würfelt, wer mit wem gekreuzt wird.
+- **Rechtsklick auf einen Ast** zeigt alle Schnipsel, sortiert nach Instrument: anhören, auswählen, Kreuzung, Pegel, „Spielt mit“
+  und ob Bass, Pad oder Arpeggio mit diesem Schnipsel spielen.
+- Die **Klang-DNA**, Makros und Zufallsklang verändern auch die Schnipsel. **Kreuzung** und **Äste** unten sind Host-Parameter.
+- Schon getrennte Spuren alle zusammen auswählen. Die Dateinamen sagen, was sie sind (Bass, Chords, Pad, Lead, Vocals, Drums).
+- Technik und offene Punkte: `docs/song-seed.md`.
+
 **Immer sichtbar**
 - **8 Makros:** Jeder Knopf bewegt mehrere Gene. Klick auf den Namen öffnet die Belegung. Dazu Dichte, Transponieren, Hall.
   Doppelklick setzt zurück, Umschalt zieht feiner.
@@ -56,7 +69,7 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 Bewegungen in der Oberfläche schreibt die DAW mit. Regler wirken auch in klingenden Noten.
 
 **MIDI:** Pitchbend, Modulationsrad (Vibrato), Aftertouch (Helligkeit), Haltepedal.
-MIDI-Ausgang: Bass auf Kanal 1, Pad 2, Arpeggio 3, Tasten-Akkorde 4.
+MIDI-Ausgang: Bass auf Kanal 1, Pad 2, Arpeggio 3, Tasten-Akkorde 4, Äste mit Lied 5 bis 11.
 
 **Zwei Plugins:** `Keimling` ist die ganze App mit Arrangement. `Keimling Instrument` ist nur das Instrument,
 zum Laden in Cubase oder jeder anderen DAW.
@@ -201,3 +214,6 @@ Für einen geschlossenen oder kostenpflichtigen Vertrieb braucht es eine kommerz
 **ASIO** (Windows-App): Die ASIO-Header von Steinberg liegen JUCE bei und stehen wahlweise unter GPLv3 oder dem Steinberg-ASIO-Vertrag.
 Als Open Source unter (A)GPLv3 ist das in Ordnung. Für einen geschlossenen Vertrieb muss vorher der ASIO-Lizenzvertrag mit Steinberg
 unterschrieben sein. ASIO ist eine Marke der Steinberg Media Technologies GmbH.
+
+Notenerkennung: Basic Pitch von Spotify (Apache 2.0, liegt bei). Beim ersten Lied lädt Keimling OpenVINO (Apache 2.0) und das
+Trennmodell BS-RoFormer SW nach. Dessen Seite nennt MIT, die Herkunft der Gewichte ist dort nicht belegt. Vor einem Verkauf klären.

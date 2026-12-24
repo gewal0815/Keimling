@@ -20,7 +20,7 @@ juce::String u8(const std::string& s) { return juce::String::fromUTF8(s.c_str())
 bool isPerformanceParam(const juce::String& id) {
     static const juce::StringArray ids{"play", "tempo", "transpose", "density", "reverb", "reverbSize", "keys", "bend",
                                        "lvlBass", "lvlPad", "lvlArp", "lvlKeys"};
-    return ids.contains(id) || id.startsWith("mute") || id.startsWith("solo") || id.startsWith("macro");
+    return ids.contains(id) || id == "cross" || id == "lvlAst" || id.startsWith("mute") || id.startsWith("solo") || id.startsWith("macro");
 }
 }  // namespace
 
@@ -98,6 +98,7 @@ juce::var KeimlingProcessor::stateVar() const {
     o->setProperty("redo", history.redoCount());
     o->setProperty("histCap", history.capacity());
     o->setProperty("libFolder", library.folder().getFullPathName());
+    o->setProperty("song", songVar());
     return juce::var(o);
 }
 
@@ -231,7 +232,11 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
             if (juce::String::fromUTF8(p.name.c_str()) != want) continue;
             pushHistory();
             auto locks = seed.locks;
+            const auto song = seed.song;                // the snippets stay on their branches
+            const auto ast = seed.ast;
             seed = makeInitSeed();
+            seed.song = song;
+            seed.ast = ast;
             seed.genes = p.genes;
             seed.name = want;
             seed.locks = locks;
@@ -497,7 +502,7 @@ juce::var KeimlingProcessor::choicesVar(int stage, int bar, int half) const {
     return out;
 }
 
-// One loop as a MIDI file with a track for bass, pad and arpeggio.
+// One loop as a MIDI file with a track for bass, pad and arpeggio and one for each branch that plays along.
 juce::var KeimlingProcessor::exportMidi(int stage) {
     const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
     if (!ls) return false;
@@ -525,6 +530,21 @@ juce::var KeimlingProcessor::exportMidi(int stage) {
             const double end = std::min(n.startBeat + n.lengthBeats, snap.loopLengthBeats);
             seq.addEvent(juce::MidiMessage::noteOn(part + 1, pitch, juce::uint8(n.velocity)), n.startBeat * tpq);
             seq.addEvent(juce::MidiMessage::noteOff(part + 1, pitch), std::max(n.startBeat + 0.01, end) * tpq);
+        }
+        seq.sort();
+        seq.updateMatchedPairs();
+        file.addTrack(seq);
+    }
+    for (int b = 0; b < kAst; ++b) {  // branches that play a snippet of a song
+        const auto& notes = ls->astNotes[size_t(stage)][size_t(b)].notes;
+        if (notes.empty()) continue;
+        juce::MidiMessageSequence seq;
+        seq.addEvent(juce::MidiMessage::textMetaEvent(3, "Ast " + juce::String(b + 1)));
+        const int ch = kAstPart + 1 + b;
+        for (const auto& n : notes) {
+            const int pitch = juce::jlimit(0, 127, n.pitch + transpose);
+            seq.addEvent(juce::MidiMessage::noteOn(ch, pitch, juce::uint8(n.velocity)), n.startBeat * tpq);
+            seq.addEvent(juce::MidiMessage::noteOff(ch, pitch), (n.startBeat + n.lengthBeats) * tpq);
         }
         seq.sort();
         seq.updateMatchedPairs();
@@ -674,13 +694,23 @@ static std::array<std::string, 3> grownFor(const keimling::Seed& s, uint64_t dic
     return growLayers(now.dna, want, juce::uint32(dice), now.sound);
 }
 
+// Layers that play a snippet of a song keep it when everything else is thrown again.
+std::array<std::string, 3> KeimlingProcessor::keepSnippets(const std::array<std::string, 3>& now, std::array<std::string, 3> next) const {
+    for (size_t i = 0; i < now.size(); ++i) {
+        int b = -1;
+        float t = 0;
+        if (seed.song.isNotEmpty() && parseBranch(now[i], b, t) && seed.ast[size_t(b)].snippet.isNotEmpty()) next[i] = now[i];
+    }
+    return next;
+}
+
 void KeimlingProcessor::localVariation(bool everything) {
     const auto r = dice();
     editHarmony({}, [&](HSeed& s) {
         keimling::Rng rng(r);
         if (everything) keimling::throwGenes(s.genome, rng);  // the song's key stays
         s = keimling::vary(s, everything ? rng.next() : r);
-        if (everything) s.layerSounds = grownFor(s, r, *scene({true, true, true}));
+        if (everything) s.layerSounds = keepSnippets(s.layerSounds, grownFor(s, r, *scene({true, true, true})));
     });
 }
 
@@ -741,6 +771,8 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
 }
 
 bool KeimlingProcessor::askEar(const std::array<bool, 3>& layers) {
+    // Parts of a song never leave this computer. The model would also hear the oscillators instead of the snippets.
+    if (seed.song.isNotEmpty()) return false;
     if (!ai::loadSettings().on || !ai::key::present()) return false;
     ai::Request q;
     q.listen = true;
@@ -824,7 +856,7 @@ void KeimlingProcessor::takeAi() {
         s.stableChords = r.seed.stableChords;
         s.phrased = r.seed.phrased;
         s.stages = r.seed.stages;
-        s.layerSounds = r.seed.layerSounds;
+        s.layerSounds = keepSnippets(s.layerSounds, r.seed.layerSounds);
     });
     tell(r.note);
 }
@@ -1241,6 +1273,7 @@ juce::var KeimlingProcessor::command(const juce::String& name, const juce::var& 
         auto r = harmonyCommand(name, a, handled);
         if (handled) return r;
     }
+    if (name.startsWith("song.")) return songCommand(name, a, handled);
     auto r = soundCommand(name, a, handled);
     return handled ? r : juce::var();
 }

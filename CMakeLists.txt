@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(keimling VERSION 0.1.0 LANGUAGES C CXX)
+project(keimling VERSION 0.2.0 LANGUAGES C CXX)
 
 # Header-only chord engine. Link `keimling::chords` from the plugin target.
 add_library(keimling_chords INTERFACE)

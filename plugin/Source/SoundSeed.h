@@ -14,12 +14,24 @@ struct Branch
 };
 using Branches = std::array<Branch, numBranches>;
 
+// What a branch holds when the plant has grown from a song.
+struct Ast
+{
+    juce::String snippet;       // id in the song, empty = nothing
+    float t = 0.1f;             // place on the branch: 0 = newly grown, 1 = fully crossed
+    float level = 0.8f;
+    bool on = false;            // plays along with its own rhythm
+    bool operator== (const Ast& o) const { return snippet == o.snippet && t == o.t && level == o.level && on == o.on; }
+};
+
 struct Seed
 {
     juce::String uuid, name;
     Genome genes = initGenome();
     std::array<bool, NG> locks {};
     juce::uint32 branchSeed = 12345;
+    juce::String song;                          // uuid of the song it has grown from, empty = none
+    std::array<Ast, numBranches> ast {};
 };
 
 Seed makeInitSeed();                                   // Grundwerte, neue UUID

@@ -10,6 +10,7 @@
 juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
 static int fails = 0;
 int aiTests();   // AiTest.cpp
+int songTests (const juce::StringArray&);   // SongTest.cpp
 #define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER (Zeile %d): %s\n", __LINE__, msg); ++fails; } else std::printf ("ok: %s\n", msg); } while (0)
 
 using juce::var;
@@ -73,6 +74,7 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc > 1 && juce::String (argv[1]) == "ki") return aiTests() ? 1 : 0;   // only the language model part
+    if (argc > 1 && juce::String (argv[1]) == "lied") { juce::StringArray more; for (int i = 2; i < argc; ++i) more.add (juce::String::fromUTF8 (argv[i])); return songTests (more) ? 1 : 0; }
     auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };
     auto host = [] (KeimlingProcessor& p, const char* id, float v01) { p.params.getParameter (id)->setValueNotifyingHost (v01); };
 
@@ -552,6 +554,7 @@ int main (int argc, char** argv)
 
     // ---------- Vorschläge der KI ----------
     fails += aiTests();
+    fails += songTests ({});
 
     // ---------- Rechenzeit ----------
     {

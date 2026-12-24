@@ -143,12 +143,13 @@ Seed makeFactorySeed (const FactorySeed& f)
     return s;
 }
 
-float soundLevel (const Genome& g, int note)
+float soundLevel (const Genome& g, int note, const std::shared_ptr<const Body>& body, float cross)
 {
     constexpr int rate = 24000, len = rate / 3;
     auto syn = std::make_unique<Synth>();
     syn->prepare (rate);
     syn->setPatch (g);
+    syn->setBody (body, cross);
     syn->noteOn (note, 0.7f);
     std::vector<float> L (size_t { len }), R (size_t { len });
     double best = 1e-10;

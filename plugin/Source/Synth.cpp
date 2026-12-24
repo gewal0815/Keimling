@@ -193,10 +193,42 @@ float Synth::lfoShape (int s, float ph, float& sh, uint32_t& rng, bool wrapped)
 
 void Synth::noteOn (int note, float velocity)
 {
+    if (note < 0 || note > 127) return;
+    if (body != nullptr && body->poly)
+    {
+        // A strummed chord goes on being one chord.
+        for (auto& x : voices)
+            if (x.active && x.body == body && x.amp.st != 4 && x.age16 * kCtl < (int) (0.08 * sr)) { x.keys.set ((size_t) note); return; }
+        waiting.set ((size_t) note);
+        waitingVel = std::max (waitingVel, velocity);
+        idle = false; quiet = 0;
+        return;
+    }
+    start (note, velocity, {});
+}
+
+void Synth::startChord()
+{
+    const auto keys = waiting;
+    const float vel = waitingVel;
+    waiting.reset();
+    waitingVel = 0;
+    for (int n = 0; n < 128; ++n)
+        if (keys[(size_t) n]) { start (n, vel, keys); return; }
+}
+
+void Synth::start (int note, float velocity, const std::bitset<128>& keys)
+{
     if (moving && activeVoices() == 0) snap();     // nichts klingt: neuer Klang ab der ersten Note
     idle = false; quiet = 0;
     Voice* v = nullptr;
-    for (auto& x : voices) if (x.active && x.note == note) { v = &x; break; }
+    if (body != nullptr)
+    {
+        // The same note again: the old one fades quickly, the new one starts with its attack on another voice.
+        for (auto& x : voices)
+            if (x.active && x.body != nullptr && x.note == note) { x.amp.st = 4; x.amp.rc = std::exp (-5.0f / (0.012f * (float) sr)); x.note = -1; x.keys.reset(); }
+    }
+    else for (auto& x : voices) if (x.active && x.note == note) { v = &x; break; }
     if (! v) for (auto& x : voices) if (! x.active) { v = &x; break; }
     if (! v)
     {
@@ -218,12 +250,25 @@ void Synth::noteOn (int note, float velocity)
     v->vel = velocity;
     v->age = ++counter;
     v->rng = (uint32_t) (counter * 2654435761u + 7u);
+    const bool sampled = v->body != nullptr || body != nullptr;
+    if (v->body != body) v->body = body;
+    v->keys = keys;
+    v->pos = 0;
+    v->age16 = 0;
+    if (body != nullptr)
+    {
+        unsigned pcs = 0;
+        for (int n = 0; n < 128; ++n) if (keys[(size_t) n]) pcs |= 1u << (n % 12);
+        v->shift = pcs != 0 ? body->shiftFor (pcs, note) : body->shiftFor (note);
+        if (! body->tonal || body->poly) lastPitch = -1;        // no glide between snippets that are not single notes
+        if (activeVoices() <= 1) crossNow = crossTo;
+    }
     v->velGain = 1.0f - m[VEL] + m[VEL] * velocity;
     v->pitch = (m[GL] > 0.001f && lastPitch >= 0) ? lastPitch : (float) note;
     lastPitch = (float) note;
 
     setEnvs (*v);
-    if (! retrig)
+    if (! retrig || sampled)          // a snippet always starts with its attack
     {
         v->amp.v = v->fenv.v = v->menv.v = 0;
         for (auto& p : v->ph1) p = randf (v->rng);
@@ -239,9 +284,13 @@ void Synth::noteOn (int note, float velocity)
 
 void Synth::noteOff (int note)
 {
+    if (note < 0 || note > 127) return;
+    if (waiting.any() && waiting[(size_t) note]) startChord();
     for (auto& v : voices)
-        if (v.active && v.note == note && v.amp.st != 4)
+        if (v.active && (v.keys.any() ? v.keys[(size_t) note] : v.note == note) && v.amp.st != 4)
         {
+            v.keys.reset ((size_t) note);
+            if (v.keys.any()) continue;                 // other notes of the chord still hold it
             if (sustain) v.held = true;
             else { v.amp.off(); v.fenv.off(); v.menv.off(); }
         }
@@ -249,6 +298,8 @@ void Synth::noteOff (int note)
 
 void Synth::allNotesOff()
 {
+    waiting.reset();
+    waitingVel = 0;
     for (auto& v : voices) { v.held = false; v.amp.off(); v.fenv.off(); v.menv.off(); }
 }
 
@@ -269,6 +320,9 @@ void Synth::control (Voice& v)
     else v.pitch = (float) v.note;
 
     const float pm = me * m[MP] + v.l1v * m[L1P] / 100.0f + bend + vib;      // Halbtöne
+    ++v.age16;
+    if (v.body != nullptr)
+        v.inc = std::pow (2.0, (double) (v.shift + v.pitch - (float) v.note + pm) / 12.0) * v.body->rate / sr;
     const float base = 440.0f * std::pow (2.0f, (v.pitch + pm - 69.0f) / 12.0f);
     // Analog-Drift: fester Versatz pro Note plus langsames Wandern, bis ±8 Cent
     for (int o = 0; o < 3; ++o)
@@ -311,12 +365,14 @@ void Synth::render (float* L, float* R, int n)
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
     if (idle) { if (moving) snap(); return; }
+    if (waiting.any()) startChord();
 
     // In kurzen Stücken, damit Regler und Spielhilfen fein genug wirken
     for (int from = 0; from < n; )
     {
         const int len = std::min (kCtl * 2, n - from);
         if (moving) glide();
+        crossNow += (crossTo - crossNow) * (1.0f - std::exp (-(float) (kCtl * 2) / (0.02f * (float) sr)));
         if (mod > 0.0f)
         {
             vibPh += 5.5f * (float) len / (float) sr; if (vibPh >= 1) vibPh -= 1;
@@ -327,6 +383,29 @@ void Synth::render (float* L, float* R, int n)
         from += len;
     }
     renderFx (L, R, n);
+}
+
+// One stereo sample between four points, own and crossed version blended. false = played to the end.
+static inline bool readSample (const Body& b, double pos, float cross, float& l, float& r)
+{
+    const int i = (int) pos, n = b.size();
+    if (i + 1 >= n) return false;
+    const float f = (float) (pos - i), f2 = f * f, f3 = f2 * f;
+    const float w0 = -0.5f * f3 + f2 - 0.5f * f, w1 = 1.5f * f3 - 2.5f * f2 + 1.0f, w2 = -1.5f * f3 + 2.0f * f2 + 0.5f * f, w3 = 0.5f * f3 - 0.5f * f2;
+    const int a = i > 0 ? i - 1 : 0;
+    int d = i + 2 < n ? i + 2 : n - 1, c = i + 1;
+    if (b.loopA >= 0) { if (c >= b.loopB) c -= b.loopB - b.loopA; if (d >= b.loopB) d -= b.loopB - b.loopA; }
+    auto at = [&] (const std::vector<float>& x) { return x[(size_t) a] * w0 + x[(size_t) i] * w1 + x[(size_t) c] * w2 + x[(size_t) d] * w3; };
+    l = at (b.own[0]);
+    r = at (b.own[1]);
+    if (cross > 0.001f)
+    {
+        l += (at (b.cross[0]) - l) * cross;
+        r += (at (b.cross[1]) - r) * cross;
+    }
+    l *= b.gain;
+    r *= b.gain;
+    return true;
 }
 
 void Synth::renderVoices (float* L, float* R, int n)
@@ -340,6 +419,7 @@ void Synth::renderVoices (float* L, float* R, int n)
         const bool steep = m[F1S] > 0.5f;
         const float drive = m[F1D], f2mix = m[F2M];
         const float nc = 0.05f + 0.95f * m[NC];
+        const Body* sample = v.body.get();
         // Stumme Quellen gar nicht erst rechnen
         const bool use2 = m[O2L] > 0.0f || m[FM] > 0.0f || m[MF] != 0.0f, use3 = m[O3L] > 0.0f;
         const bool useSub = m[SUB] > 0.0f, useNoise = m[NL] > 0.0f;
@@ -348,12 +428,21 @@ void Synth::renderVoices (float* L, float* R, int n)
         {
             if (v.ctr-- <= 0) { control (v); v.ctr = kCtl - 1; }
 
+            float sl, sr2;
+            if (sample != nullptr)
+            {
+                if (! readSample (*sample, v.pos, crossNow, sl, sr2)) { v.active = false; break; }
+                v.pos += v.inc;
+                if (sample->loopA >= 0 && v.pos >= sample->loopB) v.pos -= sample->loopB - sample->loopA;
+            }
+            else
+            {
             float mono = 0.0f, o2 = 0.0f;
             if (use2) { o2 = morph (v.w2, v.ph2, v.inc2); advance (v.ph2, v.inc2); mono += o2 * m[O2L]; }
             if (use3) { mono += morph (v.w3, v.ph3, v.inc3) * m[O3L]; advance (v.ph3, v.inc3); }
             if (useSub) { mono += sin2pi (v.phs) * m[SUB]; advance (v.phs, v.incs); }
             if (useNoise) { v.nlp += ((randf (v.rng) * 2 - 1) - v.nlp) * nc; mono += v.nlp * m[NL]; }
-            float sl = mono, sr2 = mono;
+            sl = mono; sr2 = mono;
             const float fmMul = 1.0f + v.fmIdx * o2;
             for (int u = 0; u < nU; ++u)
             {
@@ -363,6 +452,7 @@ void Synth::renderVoices (float* L, float* R, int n)
                 sr2 += o1 * v.uR[u] * 1.4142f;
             }
             sl *= 0.35f; sr2 *= 0.35f;
+            }
             if (drive > 0.001f)
             {
                 const float dg = 1.0f + drive * 8.0f;

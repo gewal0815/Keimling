@@ -160,6 +160,21 @@ juce::var seedToVar (const Seed& s)
     }
     o->setProperty ("genes", juce::var (g));
     o->setProperty ("locks", locks);
+    if (s.song.isNotEmpty())
+    {
+        o->setProperty ("song", s.song);
+        juce::Array<juce::var> list;
+        for (auto& a : s.ast)
+        {
+            auto* x = new juce::DynamicObject();
+            x->setProperty ("snippet", a.snippet);
+            x->setProperty ("t", a.t);
+            x->setProperty ("level", a.level);
+            x->setProperty ("on", a.on);
+            list.add (juce::var (x));
+        }
+        o->setProperty ("ast", list);
+    }
     return juce::var (o);
 }
 
@@ -184,6 +199,20 @@ bool seedFromVar (const juce::var& v, Seed& s)
         for (auto& k : *arr)
             for (int i = 0; i < NG; ++i)
                 if (k.toString() == geneDefs()[(size_t) i].key) n.locks[(size_t) i] = true;
+    if (const auto song = v["song"].toString(); isValidUuid (song))
+    {
+        n.song = song.toLowerCase();
+        for (int i = 0; i < numBranches; ++i)
+        {
+            const auto x = v["ast"][i];
+            if (! x.isObject()) continue;
+            auto& a = n.ast[(size_t) i];
+            a.snippet = x["snippet"].toString().substring (0, 40);
+            a.t = juce::jlimit (0.0f, 1.0f, (float) (double) x["t"]);
+            a.level = juce::jlimit (0.0f, 1.0f, (float) (double) x["level"]);
+            a.on = (bool) x["on"];
+        }
+    }
     s = n;
     return true;
 }

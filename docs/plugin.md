@@ -90,6 +90,10 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
   grows six to eight sounds and keeps the best one: in tune, audible, close to the character, unlike the sound before.
 - `h.grow` grows all layers or one (`i`). "Gene würfeln" uses it too, factory sounds stay selectable.
 
+## A song on the branches (`song/`, `Sampled.h`)
+
+See `song-seed.md`.
+
 ## The AI that listens (`AiEar.h`)
 - `h.grow` with `ai: true`: `scene()` collects what plays now (patches with stage, macros and faders, notes, reverb).
   On the job thread `render()` makes six seconds, `factsText()` lists measurements, DNA, settings and effects.
