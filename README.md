@@ -15,27 +15,49 @@ Ein **Keimling** (Slot) besteht aus beiden plus 3 Phasen (Keimen, Wachsen, Blüh
 Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen, UUID und Pitchbend-Bereich.
 
 **Ansicht „Akkorde“**
-- **Tonart, Skala, Folge** direkt wählen. „Frei“ lässt die DNA die Folge bestimmen, sonst gibt es 16 fertige Folgen (Pop, Jazz, Kanon, Blues ...).
+- **Tonart, Skala, Folge** direkt wählen. „Frei“ lässt die DNA die Folge bestimmen, sonst gibt es 40 fertige Folgen, nach Stil gruppiert (Pop, Jazz, Kanon, Blues ...).
 - **Klick auf einen Akkord** zeigt alle spielbaren Akkorde der Tonart, oben die, die am besten zu den Nachbarn passen.
   Anhören, austauschen, neu würfeln oder festhalten. Festgehaltene Akkorde bleiben bei **Neue Variation** stehen.
 - **Takte** von 1 bis 128. Unter den Akkorden stehen die Noten von Bass, Pad und Arpeggio.
 - **M und S** schalten Bass, Pad und Arpeggio stumm oder solo. Klick auf den Namen spielt nur diesen Teil.
 - **Auf einer Spur im Arrangement** zeigt die Ansicht die Noten der Spur. Von Hand geänderte Takte sind blau und
   bleiben bei neuen Akkorden stehen. **In die Spur** schreibt den ganzen Satz neu, auch über diese Takte.
+- **KI (freiwillig):** Unter **Mehr, KI** einen eigenen OpenRouter-Schlüssel eintragen. Dann fragen **Neue Variation** und
+  **Gene würfeln** ein Sprachmodell nach drei Vorschlägen. Keimling prüft sie mit festen Regeln, Jev bewertet die Harmonie,
+  der beste wird ein Schritt für Rückgängig. Ohne Schlüssel, ohne Internet oder ohne brauchbaren Vorschlag würfelt Keimling selbst.
+- **Neue Variation** würfelt oft und nimmt das Beste: Tauschakkorde, Phrasen über alle Takte, neue Muster und
+  Übergänge. Die gewählte Folge bleibt erkennbar.
+- **Dichte 100 %** spielt Bass, Pad und Arpeggio in jedem Takt. Ab 50 % ist die Harmonie in jedem Takt zu hören.
 - **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.
 - **Phasen** Keimen, Wachsen, Blühen mit eigenen Einstellungen. Automatisch folgen sie der Songposition:
   Ein Takt im Song hat immer dieselbe Phase. Der Punkt zeigt die spielende Phase, der Reiter die bearbeitete.
 - **Harmonie, Bass, Pad, Arpeggio, Ausdruck** sind die 24 Harmonie-Gene als Regler, **DNA** zeigt sie als Strang.
-  Bass, Pad und Arpeggio können eigene Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
+  Bass, Pad und Arpeggio können aus der DNA gewachsene Klänge oder Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
 
 **Ansicht „Pflanze“** (öffnet zuerst: Samen, Äste und Klang-DNA des aktiven Slots)
 - **Garten:** Vom Samen nach außen ziehen. Jeder der 7 Äste verändert das Erbgut in eine eigene Richtung.
   Doppelklick oder **Hier pflanzen** macht die Stelle zum neuen Samen.
 - **Bass, Pad, Arpeggio** sind Punkte im Garten. Auf einen Ast gezogen, klingt die Ebene wie diese Stelle.
   Die Tabelle daneben zeigt Klang, Tiefe am Ast und Pegel. **Ebenen verteilen** würfelt die Äste.
+- **Neue Klänge** züchtet Bass, Pad und Arpeggio neu aus der DNA. Die Noten bleiben, und jedes Gen der DNA bewegt alle drei.
+- **KI hört zu** (mit OpenRouter-Schlüssel): Keimling schickt sechs Sekunden Klang samt Messwerten an Qwen. Jev prüft die
+  Analyse, dann wachsen neue Klänge. **Analyse** zeigt, was die KI gehört hat. Rückgängig ist ein Schritt.
 - **Akkordzeile:** Klick wechselt einen Akkord, **Neue Variation** würfelt neu.
 - **Erbgut:** 66 Gene in 5 Gruppen. Balken ziehen ändert den Wert, Doppelklick setzt den Grundwert,
   Klick auf das Kürzel sperrt ein Gen gegen Mutation.
+
+**Lied auf den Ästen**
+- **Lied laden** (oben links im Garten): WAV, MP3, FLAC, AIFF oder OGG bis 5 Minuten. Keimling trennt Bass, Akkorde, Pads, Lead
+  und Stimme, schneidet Schnipsel daraus und setzt sie auf die 7 Äste. Kick und Schlagzeug bleiben draußen. Tonart und Tempo kommen vom Lied.
+- Alles rechnet auf dem eigenen Computer, nichts wird hochgeladen. Beim ersten Lied lädt Keimling einmalig rund 440 MB. Die
+  Trennung braucht je Lied einige Minuten und rund 2,5 GB freien Arbeitsspeicher.
+- **Raute am Ast ziehen:** innen „neu gewachsen“ (der Schnipsel in neuen Noten), außen „100 % gekreuzt“ (er bewegt sich und
+  spielt im Rhythmus eines anderen Instruments aus dem Lied). **Neue Äste** würfelt, wer mit wem gekreuzt wird.
+- **Rechtsklick auf einen Ast** zeigt alle Schnipsel, sortiert nach Instrument: anhören, auswählen, Kreuzung, Pegel, „Spielt mit“
+  und ob Bass, Pad oder Arpeggio mit diesem Schnipsel spielen.
+- Die **Klang-DNA**, Makros und Zufallsklang verändern auch die Schnipsel. **Kreuzung** und **Äste** unten sind Host-Parameter.
+- Schon getrennte Spuren alle zusammen auswählen. Die Dateinamen sagen, was sie sind (Bass, Chords, Pad, Lead, Vocals, Drums).
+- Technik und offene Punkte: `docs/song-seed.md`.
 
 **Immer sichtbar**
 - **8 Makros:** Jeder Knopf bewegt mehrere Gene. Klick auf den Namen öffnet die Belegung. Dazu Dichte, Transponieren, Hall.
@@ -47,7 +69,7 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 Bewegungen in der Oberfläche schreibt die DAW mit. Regler wirken auch in klingenden Noten.
 
 **MIDI:** Pitchbend, Modulationsrad (Vibrato), Aftertouch (Helligkeit), Haltepedal.
-MIDI-Ausgang: Bass auf Kanal 1, Pad 2, Arpeggio 3, Tasten-Akkorde 4.
+MIDI-Ausgang: Bass auf Kanal 1, Pad 2, Arpeggio 3, Tasten-Akkorde 4, Äste mit Lied 5 bis 11.
 
 **Zwei Plugins:** `Keimling` ist die ganze App mit Arrangement. `Keimling Instrument` ist nur das Instrument,
 zum Laden in Cubase oder jeder anderen DAW.
@@ -63,7 +85,8 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 
 **Arrangement wie in Cubase**
 - Bis zu **64 Spuren**: Keimling, Synth mit Presets, Drums oder **VST3-Instrument**.
-- Zeitleiste mit Lineal und Cycle (oben im Lineal ziehen, unten Position setzen), Raster, Zoom (Strg+Mausrad).
+- Zeitleiste mit Lineal und Cycle (oben im Lineal ziehen, unten Position setzen), Raster, Marker (Einfg), MIDI-Import und -Export.
+- Zoom wie in Cubase, im Arrangement und im Key-Editor getrennt: G/H, Umschalt+G/H, Strg+Mausrad, Lupe, Umschalt+F (alles), Alt+S (Auswahl), Alt+Z (zurück).
 - **e** steht an jeder Spur, jedem VST und jedem Insert (Spurkopf, Inspektor, Mixer), öffnet die Ansicht und leuchtet, solange sie offen ist.
 - **+ Spur** (T): alle Instrumente in einer Liste mit Suche. Das Instrument einer Spur lässt sich später wechseln, die Clips bleiben.
 - **Inspektor** links: Instrument, Pegel, Pan, Inserts, Sends und MIDI-Eingang der gewählten Spur.
@@ -102,8 +125,11 @@ Keimling ist **eine App** (VST3, AU unter macOS, Standalone). Sie startet im Arr
 - In der App sind MIDI-Eingänge automatisch an; abschalten unter **Audio und MIDI** (oben rechts).
 
 **Audiogerät (nur in der App)**
-- Oben rechts stehen Treiber, Latenz, CPU und Aussetzer. Ein Klick öffnet **Audio und MIDI**.
+- Oben stehen Treiber, Puffer, Latenz (Ein- und Ausgang zusammen), CPU und Aussetzer. Ab 5 ms wird die Anzeige gelb, der Hinweis beim Darüberfahren sagt, was hilft. Ein Klick öffnet **Audio und MIDI**.
 - Unter Windows nutzt Keimling **ASIO** mit Ein- und Ausgängen. Beim ersten Start sucht es den ASIO-Treiber deines Audiogeräts und stellt 64 Samples ein. **Niedrigste Latenz einstellen** macht das jederzeit neu. macOS nutzt CoreAudio.
+- Viele Treiber (z. B. Steinberg UR) geben den Puffer selbst vor. Dann im Fenster **Audio und MIDI** auf **Treiber-Einstellungen …** klicken, 64 oder 32 Samples und den Modus „Low Latency“ wählen. Keimling übernimmt das sofort.
+- Die Zeile oben zeigt Aussetzer der letzten Minute mit der Ursache, zum Beispiel „Aussetzer 12/min (Treiber/USB)“. Die Summe seit dem Start steht im Hinweis beim Darüberfahren.
+- Aussetzer beim Laden oder Öffnen eines Plugins werden getrennt gezählt. Bei den übrigen nennt **Audio und MIDI** die Ursache: Rechenzeit der Spuren, Unterbrechung durch das System oder nur vom Treiber gemeldet (oft USB), dazu einen Vorschlag.
 - Knackst es, den Puffer eine Stufe größer stellen (128 statt 64).
 - **+ Audio** legt eine Spur mit einem Eingang des Audiogeräts an. **Mithören** schickt ihn live durch Inserts, Sends und Mixer.
 
@@ -189,3 +215,6 @@ Für einen geschlossenen oder kostenpflichtigen Vertrieb braucht es eine kommerz
 **ASIO** (Windows-App): Die ASIO-Header von Steinberg liegen JUCE bei und stehen wahlweise unter GPLv3 oder dem Steinberg-ASIO-Vertrag.
 Als Open Source unter (A)GPLv3 ist das in Ordnung. Für einen geschlossenen Vertrieb muss vorher der ASIO-Lizenzvertrag mit Steinberg
 unterschrieben sein. ASIO ist eine Marke der Steinberg Media Technologies GmbH.
+
+Notenerkennung: Basic Pitch von Spotify (Apache 2.0, liegt bei). Beim ersten Lied lädt Keimling OpenVINO (Apache 2.0) und das
+Trennmodell BS-RoFormer SW nach. Dessen Seite nennt MIT, die Herkunft der Gewichte ist dort nicht belegt. Vor einem Verkauf klären.

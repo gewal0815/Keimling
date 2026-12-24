@@ -41,6 +41,15 @@ Two plugins use it: `Keimling` (the whole app, the instrument runs as a track) a
 ## Chord engine
 - `ArrangerSettings::stable` (new seeds): chords depend only on the variation seed and the harmony genes, so changing
   dynamics or bass never re-rolls them. Seeds from file version 1 keep the old coupling until the next new variation.
+- `ArrangerSettings::phrased` (seed field `phrased`, set by every new variation): `Arranger::plan` lays the loop out in
+  phrases of four bars (statement, answer, contrast, way back), swaps chords for relatives a third away, may add a
+  passing chord in the second half of a phrase's last bar, and `Groove` varies the patterns. Seeds saved before it keep
+  their chords until the next new variation.
+- `ArrangerSettings::density` (all stable seeds): 1 = every part in every bar. Below, the presence genes shift the balance.
+- `Check.h`: `judge()` tests hard rules (key, playable, root on the one, no empty bar, arpeggio from chord tones) and
+  scores flow, variety, function and room. `vary()` throws 24 times and keeps the best that differs from the chords now.
+- `Progression::mood` + `scaleFor()`: choosing a progression also sets a scale that fits its numerals.
+- `throwGenes()` = "Gene würfeln": grooves from a list of combinations that work together.
 - Genes 16 to 23 (rhythm and style) are neutral at 0.5 and then play exactly as before they existed
   (`testNeutralStyle` holds a fingerprint). Version 1 files get 0.5 there.
 - Fixed chords are stored as bar, half, scale degree and chord type, so they follow the key.
@@ -50,8 +59,50 @@ The web UI calls `cmd(name, args)`, implemented in `Commands.cpp`.
 Sound: `state`, `defs`, `branches`, `setGene`, `gestureEnd`, `preset`, `plant`, `lib.*` ...
 Harmony: `h.state`, `h.info`, `h.chords`, `h.notes`, `h.choices`, `h.set`, `h.stageSet`, `h.gene`, `h.fix`, `h.lock`,
 `h.unlock`, `h.reroll`, `h.variation`, `h.layer`, `h.macro`, `h.param`, `h.undo`, `h.factory`, `h.midi`, `h.copyTo`,
-`h.clipChords`, `h.clipNotes`, `h.send`, `h.transport` ...
+`h.clipChords`, `h.clipNotes`, `h.send`, `h.ki`, `h.kiStop`, `h.transport` ...
 Events to the UI: `state` (sound), `harmony`, `pos` (play position).
+
+## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
+- `h.variation` and `h.randomGenes` with `ai: true` ask OpenRouter if a key is stored and the switch is on. Without the flag
+  they stay local, so the arrangement decides for itself. The first keeps density and sounds, the second sets them too.
+- `ai::Job` asks on its own thread: three requests at once with different directions, a strict JSON schema with fixed lists,
+  8 s limit, one more round if there is time. The model names chords, the notes are built by the arranger from
+  `Seed::composed` (one chord per bar, repeated over the loop, no substitutes or passing chords).
+- `applyProposal()` refuses anything outside the lists, breaks of `judge()` and lines too close to the chords before.
+  Then Jev (`typesafe/jev-1.13`, decisions API) scores harmony, parts and stages. A proposal needs 0.4, or at least
+  the score of a local variation (never below 0.2). Without Jev the score of `judge()` decides.
+- Flat keys are spelled with flats in requests. With sharps Jev scored good progressions near zero.
+- `harmonyVar().ai` = busy, note, counter. An edit, undo, slot change or loaded state meanwhile drops the answer
+  (`editCount_`). Every failure ends in a local variation and a note.
+- The key: Windows DPAPI file in the user's Keimling folder, macOS keychain, elsewhere a file with mode 600. It is never
+  sent to the page, never in a state, preset or message. Requests hold key, chords, style and settings, no names.
+- Tests: `InstrumentTests ki` runs `AiTest.cpp` alone, with a made-up server (`ai::setTransport`).
+
+## Sounds that grow (`Ear.h`, `Grow.h`)
+- `listen()` renders a note with the real `Synth` and measures it: share of the sound that belongs to the played note,
+  loudness, brightness, noise, attack, tail, movement. `distance()` says how different two sounds are.
+- `inTune()` (`SoundSeed.h`) goes over every branch and random sound. Colour may change freely, the played note may not:
+  before, 98 % of random sounds and most far branches had another pitch than the key. Now 2 % and up to 10 %.
+- A layer can hold `dna:` + two hex digits per gene in `Seed::layerSounds`. It is the difference to the DNA it grew from,
+  so a gene of the plant moves all layers. Pitch, switches and level are kept as they are. `grownSound()` is cheap and runs
+  on the audio thread.
+- `Character` = ten traits (brightness, warmth, ... space). `characterOf()` mixes DNA, settings and chance, `growBest()`
+  grows six to eight sounds and keeps the best one: in tune, audible, close to the character, unlike the sound before.
+- `h.grow` grows all layers or one (`i`). "Gene würfeln" uses it too, factory sounds stay selectable.
+
+## A song on the branches (`song/`, `Sampled.h`)
+
+See `song-seed.md`.
+
+## The AI that listens (`AiEar.h`)
+- `h.grow` with `ai: true`: `scene()` collects what plays now (patches with stage, macros and faders, notes, reverb).
+  On the job thread `render()` makes six seconds, `factsText()` lists measurements, DNA, settings and effects.
+- `qwen/qwen3.8-omni-flash` hears bass, pad and arpeggio alone and the mix, names one issue per layer and plans ten traits
+  for each. About 9 s and 0.0005 $. With reasoning on it took 20 to 30 s and heard no better.
+- Jev cannot hear. It compares the analysis with the measurements and judges the plan. In a test true analyses reached
+  0.30 to 0.90, false ones hardly more than 0.28 (one of 14 passed), so 0.35 is needed. One more try, then Keimling grows the
+  sounds on its own.
+- `harmonyVar().ai.report` holds the last analysis for the page.
 
 ## Dev tool
 `-DKEIMLING_BUILD_RENDER_TOOL=ON` builds `keimling_render`, which hosts the built VST3 and writes a WAV.
@@ -60,6 +111,7 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 Each slot has its own sound, bass always plays, mutation changes the seed itself.
 
 ## [ANNAHME] guesses to confirm
+- What the phrases do, which chords count as relatives, how often a passing chord comes, and the weights of the score.
 - Branches of the plant are levelled towards the loudness of the seed (+18 / -12 dB at most), and a random sound is
   thrown again if it is almost silent (up to 12 times).
 - Stage brightness moves filter 1 of the sound (0.5 = as designed). Stage attack/release are not used.
@@ -69,5 +121,7 @@ Each slot has its own sound, bass always plays, mutation changes the seed itself
 - Mutation: chance per loop that one random harmony gene drifts by up to 0.12. Not during an offline bounce.
 - Loading a ready-made Keimling turns the reverb to 30 % if it was off.
 - "Gene würfeln" keeps key and scale.
+- Which traits make which sound in `grow()`, and that a grown sound keeps its place when quite another DNA is loaded.
+- What the model may set and in which ranges (density from 50 %), how many bars must change, the Jev threshold.
 - 4/4 only; the DAW's time signature is not read yet.
 - The balance of the ready-made Keimlinge was measured, not judged by ear.

@@ -99,7 +99,7 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
 
   // Key-Editor
   await page.mouse.dblclick(...await at(9, sy)); await pause(400); const E = await page.locator('#ed').boundingBox();
-  await page.mouse.dblclick(E.x + 44 + 2.6 * 60, E.y + 12); await pause(300); c = await clips(si); ok(c[0].notes.length === 5, 'Doppelklick zeichnet eine Note');
+  await page.mouse.dblclick(E.x + 44 + 2.6 * 60, E.y + 40); await pause(300); c = await clips(si); ok(c[0].notes.length === 5, 'Doppelklick zeichnet eine Note');
   await key('ArrowUp'); ok((await clips(si))[0].notes[4][2] === c[0].notes[4][2] + 1, 'Pfeil transponiert die Note');
   await key('Control+a'); await key('Delete'); ok((await clips(si))[0].notes.length === 0, 'alle Noten gelöscht'); await key('Control+z');
 
@@ -162,6 +162,44 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await page.locator('.th').nth(1).locator('.slot').click(); ok((await page.locator('#toast').textContent()).includes('eingefroren') && !await page.locator('#pick.open').count(), 'Hinweis statt Instrumentwechsel');
   const fc = (await clips(1))[0]; await drag(await at(3, 58 + 12), await at(11, 58 + 12)); await pause(200); ok((await clips(1))[0].start === fc.start, 'Clips der eingefrorenen Spur bleiben liegen');
   await page.locator('#insp button', { hasText: 'Auftauen' }).click(); await pause(400); ok(!(await proj()).tracks[1].frozen, 'aufgetaut');
+  // Marker und MIDI
+  const ru = await page.locator('#ruler').boundingBox(), sc = () => page.evaluate(() => document.getElementById('hs').scrollLeft / 24), mx = async b => [ru.x + (b - await sc()) * 24, ru.y + 37];
+  await page.evaluate(() => document.getElementById('hs').scrollLeft = 0); await pause(200);
+  await page.mouse.dblclick(...await mx(8)); await pause(300); ok((await proj()).markers.length === 1 && (await proj()).markers[0].start === 8, 'Doppelklick setzt einen Marker');
+  await drag([(await mx(8))[0] + 3, ru.y + 37], [(await mx(16))[0] + 3, ru.y + 37]); ok((await proj()).markers[0].start === 16, 'Marker verschoben');
+  await call('seek', { beat: 4 }); await pause(150); await page.mouse.click(ru.x + 2, ru.y + 80); await key('Insert'); ok((await proj()).markers.map(m => m.start).join() === '4,16', 'Einfg setzt einen an der Position');
+  await key('Shift+N'); ok(Math.abs((await call('tick')).b - 16) < .01, 'Umschalt+N springt zum nächsten'); await key('Shift+Digit1'); ok(Math.abs((await call('tick')).b - 4) < .01, 'Umschalt+1 springt zum ersten');
+  await page.mouse.click((await mx(4))[0] + 3, ru.y + 37, { button: 'right' }); await page.locator('#menu div', { hasText: 'Umbenennen' }).click(); await page.locator('#menu input').fill('Strophe'); await page.locator('#menu input').press('Enter'); await pause(300);
+  ok((await proj()).markers[0].name === 'Strophe', 'Marker umbenannt');
+  const mid = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 12, 0, 0x90, 60, 100, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0], n0 = (await proj()).tracks.length;
+  await page.evaluate(m => { const d = new DataTransfer(), l = document.getElementById('scrollY'), r = l.getBoundingClientRect(); d.items.add(new File([new Uint8Array(m)], 'Melodie.mid')); for (const t of ['dragover', 'drop']) l.dispatchEvent(new DragEvent(t, { dataTransfer: d, clientX: r.x + 262 + 24 * 8, clientY: r.bottom - 5, bubbles: true, cancelable: true })); }, mid); await pause(500);
+  p = await proj(); ok(p.tracks.length === n0 + 1 && p.tracks[n0].name === 'Melodie' && p.tracks[n0].clips[0].start === 8 && p.tracks[n0].clips[0].notes.length === 1, 'MIDI-Datei hineingezogen: neue Spur'); await shot('14-marker-midi');
+  // Zoom wie in Cubase: Lineal, Lupe, Tasten, Regler, zurück; im Arrangement und im Key-Editor
+  await call('new', { demo: true }); await call('transport', { loop: false }); await call('seek', { beat: 0 }); await pause(300);
+  const wid = () => page.evaluate(() => { const c = document.getElementById('hs'); return c.firstElementChild.offsetWidth; }), W0 = await wid(), RU = await page.locator('#ruler').boundingBox(), near = (a, b, t = .06) => Math.abs(a / b - 1) < t;
+  await page.mouse.move(RU.x + 300, RU.y + 20); await page.mouse.down(); await page.mouse.move(RU.x + 300, RU.y + 50); await page.mouse.move(RU.x + 300, RU.y + 80); await page.mouse.up(); await pause(150);
+  ok(near(await wid(), W0 * 2), 'im Lineal nach unten ziehen zoomt hinein (' + (await wid()) / W0 + ')'); await shot('15-zoom-lineal');
+  await key('Alt+z'); ok(near(await wid(), W0), 'Alt+Z nimmt den Zoom zurück'); await key('Alt+Shift+Z'); ok(near(await wid(), W0 * 2), 'Alt+Umschalt+Z holt ihn wieder'); await key('Alt+z');
+  const rowH = i => page.evaluate(i => document.querySelectorAll('.th')[i].offsetHeight, i), h0 = await rowH(0);
+  await page.mouse.click(...await at(3, 40)); await key('Alt+s'); ok(await wid() > W0 * 1.1 && await rowH(0) > 3 * h0, 'Alt+S: der gewählte Clip füllt das Fenster'); await shot('16-zoom-auswahl');
+  await key('Alt+z'); await key('Alt+z'); ok(await rowH(0) === h0, 'und zurück');
+  await key('z'); ok(await rowH(0) > 60 && await rowH(1) === 28, 'Z: gewählte Spur groß, andere klein'); await key('z'); ok(await rowH(0) === h0 && await rowH(1) === h0, 'Z noch einmal: wie vorher');
+  await key('Control+ArrowDown'); ok(await rowH(0) > h0 && await rowH(1) === h0, 'Strg+Pfeil: nur die gewählte Spur'); await key('Control+ArrowUp');
+  const la = await lanes(); await page.mouse.move(la.x + 200, la.y + 30); await page.keyboard.down('Control'); await page.mouse.wheel(0, -100); await page.keyboard.down('Shift'); await page.mouse.wheel(0, -100); await page.keyboard.up('Shift'); await page.keyboard.up('Control'); await pause(200);
+  ok(near(await wid(), W0 * 1.2) && near(await rowH(0), h0 * 1.2), 'Strg+Mausrad: Breite, mit Umschalt: Höhe'); await key('Shift+F'); await pause(100);
+  await key('6'); const w1 = await wid(); await page.mouse.click(la.x + 200, la.y + 30); await pause(150); ok(near(await wid(), w1 * 1.6), 'Lupe: Klick zoomt hinein'); await page.keyboard.down('Alt'); await page.mouse.click(la.x + 200, la.y + 30); await page.keyboard.up('Alt'); await pause(150); ok(near(await wid(), w1), 'Lupe mit Alt: heraus');
+  await drag([la.x + 100, la.y + 20], [la.x + 200, la.y + 60]); ok(await wid() > w1 * 5, 'Lupe: Rahmen aufziehen'); await key('1'); await key('Shift+F'); await shot('17-zoom-alles');
+  const zs = await page.locator('#hbar .zs').boundingBox(); await page.mouse.click(zs.x + zs.width * .9, zs.y + 7); await pause(150); ok(await wid() > w1 * 5, 'Zoom-Regler'); await key('Shift+F');
+  await page.mouse.dblclick(la.x + 60, la.y + 90); await pause(400); const Eb = await page.locator('#ed').boundingBox(), eW = () => page.evaluate(() => document.getElementById('edH').firstElementChild.offsetWidth), eH = () => page.evaluate(() => document.getElementById('edV').firstElementChild.offsetHeight), e0 = await eW(), eh0 = await eH(), a1 = await wid();
+  await page.mouse.move(Eb.x + 300, Eb.y + 8); await page.mouse.down(); await page.mouse.move(Eb.x + 300, Eb.y + 40); await page.mouse.move(Eb.x + 300, Eb.y + 68); await page.mouse.up(); await pause(150); ok(near(await eW(), e0 * 2) && await wid() === a1, 'Lineal im Key-Editor zoomt nur den Editor'); await shot('18-zoom-editor');
+  await key('Alt+z'); ok(near(await eW(), e0), 'Zoom im Editor zurück'); await key('Shift+H'); ok(await eH() > eh0 * 1.1, 'Umschalt+H: höhere Tasten'); await key('h'); ok(near(await eW(), e0 * 1.25) && await wid() === a1, 'H zoomt im Editor, wenn er aktiv ist');
+  await key('Shift+F'); await pause(100); await shot('19-editor-alles'); ok(await page.evaluate(() => { const h = document.getElementById('edH'); return h.scrollLeft < 2; }), 'ganzer Clip im Editor');
+  await page.mouse.click(Eb.x + 400, Eb.y + 8); await pause(200); ok((await call('tick')).b > 1, 'Klick im Editor-Lineal setzt die Position');
+  await page.mouse.move(la.x + 200, la.y + 30); await page.keyboard.down('Control'); await page.mouse.wheel(0, -100); await page.keyboard.up('Control'); await key('Control+ArrowDown'); await pause(1500); const wv = await wid(), hv = [await rowH(0), await rowH(1)].join(); await page.reload(); await page.waitForSelector('.th'); await pause(500);
+  ok(near(await wid(), wv, .01) && [await rowH(0), await rowH(1)].join() === hv, 'Zoom und Spurhöhen sind nach dem Neuladen wieder da');
+  // Spur ganz nach unten ziehen
+  await page.mouse.click(la.x + 500, la.y + 300); const h1 = await page.locator('.th').nth(0).locator('.no').boundingBox(), h2 = await page.locator('.th').nth(1).boundingBox(), first = (await proj()).tracks[0].id;
+  await drag([h1.x + 8, h1.y + 40], [h1.x + 8, h2.y + h2.height - 6]); ok((await proj()).tracks[1].id === first, 'Spur ans Ende gezogen');
   ok(!errs.length, 'keine Skriptfehler ' + errs.slice(0, 3).join(' | '));
   await br.close(); be.stdin.end();
   console.log(fails ? `\n${fails} Fehler` : '\nAlle Tests bestanden'); process.exit(fails ? 1 : 0);

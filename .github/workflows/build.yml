@@ -10,6 +10,10 @@ on:
         description: "Auch macOS bauen"
         type: boolean
         default: false
+      release:
+        description: "Als Vorabversion veröffentlichen, z. B. v0.2.0 (baut auch macOS)"
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,6 +61,10 @@ jobs:
       - name: Instrument-Tests
         run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe
 
+      - name: Lied trennen (künstliches Lied, lädt das Modell)
+        env: { KEIMLING_HELFER: 'build\plugin\Keimling_artefacts\Release\Standalone\Keimling.exe' }      # die fertige App trennt, wie beim Benutzer
+        run: build\plugin\InstrumentTests_artefacts\Release\InstrumentTests.exe lied netz
+
       - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
         run: build\plugin\AudioPathTests_artefacts\Release\AudioPathTests.exe
 
@@ -92,7 +100,7 @@ jobs:
     name: macOS Universal (VST3 + AU + Standalone)
     needs: engine
     # macOS nur auf Wunsch: Actions -> Build -> Run workflow -> "Auch macOS bauen"
-    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    if: github.event_name == 'workflow_dispatch' && (inputs.macos || inputs.release != '')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -111,6 +119,10 @@ jobs:
 
       - name: Instrument-Tests
         run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests
+
+      - name: Lied trennen (künstliches Lied, lädt das Modell)
+        env: { KEIMLING_HELFER: build/plugin/Keimling_artefacts/Release/Standalone/Keimling.app/Contents/MacOS/Keimling }      # die fertige App trennt, wie beim Benutzer
+        run: build/plugin/InstrumentTests_artefacts/Release/InstrumentTests lied netz
 
       - name: Audio-Weg testen (Aussetzer, Kerne, Geräteauswahl)
         run: build/plugin/AudioPathTests_artefacts/Release/AudioPathTests
@@ -145,3 +157,39 @@ jobs:
         with:
           name: Keimling-macOS-Universal
           path: dist/*.zip
+
+  release:
+    name: Vorabversion veröffentlichen
+    needs: [windows, macos]
+    # Fehlt gerade ein macOS-Rechner, kommt Windows allein; ein erneuter Lauf der Jobs reicht macOS nach.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != '' && needs.windows.result == 'success' && needs.macos.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Keimling-Windows-x64
+          path: win
+      - uses: actions/download-artifact@v4
+        if: needs.macos.result == 'success'
+        with:
+          name: Keimling-macOS-Universal
+          path: mac
+      - name: Packen und veröffentlichen
+        run: |
+          mkdir dist
+          cd win
+          find . -name "Keimling.exe" -exec cp {} . \;
+          (cd Keimling_artefacts/Release/VST3 && zip -qr "$GITHUB_WORKSPACE/dist/Keimling-Windows-VST3.zip" .)
+          (cd KeimlingInstrument_artefacts/Release/VST3 && zip -qr "$GITHUB_WORKSPACE/dist/Keimling-Windows-VST3.zip" .)
+          zip -q "$GITHUB_WORKSPACE/dist/Keimling-Windows-App.zip" Keimling.exe
+          cd ..
+          for f in mac/*.zip; do [ -e "$f" ] && cp "$f" "dist/$(basename "$f" .zip | sed 's/^Keimling/Keimling-macOS/').zip" || true; done
+          ls -la dist
+          if gh release view "$TAG" > /dev/null 2>&1; then gh release upload "$TAG" dist/*.zip --clobber; exit 0; fi
+          gh release create "$TAG" dist/*.zip --prerelease --target "$GITHUB_SHA" --title "Keimling ${TAG#v}" --notes-file docs/release-notes.md

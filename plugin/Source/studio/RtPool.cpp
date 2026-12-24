@@ -1,5 +1,6 @@
 #include "RtPool.h"
 #include <chrono>
+#include <ctime>
 #include <thread>
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
@@ -23,6 +24,51 @@ static inline void relax()
 }
 
 #if JUCE_WINDOWS
+using AvSetFn = HANDLE (WINAPI*) (LPCWSTR, LPDWORD);
+static HMODULE avrtDll() { static const HMODULE m = LoadLibraryW (L"avrt.dll"); return m; }     // bleibt bis zum Programmende geladen
+static AvSetFn avSet()
+{
+    static const AvSetFn f = avrtDll() ? reinterpret_cast<AvSetFn> (reinterpret_cast<void*> (GetProcAddress (avrtDll(), "AvSetMmThreadCharacteristicsW"))) : nullptr;
+    return f;
+}
+using AvPrioFn = BOOL (WINAPI*) (HANDLE, int);
+static AvPrioFn avPrio()
+{
+    static const AvPrioFn f = avrtDll() ? reinterpret_cast<AvPrioFn> (reinterpret_cast<void*> (GetProcAddress (avrtDll(), "AvSetMmThreadPriority"))) : nullptr;
+    return f;
+}
+void prepareAudioBoost()
+{
+    avSet(); avPrio();
+    // Windows 11 drosselt Programme, deren Fenster verdeckt oder minimiert ist. Musik läuft dann aber weiter.
+    // Felder von PROCESS_POWER_THROTTLING_STATE; selbst angelegt, damit es mit jedem Windows-SDK baut.
+    struct { ULONG version = 1, control = 1 | 4, state = 0; } off;       // 1: Takt, 4: Timer-Auflösung
+    using SetInfoFn = BOOL (WINAPI*) (HANDLE, int, LPVOID, DWORD);
+    if (auto f = reinterpret_cast<SetInfoFn> (reinterpret_cast<void*> (GetProcAddress (GetModuleHandleW (L"kernel32.dll"), "SetProcessInformation"))))
+        if (! f (GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &off, sizeof (off)))
+        {
+            off.control = 1;                                               // Windows 10 kennt nur den Takt
+            f (GetCurrentProcess(), 4, &off, sizeof (off));
+        }
+}
+bool boostAudioThread()
+{
+    DWORD idx = 0;
+    if (auto f = avSet())
+    {
+        if (HANDLE task = f (L"Pro Audio", &idx)) { if (auto p = avPrio()) p (task, 2 /* AVRT_PRIORITY_CRITICAL */); return true; }
+        if (GetLastError() == 1552 /* ERROR_THREAD_ALREADY_IN_TASK */) return true; // der Treiber hat das schon getan
+    }
+    return SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
+}
+double threadWork() { ULONG64 c = 0; return QueryThreadCycleTime (GetCurrentThread(), &c) ? (double) c : 0.0; }
+#else
+void prepareAudioBoost() {}
+bool boostAudioThread() { return true; }          // CoreAudio und ALSA geben den Vorrang selbst
+double threadWork() { timespec t {}; return clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? (double) t.tv_sec * 1e9 + (double) t.tv_nsec : 0.0; }
+#endif
+
+#if JUCE_WINDOWS
 // Eigener std::thread: der Echtzeit-Thread von JUCE würde unter Windows den ganzen Prozess auf
 // Echtzeit-Priorität heben und damit Maus, Treiber und Plugin-Fenster ausbremsen.
 struct RtPool::Worker
@@ -30,22 +76,16 @@ struct RtPool::Worker
     explicit Worker (RtPool& p, double) : th ([&p]
     {
         // MMCSS „Pro Audio“: dieselbe Klasse, die ASIO-Treiber und DAWs benutzen
-        HMODULE avrt = LoadLibraryW (L"avrt.dll");
-        using SetFn = HANDLE (WINAPI*) (LPCWSTR, LPDWORD);
+        const HMODULE avrt = avrtDll();
         using RevertFn = BOOL (WINAPI*) (HANDLE);
         HANDLE task = nullptr;
-        if (avrt)
-        {
-            DWORD idx = 0;
-            if (auto f = reinterpret_cast<SetFn> (reinterpret_cast<void*> (GetProcAddress (avrt, "AvSetMmThreadCharacteristicsW"))))
-                task = f (L"Pro Audio", &idx);
-        }
+        DWORD idx = 0;
+        if (auto f = avSet()) task = f (L"Pro Audio", &idx);
         if (! task) SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         p.loop();
         if (task)
             if (auto f = reinterpret_cast<RevertFn> (reinterpret_cast<void*> (GetProcAddress (avrt, "AvRevertMmThreadCharacteristics"))))
                 f (task);
-        if (avrt) FreeLibrary (avrt);
     }) {}
     ~Worker() { th.join(); }
     std::thread th;

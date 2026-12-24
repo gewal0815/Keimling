@@ -110,7 +110,9 @@ void StudioProcessor::startFreeze (const juce::String& id)
 
     q.prepareToPlay (job->sr, kBlock);
     q.proj = std::move (copy);
+    ++host.busy;                          // auch dieses Laden kann das laufende Audio stören
     q.sync();
+    --host.busy;
     if (q.lastError.isNotEmpty()) { lastError = kFailed + q.lastError; return; }       // ein Plugin fehlt: lieber nichts als eine stille Datei
     job->file = newAudioName();
     job->writer = wavWriter (audioFile (job->file), job->sr, 2, true);

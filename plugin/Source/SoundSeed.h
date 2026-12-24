@@ -14,18 +14,36 @@ struct Branch
 };
 using Branches = std::array<Branch, numBranches>;
 
+// What a branch holds when the plant has grown from a song.
+struct Ast
+{
+    juce::String snippet;       // id in the song, empty = nothing
+    float t = 0.1f;             // place on the branch: 0 = newly grown, 1 = fully crossed
+    float level = 0.8f;
+    bool on = false;            // plays along with its own rhythm
+    bool operator== (const Ast& o) const { return snippet == o.snippet && t == o.t && level == o.level && on == o.on; }
+};
+
 struct Seed
 {
     juce::String uuid, name;
     Genome genes = initGenome();
     std::array<bool, NG> locks {};
     juce::uint32 branchSeed = 12345;
+    juce::String song;                          // uuid of the song it has grown from, empty = none
+    std::array<Ast, numBranches> ast {};
 };
 
 Seed makeInitSeed();                                   // Grundwerte, neue UUID
 Branches makeBranches (juce::uint32 branchSeed);
 Genome patchAt (const Genome& genes, const std::array<bool, NG>& locks,
                 const Branches& br, int branch, float t);  // branch < 0: Samen selbst
+
+// A changed sound that still plays the note it is asked for: whatever moves the pitch
+// (semitones, fine tuning, pitch modulation, FM depth) stays near `base`, whatever would
+// swallow the tone (high-pass far up, tiny oscillator level) is held back. Cheap, also for
+// the audio thread. Values that `base` already has are never touched.
+Genome inTune (const Genome& base, const Genome& changed, const std::array<bool, NG>& locks = {});   // locked genes stay as in base
 
 juce::var seedToVar (const Seed&);
 bool seedFromVar (const juce::var&, Seed&);           // fehlende Gene bekommen ihren Grundwert

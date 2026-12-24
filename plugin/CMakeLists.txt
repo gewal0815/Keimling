@@ -51,14 +51,22 @@ juce_add_plugin(Keimling
   NEEDS_WEBVIEW2 TRUE)
 
 juce_add_binary_data(KeimlingUI SOURCES ui/index.html ui/studio.html)
+# Notenerkennung für importierte Lieder (Basic Pitch, Apache 2.0, siehe models/README.md)
+juce_add_binary_data(SongModels HEADER_NAME SongModels.h NAMESPACE SongModels SOURCES models/basic_pitch.onnx)
+# Was die Lied-Zerlegung braucht. INTERFACE, damit jedes Ziel es gleich bekommt.
+add_library(keimling_song INTERFACE)
+target_link_libraries(keimling_song INTERFACE SongModels juce::juce_dsp juce::juce_cryptography juce::juce_audio_formats)
+target_compile_definitions(keimling_song INTERFACE JUCE_USE_MP3AUDIOFORMAT=1)
 
 # Klang (Gene, Synth, Presets) und Keimling-Instrument
-set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Presets.cpp)
+set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Sampled.cpp Source/Presets.cpp)
 set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
-  Source/PluginProcessor.cpp Source/Commands.cpp)
+  Source/PluginProcessor.cpp Source/Commands.cpp Source/Ear.cpp Source/Grow.cpp Source/Ai.cpp Source/AiEar.cpp Source/AiKey.cpp
+  Source/SongCommands.cpp Source/song/Dsp.cpp Source/song/Nets.cpp Source/song/Split.cpp Source/song/Snippets.cpp
+  Source/song/Song.cpp Source/song/Gentle.cpp Source/song/Grow.cpp)
 set(KEIMLING_CORE ${KEIMLING_INSTRUMENT}
   Source/studio/Fx.cpp Source/studio/Drums.cpp Source/studio/Project.cpp
-  Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp Source/studio/Freeze.cpp)
+  Source/studio/Engine.cpp Source/studio/AudioClips.cpp Source/studio/RtPool.cpp Source/studio/Host.cpp Source/studio/StudioProcessor.cpp Source/studio/Freeze.cpp Source/studio/MidiFiles.cpp)
 set(KEIMLING_DEFS
   JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0
@@ -78,6 +86,7 @@ endif()
 target_link_libraries(Keimling
   PRIVATE
     KeimlingUI
+    keimling_song
     keimling::seed
     juce::juce_audio_utils
     juce::juce_gui_extra
@@ -117,7 +126,7 @@ if(MSVC)
   target_compile_options(KeimlingInstrument PRIVATE /utf-8)
 endif()
 target_link_libraries(KeimlingInstrument
-  PRIVATE KeimlingUI keimling::seed juce::juce_audio_utils juce::juce_gui_extra
+  PRIVATE KeimlingUI keimling_song keimling::seed juce::juce_audio_utils juce::juce_gui_extra
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 # Sound engine test without UI (synth, branches, undo/redo, sound library).
@@ -137,13 +146,13 @@ endif()
 option(KEIMLING_INSTRUMENT_TESTS "Build the instrument test" ON)
 if(KEIMLING_INSTRUMENT_TESTS)
   juce_add_console_app(InstrumentTests PRODUCT_NAME "InstrumentTests")
-  target_sources(InstrumentTests PRIVATE ${KEIMLING_INSTRUMENT} tests/InstrumentTest.cpp)
+  target_sources(InstrumentTests PRIVATE ${KEIMLING_INSTRUMENT} tests/InstrumentTest.cpp tests/AiTest.cpp tests/SongTest.cpp)
   target_include_directories(InstrumentTests PRIVATE Source)
   target_compile_definitions(InstrumentTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
   if(MSVC)
     target_compile_options(InstrumentTests PRIVATE /utf-8)
   endif()
-  target_link_libraries(InstrumentTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_recommended_config_flags)
+  target_link_libraries(InstrumentTests PRIVATE keimling_song keimling::seed juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
 
 # Dev tool: renders a demo WAV through the built VST3 (no DAW needed).
@@ -168,7 +177,7 @@ if(KEIMLING_STUDIO_TESTS)
   if(MSVC)
     target_compile_options(StudioTests PRIVATE /utf-8)
   endif()
-  target_link_libraries(StudioTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  target_link_libraries(StudioTests PRIVATE keimling_song keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
 
 # Entwickler-Werkzeug: Backend für den Test der Arrangement-Oberfläche im Browser (tools/ui-test)
@@ -178,7 +187,7 @@ if(KEIMLING_BUILD_UI_BRIDGE)
   target_sources(studio_bridge PRIVATE ${KEIMLING_CORE} ${PROJECT_SOURCE_DIR}/tools/ui-test/studio_bridge.cpp)
   target_include_directories(studio_bridge PRIVATE Source)
   target_compile_definitions(studio_bridge PRIVATE ${KEIMLING_DEFS} JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-  target_link_libraries(studio_bridge PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  target_link_libraries(studio_bridge PRIVATE keimling_song keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
 
 # Messwerkzeug: Rechenzeit pro Block, Aussetzer beim Bedienen, Speicher (ohne Audiogerät)
@@ -187,11 +196,11 @@ if(KEIMLING_BUILD_BENCH)
   juce_add_console_app(AudioBench PRODUCT_NAME "AudioBench")
   target_sources(AudioBench PRIVATE ${KEIMLING_CORE} tests/AudioBench.cpp)
   target_include_directories(AudioBench PRIVATE Source)
-  target_compile_definitions(AudioBench PRIVATE ${KEIMLING_DEFS} JUCE_WEB_BROWSER=0)
+  target_compile_definitions(AudioBench PRIVATE ${KEIMLING_DEFS} JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1)
   if(MSVC)
     target_compile_options(AudioBench PRIVATE /utf-8)
   endif()
-  target_link_libraries(AudioBench PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  target_link_libraries(AudioBench PRIVATE keimling_song keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
 
 # Test des Audio-Wegs: keine Aussetzer, mehrere Kerne, Geräteauswahl, Audio-Eingang
@@ -204,5 +213,5 @@ if(KEIMLING_AUDIO_TESTS)
   if(MSVC)
     target_compile_options(AudioPathTests PRIVATE /utf-8)
   endif()
-  target_link_libraries(AudioPathTests PRIVATE keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  target_link_libraries(AudioPathTests PRIVATE keimling_song keimling::seed juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()

@@ -104,6 +104,10 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     as.progression = seed.progression;
     as.fixed = seed.fixedChords;
     as.stable = seed.stableChords;
+    as.composed = seed.composed;
+    as.phrased = seed.stableChords && seed.phrased;
+    const double density = double(std::clamp(st.density + densityOffset, 0.0f, 1.0f));
+    if (as.stable) as.density = density;
     snap.arrangement = Arranger::generate(g, as);
     snap.loopLengthBeats = snap.arrangement.loopLengthBeats();
     snap.beatsPerBar = snap.arrangement.beatsPerBar;
@@ -111,8 +115,9 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     snap.releaseMs = st.releaseMs;
     snap.brightness = st.brightness;
 
-    // [ANNAHME] Density thins pad chords (whole chord) and arp notes; bass always plays.
-    const double keep = 0.3 + 0.7 * double(std::clamp(st.density + densityOffset, 0.0f, 1.0f));
+    // Seeds of version 1: density thins pad chords (whole chord) and arp notes; bass always plays.
+    // All others hand it to the arranger, which fills the bars.
+    const double keep = as.stable ? 2.0 : 0.3 + 0.7 * density;
     // [ANNAHME] Stage velocity 0.7 = unchanged, 0 = 40 %, 1 = 125 %.
     const double velScale = 0.4 + 0.85 * double(st.velocity);
     const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(stage) << 56);

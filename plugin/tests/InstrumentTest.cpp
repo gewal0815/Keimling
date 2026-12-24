@@ -2,6 +2,7 @@
 // Phasen nach Songposition, Akkorde wählen und festhalten, Tasten-Akkorde, Undo, Zustand.
 #include "Factory.h"
 #include "PluginProcessor.h"
+#include "song/Gentle.h"
 #include <memory>
 #include <cstdio>
 #include <map>
@@ -9,6 +10,8 @@
 
 juce::AudioProcessorEditor* KeimlingProcessor::createEditor() { return nullptr; }
 static int fails = 0;
+int aiTests();   // AiTest.cpp
+int songTests (const juce::StringArray&);   // SongTest.cpp
 #define CHECK(c, msg) do { if (! (c)) { std::printf ("FEHLER (Zeile %d): %s\n", __LINE__, msg); ++fails; } else std::printf ("ok: %s\n", msg); } while (0)
 
 using juce::var;
@@ -68,9 +71,14 @@ static int balance (const Result& r)    // Note-Ons minus Note-Offs
     int n = 0; for (auto& m : r.midi) n += m.isNoteOn() ? 1 : m.isNoteOff() ? -1 : 0; return n;
 }
 
-int main()
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    juce::StringArray all;
+    for (int i = 1; i < argc; ++i) all.add (juce::String::fromUTF8 (argv[i]));
+    if (song::runAsHelper (all)) return 0;                                      // vom Lied-Test als eigenes Programm gestartet
+    if (argc > 1 && juce::String (argv[1]) == "ki") return aiTests() ? 1 : 0;   // only the language model part
+    if (argc > 1 && juce::String (argv[1]) == "lied") { juce::StringArray more; for (int i = 2; i < argc; ++i) more.add (juce::String::fromUTF8 (argv[i])); return songTests (more) ? 1 : 0; }
     auto value = [] (KeimlingProcessor& p, const char* id) { return p.params.getRawParameterValue (id)->load(); };
     auto host = [] (KeimlingProcessor& p, const char* id, float v01) { p.params.getParameter (id)->setValueNotifyingHost (v01); };
 
@@ -370,10 +378,13 @@ int main()
         q.showTrackNotes (notes, 64, { 1 }, 16);
         const auto c = q.command ("h.clipChords", {});
         auto at = [&c] (int i, int k) { return c["chords"][i][k]; };
-        CHECK (c["chords"].size() == 16 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
+        // Durchgangsakkorde teilen einen Takt: der Takt zählt, nicht die Stelle in der Liste
+        auto bar = [&c] (int b) { for (int i = 0; i < c["chords"].size(); ++i) if (std::abs ((double) c["chords"][i][0] - b * 4.0) < 0.01) return i; return -1; };
+        double beats = 0; for (int i = 0; i < c["chords"].size(); ++i) beats += (double) c["chords"][i][1];
+        CHECK (std::abs (beats - 64) < 0.01 && (double) c["loopLen"] == 64 && (double) c["start"] == 16, "Clip: Akkorde über alle Phasen");
         CHECK (at (0, 2) == own[0][2] && (int) at (0, 6) == 0, "Clip: unberührter Takt zeigt den erzeugten Akkord");
         CHECK (at (1, 2).toString() == "F" && (int) at (1, 6) == 1, "Clip: geänderter Takt wird erkannt (F)");
-        CHECK ((int) at (8, 7) == 1 && (int) at (8, 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
+        CHECK ((int) at (bar (8), 7) == 1 && (int) at (bar (8), 3) == 0, "Clip: Takt 9 gehört zur zweiten Phase");
         CHECK (q.command ("h.clipNotes", args ({ { "from", 4 }, { "to", 8 } })).size() == 15, "Clip: Noten eines Takts");
         q.syncNow(); juce::Thread::sleep (180); q.syncNow();
         CHECK (calls <= 1, "Anzeigen löst keine eigene Meldung aus");
@@ -486,6 +497,68 @@ int main()
         const auto st = q.command ("h.scatter", {});
         CHECK (st["layers"][0].toString().startsWith ("ast:") && st["layers"][0] != st["layers"][1], "Ebenen verteilen: jede auf ihren Ast");
     }
+
+    // ---------- Klänge aus der DNA ----------
+    {
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr;
+        std::array<std::vector<km::Heard>, 3> heard;
+        int off = 0, quiet = 0, moved = 0, stuck = 0;
+        const char* const dnas[] = { "E-Piano", "Acid-Bass", "Warmes Pad", "Arp-Pluck" };
+        for (int k = 0; k < 8; ++k)
+        {
+            if (k % 2) q.command ("random", {}); else q.command ("preset", args ({ { "name", juce::String::fromUTF8 (dnas[k / 2]) } }));
+            const auto st = q.command ("h.grow", {});
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto g = km::parseGrown (st["layers"][i].toString().toStdString());
+                stuck += ! g.on;
+                const auto dna = q.command ("state", {});
+                km::Genome base = km::initGenome();
+                for (size_t n = 0; n < base.size(); ++n) base[n] = (float) dna["genes"][(int) n];
+                const auto h = km::listen (km::grownSound (g, base), km::layerNote (i), 0.7f);
+                off += h.tune < 0.7f; quiet += h.level < -32.0f;
+                heard[(size_t) i].push_back (h);
+                auto other = base; other[km::F1C] = other[km::F1C] > 0.5f ? other[km::F1C] - 0.3f : other[km::F1C] + 0.3f; other[km::DR] = 1.0f - other[km::DR];
+                moved += km::distance (h, km::listen (km::grownSound (g, other), km::layerNote (i), 0.7f)) > 0.08f;
+            }
+        }
+        double apart = 0; int pairs = 0;
+        for (auto& l : heard) for (size_t a = 0; a < l.size(); ++a) for (size_t b = 0; b < a; ++b) { apart += km::distance (l[a], l[b]); ++pairs; }
+        std::printf ("   gewachsen: %d verstimmt, %d leise, %d von 24 folgen der DNA, Abstand %.2f\n", off, quiet, moved, apart / pairs);
+        CHECK (stuck == 0 && off <= 1 && quiet <= 1, "Gewachsene Klänge sind in Stimmung und hörbar");
+        CHECK (apart / pairs > 0.5, "Gewachsene Klänge unterscheiden sich deutlich");
+        CHECK (moved >= 20, "Ein Gen der DNA bewegt alle Ebenen");
+        // Zufallsklang: spielt die gespielte Note
+        int wrong = 0;
+        for (int k = 0; k < 30; ++k)
+        {
+            const auto s = q.command ("random", {});
+            km::Genome g; for (size_t n = 0; n < g.size(); ++n) g[n] = (float) s["genes"][(int) n];
+            wrong += km::listen (g, 62, 0.7f).tune < 0.6f;
+        }
+        std::printf ("   Zufallsklang: %d von 30 verstimmt\n", wrong);
+        CHECK (wrong <= 3, "Zufallsklänge spielen die gespielte Note");
+        // Gesperrte Gene bleiben, auch wenn sie den Klang verstimmen oder leise machen
+        const int locked[] = { km::F1C, km::O1L, km::O2S, km::AA, km::NL };
+        const float odd[] = { 0.05f, 0.1f, 0.9f, 0.9f, 0.9f };
+        for (int k = 0; k < 5; ++k)
+        {
+            q.command ("setGene", args ({ { "i", locked[k] }, { "v", odd[k] } }));
+            if (! (bool) q.command ("state", {})["locks"][locked[k]]) q.command ("lock", args ({ { "i", locked[k] } }));
+        }
+        bool kept = true;
+        for (int n = 0; n < 10; ++n)
+        {
+            const auto s = q.command ("random", {});
+            for (int k = 0; k < 5; ++k) kept = kept && std::abs ((float) s["genes"][locked[k]] - odd[k]) < 0.001f;
+        }
+        CHECK (kept, "Gesperrte Gene bleiben beim Zufallsklang stehen");
+        CHECK (! km::parseGrown ("dna:zz").on && ! km::parseGrown ("").on && km::parseGrown ("dna:80").on, "Kaputte Klangtexte werden erkannt");
+    }
+
+    // ---------- Vorschläge der KI ----------
+    fails += aiTests();
+    fails += songTests ({});
 
     // ---------- Rechenzeit ----------
     {

@@ -56,7 +56,7 @@ public:
     juce::AudioProcessorValueTreeState params;
 
     // ---- Leistung ----
-    struct Perf { std::atomic<float> load { 0 }, peak { 0 }; std::atomic<int> late { 0 }; };   // 1.0 = ganzer Block verbraucht
+    struct Perf { std::atomic<float> load { 0 }; };   // 1.0 = ganzer Block verbraucht
     Perf perf;
     int pluginLatency() const;                                       // Samples: langsamste Spur + Master
     std::function<juce::var()> audioStatus;                          // nur Standalone: Gerät, Puffer, Latenz
@@ -114,6 +114,8 @@ private:
     void startRecorders();
     void stopRecorders();
     void importAudio (const juce::File&, const juce::String& title, bool deleteAfter, const juce::String& trackId, double start);
+    bool importMidi (juce::InputStream&, const juce::String& title, const juce::String& trackId, double start);     // MidiFiles.cpp
+    bool exportMidi (const juce::File&, const juce::String& trackId);
     void generateChords (const juce::var& a);
     void addDemoContent();
     juce::File projectDir() const;
@@ -130,6 +132,7 @@ private:
     juce::MidiMessageCollector uiMidi;
     st::PluginHost host;
     std::atomic<int> ver { 1 };
+    int loads = 0;                                 // zählt geladene Projekte: an Project::load erkennt die Oberfläche, wann sie dessen Ansicht übernimmt
     std::vector<st::Project> undoStack, redoStack;
     // Ausgetauschte Laufzeitobjekte: erst freigeben, wenn der Audio-Thread sie sicher nicht mehr benutzt
     struct Trash
