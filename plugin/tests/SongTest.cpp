@@ -205,6 +205,7 @@ int songTests (const juce::StringArray& more)
         const auto v = p->stateVar()["song"];
         int filled = 0;
         for (int i = 0; i < 7; ++i) filled += v["ast"][i]["snippet"].toString().isNotEmpty();
+        for (int i = 0; i < 7; ++i) std::printf ("   Ast %d: %s\n", i + 1, v["ast"][i]["snippet"].toString().toRawUTF8());
         std::printf ("   %d Äste mit Schnipseln, %.1f BPM, %u s\n", filled, (double) v["bpm"], (juce::Time::getMillisecondCounter() - t0) / 1000);
         CHECK (filled >= 3 && std::abs ((double) v["bpm"] - bpm) < 1, "Schnipsel und Tempo");
         p->command ("h.param", args ({ { "id", "play" }, { "v", 1 } }));

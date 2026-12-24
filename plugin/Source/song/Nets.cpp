@@ -263,7 +263,14 @@ struct Nets::Impl
            #endif
             // One core stays free, so that the music and the window keep running.
             const auto threads = std::to_string (std::max (1, juce::SystemStats::getNumPhysicalCpus() - (juce::SystemStats::getNumPhysicalCpus() > 4 ? 1 : 0)));
+            // ARM processors would take 16 bit floats by themselves, there the separation overflows. Others keep their
+            // own choice, which is much faster on some and gives the same stems.
+           #if JUCE_ARM
+            const int s = o.compile (o.core, m, "CPU", 6, &compiled, "PERFORMANCE_HINT", "LATENCY", "INFERENCE_NUM_THREADS", threads.c_str(),
+                                     "INFERENCE_PRECISION_HINT", "f32");
+           #else
             const int s = o.compile (o.core, m, "CPU", 4, &compiled, "PERFORMANCE_HINT", "LATENCY", "INFERENCE_NUM_THREADS", threads.c_str());
+           #endif
             o.modelFree (m);
             check (s);
             check (o.createRequest (compiled, &request));
@@ -355,6 +362,17 @@ Nets::Stems Nets::separate (const Stereo& x, const Progress& progress)
     }
     for (auto& s : out)
         for (int i = 0; i < len; ++i) { const float w = 1.0f / std::max (1e-6f, weight[(size_t) i]); s.l[(size_t) i] *= w; s.r[(size_t) i] *= w; }
+    // The stems add up to the song. If they do not, the net has not worked on this processor: say so instead of
+    // cutting snippets out of rubbish.
+    double song = 1e-9, missing = 0;
+    for (int i = 0; i < len; i += 7)
+    {
+        double sum = 0;
+        for (auto& s : out) sum += double (s.l[(size_t) i]);
+        song += double (x.l[(size_t) i]) * x.l[(size_t) i];
+        missing += (sum - x.l[(size_t) i]) * (sum - x.l[(size_t) i]);
+    }
+    if (! (missing < 0.5 * song)) throw std::runtime_error ("Die Trennung hat auf diesem Computer kein brauchbares Ergebnis geliefert.");
     return { std::move (out[0]), std::move (out[1]), std::move (out[2]), std::move (out[3]) };
 }
 
