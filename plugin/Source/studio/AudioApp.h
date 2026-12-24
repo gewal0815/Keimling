@@ -31,6 +31,9 @@ public:
     int dropoutsWhileLoading();           // davon, während ein Plugin geladen oder geöffnet wurde
     // Woher die Aussetzer bei laufendem Ton kommen: eigene Rechenzeit, vom System unterbrochen, nur vom Treiber gemeldet
     struct Causes { int computing = 0, interrupted = 0, driver = 0; float longestMs = 0; };
+    // Was der Treiber macht: längste Pause zwischen zwei Aufrufen, Neustarts (auch eigene), hat der Audio-Thread Vorrang
+    struct Driver { float longestGapMs = 0; int starts = 0; bool boosted = true; };
+    Driver driver() const { return { gap.load() * 1000.0f, starts.load(), boosted.load() }; }
     Causes causes() const;
     // Dasselbe für die letzte Minute: zeigt, was gerade stört, nicht was irgendwann einmal war
     struct Recent { int all = 0, loading = 0; Causes why; juce::String name() const; };
@@ -71,8 +74,11 @@ private:
     // nur im Audio-Callback (und davor in audioDeviceAboutToStart)
     juce::AudioIODevice* device = nullptr;
     int rate = 48000, lastXruns = 0, settle = 0, loadHold = 0;
-    bool firstBlock = true;
+    juce::Thread::ThreadID audioThread = {};
+    juce::int64 lastStart = 0;
     double workPerSec = 0;                // Einheiten von st::threadWork() je Sekunde
-    std::atomic<float> longest { 0 };     // Sekunden
+    std::atomic<float> longest { 0 }, gap { 0 };      // Sekunden
+    std::atomic<int> starts { 0 };
+    std::atomic<bool> boosted { true };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioApp)
 };

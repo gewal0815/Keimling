@@ -9,7 +9,7 @@ namespace st
 {
 // Hebt den aufrufenden Thread auf Audio-Priorität (Windows: MMCSS „Pro Audio“). Einmal pro Thread rufen;
 // ist er schon angemeldet, etwa durch den ASIO-Treiber, ändert sich nichts. Sonst überall ohne Wirkung.
-void boostAudioThread();
+bool boostAudioThread();
 void prepareAudioBoost();           // vorher auf dem Message-Thread: lädt, was boostAudioThread braucht, und nimmt den Prozess vom Stromsparen aus
 
 // Bisherige Rechenzeit des aufrufenden Threads, ohne Unterbrechungen durch das System. Einheit je nach System

@@ -51,20 +51,20 @@ void prepareAudioBoost()
             f (GetCurrentProcess(), 4, &off, sizeof (off));
         }
 }
-void boostAudioThread()
+bool boostAudioThread()
 {
     DWORD idx = 0;
     if (auto f = avSet())
     {
-        if (HANDLE task = f (L"Pro Audio", &idx)) { if (auto p = avPrio()) p (task, 2 /* AVRT_PRIORITY_CRITICAL */); return; }
-        if (GetLastError() == 1552 /* ERROR_THREAD_ALREADY_IN_TASK */) return;      // der Treiber hat das schon getan
+        if (HANDLE task = f (L"Pro Audio", &idx)) { if (auto p = avPrio()) p (task, 2 /* AVRT_PRIORITY_CRITICAL */); return true; }
+        if (GetLastError() == 1552 /* ERROR_THREAD_ALREADY_IN_TASK */) return true; // der Treiber hat das schon getan
     }
-    SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    return SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
 }
 double threadWork() { ULONG64 c = 0; return QueryThreadCycleTime (GetCurrentThread(), &c) ? (double) c : 0.0; }
 #else
 void prepareAudioBoost() {}
-void boostAudioThread() {}
+bool boostAudioThread() { return true; }          // CoreAudio und ALSA geben den Vorrang selbst
 double threadWork() { timespec t {}; return clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? (double) t.tv_sec * 1e9 + (double) t.tv_nsec : 0.0; }
 #endif
 

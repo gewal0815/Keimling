@@ -36,7 +36,7 @@ public:
         view.setViewedComponent (&selector, false);
         view.setScrollBarsShown (true, false);
         addAndMakeVisible (view);
-        setSize (640, 660);
+        setSize (640, 680);
         timerCallback();
         startTimerHz (4);
     }
@@ -47,7 +47,7 @@ public:
         title.setBounds (r.removeFromTop (24));
         latency.setBounds (r.removeFromTop (32));
         load.setBounds (r.removeFromTop (22));
-        cause.setBounds (r.removeFromTop (22));
+        cause.setBounds (r.removeFromTop (40));
         hint.setBounds (r.removeFromTop (62));
         auto row = r.removeFromTop (30);
         fast.setBounds (row.removeFromLeft (220)); row.removeFromLeft (8);
@@ -85,9 +85,12 @@ private:
                           + (drops > 0 ? U (", letzte Minute ") + juce::String (last.all) : juce::String())
                           + (plug > 0 ? U ("  ·  zusätzlich durch Plugins ") + ms (plug) : juce::String()), juce::dontSendNotification);
         const auto c = app.causes();
+        const auto drv = app.driver();
         cause.setText (c.longestMs <= 0 ? juce::String()
                           : U ("Längster Block ") + juce::String (c.longestMs, 2) + " von " + juce::String (i.ms (i.buffer), 2) + " ms"
-                            + (c.computing + c.interrupted + c.driver > 0 ? U ("  ·  Ursache: Rechenzeit ") + juce::String (c.computing) + U (", vom System unterbrochen ") + juce::String (c.interrupted) + U (", nur Treiber ") + juce::String (c.driver) : juce::String()),
+                            + (c.computing + c.interrupted + c.driver > 0 ? U ("  ·  Ursache: Rechenzeit ") + juce::String (c.computing) + U (", vom System unterbrochen ") + juce::String (c.interrupted) + U (", nur Treiber ") + juce::String (c.driver) : juce::String())
+                            + U ("\nLängste Pause zwischen zwei Blöcken ") + juce::String (drv.longestGapMs, 2) + U (" ms  ·  Gerät gestartet ") + juce::String (drv.starts) + U ("-mal")
+                            + (drv.boosted ? juce::String() : U ("  ·  Windows gibt dem Audio keinen Vorrang")),
                        juce::dontSendNotification);
         hint.setText (message.isNotEmpty() ? message : app.advice(), juce::dontSendNotification);
     }
@@ -356,7 +359,7 @@ AudioApp::Info AudioApp::info()
 
 int AudioApp::dropouts() { return drops[0].count() + drops[1].count(); }
 int AudioApp::dropoutsWhileLoading() { return drops[1].count(); }
-void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); d.interrupted.store (0); } longest.store (0); marks.clear(); }
+void AudioApp::resetDropouts() { for (auto& d : drops) { d.driver.store (0); d.late.store (0); d.interrupted.store (0); } longest.store (0); gap.store (0); marks.clear(); }
 
 AudioApp::Mark AudioApp::mark() const { return { juce::Time::getMillisecondCounterHiRes() / 1000.0, drops[0].count() + drops[1].count(), drops[1].count(), causes() }; }
 
@@ -389,8 +392,12 @@ AudioApp::Causes AudioApp::causes() const
 
 void AudioApp::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n, const juce::AudioIODeviceCallbackContext& c)
 {
-    if (firstBlock) { firstBlock = false; workPerSec = 0; st::boostAudioThread(); }     // nicht jeder Treiber gibt seinem Thread Audio-Priorität
+    // Nicht jeder Treiber gibt seinem Thread Audio-Vorrang, und mancher wechselt den Thread im laufenden Betrieb
+    if (const auto id = juce::Thread::getCurrentThreadId(); id != audioThread) { audioThread = id; workPerSec = 0; boosted.store (st::boostAudioThread()); }
     const auto t0 = juce::Time::getHighResolutionTicks();
+    if (lastStart != 0 && settle <= 0)
+        if (const auto since = (float) juce::Time::highResolutionTicksToSeconds (t0 - lastStart); since > gap.load()) gap.store (since);
+    lastStart = t0;
     const double w0 = st::threadWork();
     proc->engine().setLiveInput (in, numIn);
     player.audioDeviceIOCallbackWithContext (nullptr, 0, out, numOut, n, c);
@@ -418,7 +425,7 @@ void AudioApp::audioDeviceIOCallbackWithContext (const float* const* in, int num
 void AudioApp::audioDeviceAboutToStart (juce::AudioIODevice* d)
 {
     device = d; rate = juce::roundToInt (d->getCurrentSampleRate());
-    lastXruns = d->getXRunCount(); settle = rate; firstBlock = true;
+    lastXruns = d->getXRunCount(); settle = rate; audioThread = {}; lastStart = 0; starts.fetch_add (1);
     proc->engine().setWorkgroup (d->getWorkgroup());
     player.audioDeviceAboutToStart (d);
 }
