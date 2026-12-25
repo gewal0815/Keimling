@@ -25,6 +25,6 @@
 **Installieren**
 
 - Windows: `Keimling-Windows-App.zip` entpacken und `Keimling.exe` starten. Für die DAW den Inhalt von `Keimling-Windows-VST3.zip` nach `C:\Program Files\Common Files\VST3` kopieren.
-- macOS (ab 11, Intel und Apple Silicon): `Keimling-macOS-App.zip`, VST3 oder AU. Die Dateien sind nicht bei Apple beglaubigt: beim ersten Start Rechtsklick, „Öffnen“.
+- macOS (ab 11, Intel und Apple Silicon), falls hier Dateien dafür liegen: `Keimling-macOS-App.zip`, VST3 oder AU. Die Dateien sind nicht bei Apple beglaubigt: beim ersten Start Rechtsklick, „Öffnen“.
 
 Vorabversion zum Ausprobieren. Projekte, die ein Lied benutzen, brauchen dessen Ordner aus `Keimling/Lieder` auch auf einem anderen Computer.

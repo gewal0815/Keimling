@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       release:
-        description: "Als Vorabversion veröffentlichen, z. B. v0.2.0 (baut auch macOS)"
+        description: "Als Vorabversion veröffentlichen, z. B. v0.2.0 (macOS nur mit dem Haken oben, geht auch später nach)"
         type: string
         default: ""
 
@@ -100,7 +100,7 @@ jobs:
     name: macOS Universal (VST3 + AU + Standalone)
     needs: engine
     # macOS nur auf Wunsch: Actions -> Build -> Run workflow -> "Auch macOS bauen"
-    if: github.event_name == 'workflow_dispatch' && (inputs.macos || inputs.release != '')
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -161,8 +161,8 @@ jobs:
   release:
     name: Vorabversion veröffentlichen
     needs: [windows, macos]
-    # Fehlt gerade ein macOS-Rechner, kommt Windows allein; ein erneuter Lauf der Jobs reicht macOS nach.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != '' && needs.windows.result == 'success' && needs.macos.result != 'skipped' }}
+    # Ohne macOS kommt Windows allein; ein Lauf mit derselben Version und macOS reicht es nach.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != '' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
