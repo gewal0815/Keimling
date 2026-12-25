@@ -29,7 +29,7 @@ struct PhasePath {
     StagePos at(int64_t bar) const {
         if (steps.empty()) return {};
         int64_t b = std::max<int64_t>(0, bar);
-        if (loop) b %= bars();
+        if (const int64_t all = bars(); loop && all > 0) b %= all;
         for (size_t i = 0; i < steps.size(); ++i) {
             const int64_t l = std::max(1, steps[i].bars);
             if (b < l || i + 1 == steps.size()) return {steps[i].stage, int(std::min<int64_t>(b, 1 << 20)), int(i)};
@@ -70,10 +70,10 @@ inline PhasePath phasePath(const Seed& s) {
     for (int k = 0; k < 24; ++k) {
         std::vector<PhasePath::Step> x;
         for (int r = 0; r < rounds; ++r) {
-            auto round = on;
-            for (size_t i = round.size(); i > (r == 0 ? 2u : 1u); --i)
-                std::swap(round[i - 1], round[size_t(rng.range(r == 0 ? 1 : 0, int(i) - 1))]);
-            x.insert(x.end(), round.begin(), round.end());
+            const size_t from = x.size();
+            for (const auto& step : on) x.push_back(step);
+            for (size_t i = on.size(); i > (r == 0 ? 2u : 1u); --i)
+                std::swap(x[from + i - 1], x[from + size_t(rng.range(r == 0 ? 1 : 0, int(i) - 1))]);
         }
         double score = 1.2 * rng.uniform();
         for (size_t i = 0; i < x.size(); ++i) score += phases::follows(x[i].stage, x[(i + 1) % x.size()].stage);
