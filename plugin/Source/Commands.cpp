@@ -430,7 +430,8 @@ juce::var KeimlingProcessor::harmonyVar() const {
         x->setProperty("on", d.on);
         x->setProperty("level", r4(d.level));
         x->setProperty("density", r4(d.density));
-        x->setProperty("sample", u8(d.sample));
+        const auto* rec = kickSample(d.sample, int(&d - s.drums.data()));  // "" = the first one of its kind
+        x->setProperty("sample", rec != nullptr ? juce::String(rec->id) : u8(d.sample));
         drums.add(juce::var(x));
     }
     o->setProperty("drums", drums);                  // hat, shaker, clap

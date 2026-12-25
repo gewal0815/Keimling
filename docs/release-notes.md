@@ -1,4 +1,15 @@
-**Neu in 0.4.0: fünf Phasen, mehr Spuren, Kick und Node-Fenster**
+**Neu in 0.5.0: Schlagzeug, Sequenzen, ganze Songs und ein größerer Klangkern**
+
+- Schlagzeug statt nur Kick: Kick, Hi-Hat, Shaker und Clap, jedes Teil mit eigenem Klang, Pegel und Dichte und je Phase ein- und ausschaltbar. Der Kick lässt sich auf die Tonart stimmen und schafft sich Platz im Bass.
+- Kommt das Schlagzeug dazu, beginnt alles auf der Eins. Mit KI-Schlüssel schreibt die KI Bass, Arpeggio, Harmonie und Melodie passend zum Beat neu.
+- „Neue Variation“ mit KI plant den ganzen Song: Sie prüft, was da ist, ergänzt, was fehlt, und legt fest, wer in welcher Phase spielt. Jev lehnt ab, bis es passt, höchstens drei Runden. Ein Schritt zurück nimmt alles zurück. Ohne KI ordnet Keimling den Verlauf selbst.
+- 39 Sequenzen für Bass, Pad, Arpeggio und Melodie. Sie kennen nur Plätze im Akkord und passen deshalb zu jedem Akkord, auch wenn er mitten im Takt wechselt. „Züchten“ kreuzt drei davon zu einer neuen.
+- 14 aufgenommene Instrumente (Flügel, Harfe, Marimba, Saxofon und mehr) als Quelle in der DNA, dazu klingende Saite, Wellenfalter und Vokale. 37 neue Klänge.
+- Klangkern: weniger Nebengeräusche in hohen Tönen, weniger Rechenzeit und viel weniger Speicher.
+- Alle 81 fertigen Keimlinge sind neu besetzt und spielen durch alle fünf Phasen.
+- Behoben: Fiel eine Note genau auf die Grenze zwischen zwei Audioblöcken, konnte sie fehlen, auch auf der Eins.
+
+**Seit 0.4.0: fünf Phasen, mehr Spuren, Kick und Node-Fenster**
 
 - Phasen: Keimen, Wachsen, Wuchern (treibt auf die Blüte zu), Blühen und Welken (Ruhe danach, am Anfang aus). Rechtsklick auf eine Phase stellt alles ein, auch wer darin spielt. „Phasen würfeln“ mischt die Reihenfolge, der farbige Streifen zeigt sie.
 - „Takte“ ist die Länge des Loops. 4, 8, 16, 32 und Alle ändern nur die Ansicht. Strg und Mausrad zoomt, beim Spielen bleibt die Stelle in der Mitte. Die Länge der Phasen bleibt davon unberührt.

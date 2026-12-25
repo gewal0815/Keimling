@@ -76,7 +76,7 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 ## Phases, lanes, kick, note window (`Phases.h`, `Voices.h`, `Kick.*`, `Ideas.*`, `NodeCommands.cpp`)
 - Stage numbers are fixed (files, host parameter), `kStageOrder` is the order in time. Each stage has `on` and a bitmask of the
   lanes that play. `phasePath()` gives the order, thrown with `phaseShuffle`/`phaseSeed`; a song position always has the same stage.
-- Lanes 0..6: bass, pad, arp, harmony, melody, arp 2, kick. Parts, buses and MIDI channels: 1 to 3, then 12 to 15.
+- Lanes 0..6: bass, pad, arp, harmony, melody, arp 2, drums. Parts, buses and MIDI channels: 1 to 3, then 12 to 15.
   The added voices are written against what plays already and never change it.
 - `Seed::hand`: notes by hand replace one part in one bar, in every stage. They are kept relative to the key, hold the chords of
   their bar and move along when that chord is changed.
@@ -85,6 +85,26 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 - `ask` in `h.state`: chords differ from what was saved or loaded (`chordMark`). `h.save`, `h.saveCopy` and `h.later` settle it.
 - [ANNAHME] Wuchern and Welken as fourth and fifth phase, their base values, the voices' sounds and levels, the kicks' levels:
   not judged by ear.
+
+## Drums, sequences, course of a song (`Drums.h`, `Sequences.h`, `Form.h`, `Instruments.*`, `FactoryScores.h`)
+
+- Drums are one lane (channel 15) with four pieces: kick 36, clap 39, hats 42/46, shaker 70. `Seed::kick.on` switches the lane,
+  `Seed::drums` holds hat, shaker, clap, `StageSettings::drums` says which pieces play in a phase (bit 0 = kick).
+  `drums::grow` looks at what the other lanes play and puts the hats where there is room. Hits and room are never random per loop.
+- `Kick::keyed` tunes the kick to the key or its fifth, `Kick::room` is how far the other lanes step back per hit.
+- A sequence is text, one character a sixteenth, that names places in the chord. `grown:<n>` is crossed from three of the list.
+  Who writes a lane: hand > composed line (AI) > sequence > own generator. Choosing a sequence drops the AI's line and the other way round.
+- `Form.h`: ten elements (lanes 0 to 5, then the drum pieces). `shapeSong` lets them enter and leave over the phases; used by the
+  variation without AI and by the factory Keimlinge. A lane with notes written by hand never leaves a phase it was in.
+- Song by AI (`Request::song`): the model says what it checked and who plays in which phase, `readCourse` refuses a song that does not
+  rise, Jev judges, up to `kRounds` rounds, then the lines are written. It is one undo step. `Request::mayPlay` leaves out what other
+  Keimling tracks of the arrangement play already; on a track the phase lengths stay.
+- Sources: `INS` picks a recorded instrument, decoded when first needed. Memory for echo, chorus and string comes the same way:
+  the audio thread only notes the need, `Synth::provide()` fetches it. Whoever renders a `Synth` on its own must call
+  `provide()` after `setPatch()`, else it measures another sound.
+- The sequencer goes on where the last block ended (`playedTo_`), host positions are rounded.
+- [ANNAHME] the drum levels, the room of the kick, the casting of the 81 factory Keimlinge, Welken being on in them,
+  the AI being allowed to add lanes. Nothing of this was judged by ear.
 
 ## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
 - `h.variation` and `h.randomGenes` with `ai: true` ask OpenRouter if a key is stored and the switch is on. Without the flag

@@ -34,7 +34,7 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
 - **Dichte 100 %** spielt Bass, Pad und Arpeggio in jedem Takt. Ab 50 % ist die Harmonie in jedem Takt zu hören.
 - **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.
 - **Ansicht** 4, 8, 16, 32 oder Alle zeigt so viele Takte, ohne den Loop („Takte“) zu ändern. Strg und Mausrad zoomt.
-- **Spuren**: „+ Spur“ nimmt Harmonie, Melodie, ein zweites Arpeggio und einen 4/4-Kick dazu. Rechtsklick auf eine Spur stellt sie ein.
+- **Spuren**: „+ Spur“ nimmt Harmonie, Melodie, ein zweites Arpeggio und Schlagzeug (Kick, Hi-Hat, Shaker, Clap) dazu. Jede Spur kann einer Sequenz folgen, „Züchten“ macht eine neue. Rechtsklick auf eine Spur stellt sie ein.
 - **Markieren** mit Klick, Strg, Umschalt oder Rahmen, **ändern** mit Rechtsklick. Doppelklick öffnet das **Node-Fenster** für den Takt:
   Akkorde und Noten von Hand, mit Beispielen oder KI, „Vorhören“ zusammen mit den Nachbartakten.
 - Nach neuen Akkorden fragt Keimling, ob sie in diesem Keimling, als Kopie oder später gesichert werden.
