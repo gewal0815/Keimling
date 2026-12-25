@@ -136,15 +136,35 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
 
     std::vector<NoteEvent> written = snap.arrangement.notes;
     if (everything) {
+        const auto lineOf = [&](Part p) -> const Line* {
+            for (const auto& l : seed.lines) if (l.part == p) return &l;
+            return nullptr;
+        };
+        const double calm = std::clamp(0.2 + 0.6 * density, 0.0, 1.0);
+        written.erase(std::remove_if(written.begin(), written.end(), [&](const NoteEvent& n) { return !seed.parts[size_t(laneOf(n.part))] || lineOf(n.part) != nullptr; }), written.end());
         auto join = [&](std::vector<NoteEvent> more) { written.insert(written.end(), more.begin(), more.end()); };
+        for (Part p : {Part::Bass, Part::Arp})
+            if (const auto* l = lineOf(p); l != nullptr && seed.parts[size_t(laneOf(p))]) join(voices::composed(snap.arrangement, *l, calm, seed.randomSeed));
         auto full = [&](const VoiceSettings& v) { return std::clamp(double(v.density) * (0.4 + 1.2 * density), 0.0, 1.0); };
         const auto& v = seed.voices;
         auto wants = [&](int i) { return v[size_t(i)].on && (st.lanes >> (3 + i) & 1); };
         static const int rates[] = {2, 4, 3};
         const int rate = rates[detail::geneIndex(g[gene::ArpRate], 3)];
-        if (wants(0)) join(voices::harmony(snap.arrangement, v[0], full(v[0]), seed.randomSeed));
-        if (wants(1)) join(voices::melody(snap.arrangement, v[1], full(v[1]), seed.randomSeed));
-        if (wants(2)) join(voices::counterArp(snap.arrangement, v[2], full(v[2]), seed.randomSeed, rate == 2 ? 4 : rate, detail::geneIndex(g[gene::ArpDirection], 4) != 1));
+        for (int i = 0; i < kNumVoices; ++i) {
+            if (!wants(i)) continue;
+            const auto& vo = v[size_t(i)];
+            std::vector<NoteEvent> notes;
+            if (const auto* l = lineOf(partOfLane(3 + i))) notes = voices::composed(snap.arrangement, *l, full(vo), seed.randomSeed);
+            else if (i == 0) notes = voices::harmony(snap.arrangement, vo, full(vo), seed.randomSeed);
+            else if (i == 1) notes = voices::melody(snap.arrangement, vo, full(vo), seed.randomSeed);
+            else {  // into the gaps of the first arpeggio as it really plays
+                auto now = snap.arrangement;
+                now.notes = written;
+                notes = voices::counterArp(now, vo, full(vo), seed.randomSeed, rate == 2 ? 4 : rate, detail::geneIndex(g[gene::ArpDirection], 4) != 1);
+            }
+            voices::applyGate(notes, vo.gate, snap.loopLengthBeats);
+            join(std::move(notes));
+        }
         std::stable_sort(written.begin(), written.end(), [](const NoteEvent& a, const NoteEvent& b) { return a.startBeat < b.startBeat; });
     }
 
@@ -191,6 +211,7 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
         for (const auto& h : seed.hand) {
             const int lane = laneOf(h.part);
             if (h.bar >= seed.loopBars || lane < 0 || !(st.lanes >> lane & 1)) continue;
+            if (lane < 3 && !seed.parts[size_t(lane)]) continue;
             if (h.part == Part::Kick ? !seed.kick.on : lane >= 3 && !seed.voices[size_t(lane - 3)].on) continue;
             const double from = h.bar * snap.beatsPerBar, to = from + snap.beatsPerBar;
             snap.notes.erase(std::remove_if(snap.notes.begin(), snap.notes.end(), [&](const PlayNote& n) { return n.part == h.part && n.startBeat >= from - 1e-6 && n.startBeat < to - 1e-6; }), snap.notes.end());

@@ -39,10 +39,24 @@ struct VoiceSettings {
     float level = 0.6f;     // 0..1
     float density = 0.5f;   // 0..1, how much it plays
     float feel = 0.5f;      // 0..1: harmony from held to moving, melody from calm to leaping, arp2 from short to long
+    float gate = 0.5f;      // 0..1, note length: 0.5 as written, shorter below, tied above
     int octave = 0;         // -2..+2
     uint64_t dice = 0;      // its own dice: another line over the same chords
     std::string sound;      // as Seed::layerSounds
 };
+
+// A line someone composed for one part over the whole loop, by a language model for
+// example. It is kept as an idea, not as fixed notes: wherever the chords change, every
+// note finds its place in the chord that sounds then. Shorter lines repeat.
+struct LineNote {
+    int bar;
+    double at, length;      // beats in the bar
+    int pitch;              // from the key note, as HandNote::pitch
+    float velocity;         // 0..1
+};
+struct Line { Part part = Part::Melody; int bars = 8; std::vector<LineNote> notes; };
+// A pad is a chord and a kick a pulse, they have no line.
+inline bool canHaveLine(Part p) { return laneOf(p) >= 0 && p != Part::Pad && p != Part::Kick; }
 
 namespace voices {
 
@@ -233,6 +247,55 @@ inline std::vector<NoteEvent> melody(const Arrangement& a, const VoiceSettings& 
         }
     }
     return out;
+}
+
+// density 0..1 leaves out light notes first; from 0.45 on everything plays.
+inline std::vector<NoteEvent> composed(const Arrangement& a, const Line& line, double density, uint64_t seed) {
+    std::vector<NoteEvent> out;
+    if (a.chords.empty() || line.bars < 1) return out;
+    const int up = (a.keyPc + 6) % 12 - 6;
+    const double keep = 0.4 + 1.35 * density, end = a.loopLengthBeats();
+    for (int bar = 0; bar < a.bars; ++bar) {
+        size_t k = 0;
+        for (const auto& n : line.notes) {
+            ++k;
+            if (n.bar != bar % line.bars || n.at >= a.beatsPerBar) continue;
+            const double at = bar * a.beatsPerBar + n.at;
+            const bool beat = std::abs(n.at - std::round(n.at)) < 0.03;
+            const bool heavy = beat || n.length >= 1.0;
+            const double light = n.at < 0.03 ? 0.0 : beat ? 0.2 : std::abs(n.at * 2 - std::round(n.at * 2)) < 0.05 ? 0.5 : 0.75;
+            if (light + 0.25 * double(detail::mix(seed ^ 0x11E0u, k) % 1000) / 1000.0 > keep) continue;
+            const size_t c = chordAt(a, at);
+            const auto& chord = a.chords[c].chord;
+            int p = n.pitch + up;
+            // The first bass note of a chord is its root.
+            const bool ground = line.part == Part::Bass && at - a.chords[c].startBeat < 0.03;
+            if (ground) {
+                const int d = ((chord.rootPc - p) % 12 + 12) % 12;
+                p += d > 6 ? d - 12 : d;
+            } else if (heavy ? !inChord(chord, p) : !inKey(a, p) && !inChord(chord, p))
+                p = nearest(p, false, [&](int x) { return heavy ? inChord(chord, x) : inKey(a, x); });
+            double until = std::min(at + n.length, end);
+            for (size_t i = c + 1; i < a.chords.size() && a.chords[i].startBeat < until - 1e-9; ++i)
+                if (!inChord(a.chords[i].chord, p)) { until = a.chords[i].startBeat; break; }
+            out.push_back({std::clamp(p, 0, 127), at, std::max(0.05, until - at), std::clamp(int(std::lround(double(n.velocity) * 127.0)), 1, 127), line.part});
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const NoteEvent& x, const NoteEvent& y) { return x.startBeat < y.startBeat; });
+    return out;
+}
+
+// Shorter or longer notes. A longer one never runs into the next of its part.
+inline void applyGate(std::vector<NoteEvent>& notes, float gate, double loopEnd) {
+    if (std::abs(gate - 0.5f) < 0.005f) return;
+    for (size_t i = 0; i < notes.size(); ++i) {
+        auto& n = notes[i];
+        if (gate < 0.5f) { n.lengthBeats = std::max(0.05, n.lengthBeats * (0.15 + 1.7 * double(gate))); continue; }
+        double next = loopEnd;
+        for (size_t j = i + 1; j < notes.size(); ++j) if (notes[j].startBeat > n.startBeat + 1e-6) { next = notes[j].startBeat; break; }
+        const double most = std::max(n.lengthBeats, std::min(next - n.startBeat, 4.0));
+        n.lengthBeats += (most - n.lengthBeats) * (double(gate) - 0.5) * 2.0;
+    }
 }
 
 inline std::vector<NoteEvent> counterArp(const Arrangement& a, const VoiceSettings& v, double density, uint64_t seed, int perBeat, bool down) {

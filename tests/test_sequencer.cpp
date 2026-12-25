@@ -1,4 +1,5 @@
 // Plain asserts, no test framework. Run: ctest or ./test_sequencer
+#include "keimling/Listen.h"
 #include "keimling/Sequencer.h"
 
 #include <cstdio>
@@ -142,8 +143,7 @@ static void testStageFollowsSongPosition() {
 static void testPhasePath() {
     Seed s = makeBaseSeed();
     auto p = phasePath(s);
-    CHECK(p.steps.size() == 4 && p.steps[2].stage == int(Stage::Wuchern) && p.steps[3].stage == int(Stage::Bluehen) && p.bars() == 48);
-    s.stage(Stage::Welken).on = true;
+    CHECK(p.steps.size() == 5 && p.steps[2].stage == int(Stage::Wuchern) && p.steps[3].stage == int(Stage::Bluehen) && p.steps[4].stage == int(Stage::Welken) && p.bars() == 56);
     s.phaseShuffle = true;
     int different = 0;
     std::vector<int> before;
@@ -241,7 +241,90 @@ static void testHandNotes() {
     CHECK(o && !o->stage(Stage::Wuchern).on && !o->stage(Stage::Welken).on && o->stage(Stage::Bluehen).on);
 }
 
+// A composed line follows whatever the chords do, and only takes the place of its own part.
+static void testLines() {
+    Rng rng(77);
+    for (int k = 0; k < 300; ++k) {
+        Seed s = makeBaseSeed();
+        for (auto& g : s.genome) g = float(rng.uniform());
+        s.loopBars = 1 + k % 20;
+        s.turns = k % 2 ? 8 : 0;
+        s.voices[1].on = true;
+        for (Part p : {Part::Bass, Part::Melody}) {
+            Line l{p, 4, {}};
+            for (int b = 0; b < 4; ++b)
+                for (double at = 0; at < 4; at += 0.75) l.notes.push_back({b, at, rng.uniform() * 3, (p == Part::Bass ? 40 : 72) + rng.range(-6, 6), 0.7f});
+            s.lines.push_back(l);
+        }
+        sanitise(s);
+        for (int turn = 0; turn < 3; ++turn) {
+            s.randomSeed = rng.next();
+            const auto snap = buildSnapshot(s, Stage::Bluehen);
+            int bass = 0, melody = 0;
+            for (const auto& n : snap.notes) {
+                if (n.part == Part::Bass) ++bass;
+                if (n.part == Part::Melody) ++melody;
+            }
+            CHECK(bass >= s.loopBars * 4 && melody >= s.loopBars * 4);
+            for (const auto& n : voices::composed(snap.arrangement, s.lines[1], 1.0, 1)) {
+                const auto& c = snap.arrangement.chords[voices::chordAt(snap.arrangement, n.startBeat)];
+                CHECK(voices::inKey(snap.arrangement, n.pitch) || voices::inChord(c.chord, n.pitch));
+                if (std::abs(n.startBeat - std::round(n.startBeat)) < 0.01) CHECK(voices::inChord(c.chord, n.pitch));
+                CHECK(n.startBeat + n.lengthBeats <= snap.loopLengthBeats + 1e-6);
+            }
+            CHECK(buildSnapshot(s, Stage::Keimen).notes.size() <= snap.notes.size());
+        }
+        const auto back = seedFromJsonText(toJson(s).dump());
+        CHECK(back && back->lines.size() == 2 && toJson(*back).dump() == toJson(s).dump());
+        s.parts = {false, true, false};
+        for (const auto& n : buildSnapshot(s, Stage::Bluehen).notes) CHECK(n.part != Part::Bass && n.part != Part::Arp);
+        s.lines.clear();
+        s.parts = {true, true, true};
+        for (float gate : {0.0f, 0.3f, 1.0f}) {
+            s.voices[1].gate = gate;
+            for (const auto& n : buildSnapshot(s, Stage::Bluehen).notes) CHECK(n.lengthBeats > 0.0);
+        }
+    }
+}
+
+// Key and chords come out of the notes of another instrument.
+static void testListen() {
+    int right = 0, all = 0;
+    for (int key = 0; key < 12; ++key)
+        for (int minor = 0; minor < 2; ++minor) {
+            // I V vi IV and i VI III VII, bass and triads, twice
+            const std::vector<std::vector<int>> song = minor ? std::vector<std::vector<int>>{{0, 3, 7}, {8, 0, 3}, {3, 7, 10}, {10, 2, 5}}
+                                                             : std::vector<std::vector<int>>{{0, 4, 7}, {7, 11, 2}, {9, 0, 4}, {5, 9, 0}};
+            std::vector<HeardNote> notes;
+            for (int bar = 0; bar < 8; ++bar) {
+                const auto& c = song[size_t(bar % 4)];
+                for (int n : c) notes.push_back({60 + (key + n) % 12, bar * 4.0, 4.0});
+                notes.push_back({36 + (key + c[0]) % 12, bar * 4.0, 4.0});
+            }
+            Seed s = makeBaseSeed();
+            CHECK(hearHarmony(notes, s));
+            CHECK(s.loopBars == 4 && s.composed.size() == 4);
+            const auto p = buildSnapshot(s);
+            ++all;
+            bool same = true;
+            for (int bar = 0; bar < 4; ++bar) {
+                const auto& c = song[size_t(bar)];
+                bool root = false;
+                for (const auto& n : p.arrangement.notes)
+                    if (n.part == Part::Bass && n.startBeat >= bar * 4.0 && n.startBeat < bar * 4.0 + 0.5 && n.pitch % 12 == (key + c[0]) % 12) root = true;
+                same &= root;
+            }
+            right += same;
+        }
+    CHECK(right == all);
+    Seed s = makeBaseSeed();
+    CHECK(!hearHarmony({}, s) && !hearHarmony({{60, 0.0, 1.0}}, s));
+    CHECK(hearHarmony({{60, 0.0, 1.0}, {60, 1.0, 1.0}, {60, 2.0, 1.0}, {60, 3.0, 1.0}, {60, 40.0, 1.0}, {61, 4000.0, 1.0}}, s));  // odd input stays in range
+}
+
 int main() {
+    testListen();
+    testLines();
     testStageFollowsSongPosition();
     testPhasePath();
     testVoices();

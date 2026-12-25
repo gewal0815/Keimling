@@ -230,9 +230,9 @@ int main (int argc, char** argv)
 
     // ---------- Phasen folgen der Songposition ----------
     {
-        // Grundwerte: Keimen 8, Wachsen 16, Wuchern 8, Blühen 16 Takte
+        // Grundwerte: Keimen 8, Wachsen 16, Wuchern 8, Blühen 16, Welken 8 Takte
         head.playing = true;
-        const std::pair<int, int> at[] = { { 0, 0 }, { 7, 0 }, { 8, 1 }, { 23, 1 }, { 24, 3 }, { 31, 3 }, { 32, 2 }, { 47, 2 }, { 48, 0 }, { 56, 1 } };
+        const std::pair<int, int> at[] = { { 0, 0 }, { 7, 0 }, { 8, 1 }, { 23, 1 }, { 24, 3 }, { 31, 3 }, { 32, 2 }, { 47, 2 }, { 48, 4 }, { 55, 4 }, { 56, 0 }, { 64, 1 } };
         bool ok = true;
         for (auto [bar, stage] : at)
         {
@@ -783,6 +783,37 @@ int main (int argc, char** argv)
         twin->setStateInformation (mb.getData(), (int) mb.getSize());
         const auto a = q.trackNotes (512), b = twin->trackNotes (512);
         CHECK (a.size() == b.size() && std::equal (a.begin(), a.end(), b.begin(), [] (auto& x, auto& y) { return x.part == y.part && x.pitch == y.pitch && std::abs (x.start - y.start) < 1e-6 && x.velocity == y.velocity; }), "Spuren, Kick und Handnoten stehen im Projekt");
+        // Bass, Pad und Arpeggio lassen sich herausnehmen und einzeln würfeln, die Notenlänge ist einstellbar
+        {
+            const auto padWas = notes (2, 1), melWas = notes (2, 12);
+            cmd ("h.part", { { "i", 0 }, { "v", false } });
+            CHECK (notes (2, 0).empty() && ! (bool) state()["parts"][0] && notes (2, 1) == padWas, "Bass-Spur entfernen");
+            cmd ("h.part", { { "i", 0 }, { "v", true } });
+            CHECK (! notes (2, 0).empty(), "Bass-Spur wieder dazu");
+            const auto arpWas = notes (2, 2);
+            cmd ("h.partDice", { { "i", 2 } });
+            CHECK (notes (2, 2) != arpWas && notes (2, 1) == padWas, "Arpeggio einzeln würfeln");
+            auto total = [] (const std::vector<std::array<int, 3>>& n) { int t = 0; for (auto& x : n) t += x[2]; return t; };
+            cmd ("h.voice", { { "i", 1 }, { "k", "gate" }, { "v", 0.1 } });
+            const int brief = total (notes (2, 12));
+            cmd ("h.voice", { { "i", 1 }, { "k", "gate" }, { "v", 1.0 } });
+            CHECK (brief < total (melWas) && total (notes (2, 12)) > total (melWas), "Notenlänge der Melodie");
+            CHECK (! (bool) cmd ("h.adapt", { { "i", 4 } }), "Anpassen ohne KI-Schlüssel sagt Nein");
+        }
+        // Zu einer Phase springen: auch nach Wuchern und Welken
+        cmd ("h.set", { { "k", "autoAdvance" }, { "v", true } });
+        cmd ("h.phaseOrder", { { "wild", false } });
+        h.playing = false;
+        q.params.getParameter ("play")->setValueNotifyingHost (1.0f);
+        for (const int s : { 3, 4, 0, 2 })
+        {
+            cmd ("h.stageSet", { { "s", s }, { "k", "on" }, { "v", true } });
+            CHECK ((bool) cmd ("h.goto", { { "s", s } }), "Sprung zu einer Phase");
+            const auto r = render (q, h, 1);
+            CHECK ((int) q.positionVar()["s"] == s && r.rms > 0.001, "Die Phase spielt nach dem Sprung und ist zu hören");
+        }
+        q.params.getParameter ("play")->setValueNotifyingHost (0.0f);
+        render (q, h, 1);
         cmd ("h.unlockAll");
         CHECK ((int) state()["hand"] == 0, "Alle lösen gibt auch die Noten frei");
         q.command ("h.delete", args ({ { "uuid", uuid } })); q.command ("h.delete", args ({ { "uuid", copied["uuid"] } }));

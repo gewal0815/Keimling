@@ -2,7 +2,10 @@
 #include "StudioProcessor.h"
 #include "../Presets.h"
 #include "../PluginProcessor.h"
+#include "../Ai.h"
 #include <keimling/Arranger.h>
+#include <keimling/Listen.h>
+#include <keimling/Phases.h>
 #include <keimling/seed/Seed.h>
 #include <algorithm>
 #include <deque>
@@ -198,6 +201,7 @@ void StudioProcessor::sync()
     for (auto& r : rts) old[r->id] = std::move (r);
     rts.clear();
     std::vector<std::unique_ptr<TrackRT>> next;
+    std::vector<std::string> fresh;                  // Keimling-Spuren, die gerade dazugekommen sind
     std::vector<FxPlan> plans;
     // Eingefrorene Spuren spielen ihre Datei; Fader, Sends und Ausgang kommen weiter aus dem Projekt
     std::deque<Track> frozen;
@@ -238,12 +242,15 @@ void StudioProcessor::sync()
                 else
                 {
                     auto nm = obj(); set (nm, "k", "name"); set (nm, "v", juce::String (t.name)); k->command ("h.set", nm);     // im Fenster steht, zu welcher Spur er gehört
-                    if (std::any_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return o.id != t.id && o.inst == Inst::Keimling; }))
-                        k->command ("h.variation", {});              // jeder weitere Keimling bekommt eigene Akkorde
+                    fresh.push_back (t.id);                          // hört sich gleich in das Stück ein
                 }
                 k->setTrackMode (true);                              // es klingt nur, was in den Clips der Spur steht
                 k->onChordsEdited = [this, id = juce::String (t.id)] { chordsEdited (id); };
                 k->onSendToTrack = [this, id = juce::String (t.id)] { editTag = {}; chordsEdited (id, true); };
+                k->onAround = [this, id = juce::String (t.id)] { return aroundKeimling (id); };
+                k->onJoin = [this, id = juce::String (t.id)] { auto* me = keimling (id); return me && joinKeimling (id, *me, false); };
+                k->onFitClip = [this, id = juce::String (t.id)] { fitKeimClip (id); };
+                k->onLocate = [this, id = juce::String (t.id)] (double beat) { locateKeimling (id, beat); };
                 k->onTransport = [this] { eng.playing.store (! eng.playing.load()); };
                 r->sub = std::move (k);
             }
@@ -259,6 +266,8 @@ void StudioProcessor::sync()
     for (size_t i = 0; i < next.size(); ++i)
         if (auto* k = dynamic_cast<KeimlingProcessor*> (next[i]->sub.get()))
         {
+            if (std::find (fresh.begin(), fresh.end(), next[i]->id) != fresh.end())
+                joinKeimling (juce::String (next[i]->id), *k, true, &next);
             fillKeimling (proj.tracks[i], *k);
             if (proj.tracks[i].keimState.empty()) captureKeimling (proj.tracks[i], *k);
         }
@@ -365,10 +374,12 @@ KeimlingProcessor* StudioProcessor::keimling (const juce::String& id)
 // Keimling-Clips, die noch nicht (oder nach dem Verlängern nicht ganz) gefüllt sind, aus dem Instrument füllen
 void StudioProcessor::fillKeimling (Track& t, KeimlingProcessor& k)
 {
+    // Nach dem Laden: damit der Clip mitwächst, wenn später eine Phase dazukommt
+    keimLen.try_emplace (juce::String (t.id), k.naturalBeats());
     for (auto& c : t.clips)
     {
         if (! c.gen) continue;
-        if (c.len <= 0) c.len = juce::jlimit (4.0, 512.0, k.naturalBeats());
+        if (c.len <= 0) c.len = juce::jlimit (4.0, maxKeimBeats, k.naturalBeats());
         if (c.genLen >= c.len - 1e-6) continue;
         for (auto& n : k.trackNotes (c.genPos + c.len))
         {
@@ -498,7 +509,7 @@ void StudioProcessor::chordsEdited (const juce::String& id, bool everything)
     const auto now = juce::Time::getMillisecondCounter();
     if (editTag != id || now - editTime > 1000) edit();              // eine Reglerbewegung = ein Undo-Schritt
     editTag = id; editTime = now;
-    const double len = juce::jlimit (4.0, 512.0, k->naturalBeats()), before = keimLen.count (id) ? keimLen[id] : len;
+    const double len = juce::jlimit (4.0, maxKeimBeats, k->naturalBeats()), before = keimLen.count (id) ? keimLen[id] : len;
     int gens = 0; for (auto& c : t->clips) gens += c.gen;
     if (gens == 0)
     {
@@ -520,6 +531,121 @@ void StudioProcessor::chordsEdited (const juce::String& id, bool everything)
     captureKeimling (*t, *k);
     t->keimRev = ++keimRevs;
     changed();
+}
+
+// Der letzte Keimling-Clip der Spur wird so lang, dass jede Phase vorkommt.
+void StudioProcessor::fitKeimClip (const juce::String& id)
+{
+    auto* t = track (id); auto* k = keimling (id);
+    if (! t || ! k) return;
+    Clip* last = nullptr;
+    for (auto& c : t->clips) if (c.gen && (! last || c.genPos + c.len > last->genPos + last->len)) last = &c;
+    const double len = juce::jlimit (4.0, maxKeimBeats, k->naturalBeats());
+    if (! last || last->genPos + last->len >= len - 1e-6) return;
+    edit();
+    const double was = last->start + last->len;
+    last->len = len - last->genPos;
+    if (proj.loop && proj.loopEnd <= was + 1e-6) proj.loopEnd = last->start + last->len;       // sonst bliebe die Wiedergabe vor den neuen Phasen
+    fillKeimling (*t, *k);
+    keimLen[id] = len;
+    t->keimRev = ++keimRevs;
+    changed();
+}
+
+// Stelle im Ablauf des Keimlings -> Stelle im Song
+void StudioProcessor::locateKeimling (const juce::String& id, double beat)
+{
+    auto* t = track (id);
+    if (! t) return;
+    const Clip* at = nullptr;
+    for (auto& c : t->clips) if (c.gen && ! c.mute && beat >= c.genPos - 1e-6 && beat < c.genPos + c.len - 1e-6 && (! at || c.start < at->start)) at = &c;
+    if (at) eng.seekTo.store (std::max (0.0, at->start + beat - at->genPos));
+}
+
+// Was die anderen Spuren spielen, als Text für die KI: acht Takte, und zwar die mit den meisten Noten. Ohne Spurnamen.
+juce::String StudioProcessor::aroundKeimling (const juce::String& id)
+{
+    auto* t = track (id); auto* k = keimling (id);
+    if (! t || ! k) return {};
+    double from = 0, end = 0;
+    for (auto& c : t->clips) if (c.gen) { from = std::max (0.0, c.start - c.genPos); break; }
+    struct Part { juce::String name; std::vector<ai::TextNote> notes; };
+    std::vector<Part> parts;
+    static const char* const lanes[] = { "bass", "chords", "arpeggio", "counter voice", "melody", "second arpeggio" };
+    for (auto& o : proj.tracks)
+    {
+        if (juce::String (o.id) == id || o.mute || o.inst == Inst::Audio || isBus (o.inst)) continue;
+        std::map<int, std::vector<ai::TextNote>> by;
+        for (auto& c : o.clips)
+            if (! c.mute && ! c.isAudio())
+                for (auto& n : c.notes)
+                    if (n.t >= 0 && n.t < c.len)
+                    {
+                        const int lane = o.inst == Inst::Keimling && n.ch >= 1 ? keimling::laneOf (keimling::Part (n.ch - 1)) : -1;
+                        if (lane == 6) continue;
+                        by[lane].push_back ({ n.pitch, c.start + n.t - from, n.len });
+                        end = std::max (end, c.start + n.t - from);
+                    }
+        for (auto& [lane, notes] : by) parts.push_back ({ o.inst == Inst::Drums ? juce::String ("drums (MIDI notes)") : lane >= 0 ? juce::String (lanes[lane]) : juce::String ("instrument"), std::move (notes) });
+    }
+    const double step = std::max (1, k->harmonySeed().loopBars) * 4.0;      // sonst passten die Akkorde nicht zu den Takten
+    double best = 0; size_t most = 0;
+    for (double w = 0; w <= end; w += step)
+    {
+        size_t n = 0;
+        for (auto& p : parts) for (auto& x : p.notes) n += x.at >= w && x.at < w + 32;
+        if (n > most) { most = n; best = w; }
+    }
+    juce::String text;
+    for (size_t i = 0; i < parts.size() && i < 10; ++i)
+    {
+        auto& p = parts[i];
+        for (auto& x : p.notes) x.at -= best;
+        const auto line = ai::notesText (std::move (p.notes), 8, false, p.name.startsWith ("drums") ? 8 : 12);
+        if (line.isNotEmpty()) text << (text.isEmpty() ? "" : "\n") << p.name << ": " << line;
+    }
+    return text;
+}
+
+// Ein Keimling übernimmt Tonart, Akkorde und Phasen des Stücks. Eine neue Spur spielt dazu, was noch fehlt.
+bool StudioProcessor::joinKeimling (const juce::String& id, KeimlingProcessor& me, bool fresh, const std::vector<std::unique_ptr<TrackRT>>* list)
+{
+    KeimlingProcessor* first = nullptr;
+    int taken = 0;
+    auto live = [&] (const std::string& tid) -> KeimlingProcessor*
+    {
+        for (auto& r : list ? *list : rts) if (r && r->id == tid) return dynamic_cast<KeimlingProcessor*> (r->sub.get());
+        return nullptr;
+    };
+    const Clip* where = nullptr;
+    std::vector<keimling::HeardNote> heard;
+    for (auto& t : proj.tracks)
+    {
+        if (juce::String (t.id) == id) continue;
+        if (t.inst == Inst::Keimling)
+        {
+            auto* k = live (t.id);
+            if (! k) continue;
+            taken |= k->lanesInUse();
+            if (first) continue;
+            first = k;
+            for (auto& c : t.clips) if (c.gen && (! where || c.start < where->start)) where = &c;
+        }
+        else if (t.inst != Inst::Drums && t.inst != Inst::Audio && ! isBus (t.inst))
+            for (auto& c : t.clips)
+                if (! c.mute && ! c.isAudio())
+                    for (auto& n : c.notes) if (n.t >= 0 && n.t < c.len) heard.push_back ({ n.pitch, c.start + n.t, n.len });
+    }
+    if (first) me.joinSong (first->harmonySeed(), fresh, taken);
+    else
+    {
+        auto s = me.harmonySeed();
+        if (! keimling::hearHarmony (heard, s)) return false;               // nichts da, woran er sich anlehnen könnte
+        for (auto& n : heard) if (n.pitch < 48) { taken |= 1; break; }      // einen Bass gibt es schon
+        me.joinSong (s, fresh, fresh ? taken | 8 | 16 | 32 : 0);
+    }
+    if (auto* t = track (id); fresh && t && where && t->clips.size() == 1 && t->clips[0].notes.empty()) t->clips[0].start = std::max (0.0, where->start - where->genPos);
+    return true;
 }
 
 void StudioProcessor::rebuildCcMap()
@@ -1274,9 +1400,11 @@ void StudioProcessor::addDemoContent()
 {
     proj.name = "Neues Projekt";
     proj.bpm = 110; proj.loopStart = 0; proj.loopEnd = 32;
+    const int bars = (int) keimling::phasePath (keimling::makeBaseSeed()).bars();       // ein ganzer Durchgang: Keimen bis Welken
+    proj.loopEnd = bars * 4;
     auto drums = makeTrack (Inst::Drums, "Drums", 0);
-    Clip c; c.id = newId().toStdString(); c.name = "Beat"; c.start = 0; c.len = 32;
-    for (int bar = 0; bar < 8; ++bar)
+    Clip c; c.id = newId().toStdString(); c.name = "Beat"; c.start = 0; c.len = bars * 4;
+    for (int bar = 0; bar < bars; ++bar)
         for (int s16 = 0; s16 < 16; ++s16)
         {
             const double t = bar * 4 + s16 * 0.25;
@@ -1288,7 +1416,7 @@ void StudioProcessor::addDemoContent()
     drums.sendA = 0.1f;
     auto keim = makeTrack (Inst::Keimling, "Keimling", 4);
     keim.sendA = 0.25f;
-    Clip k; k.id = newId().toStdString(); k.name = "Keimling"; k.gen = true; k.len = 32;       // wird beim Laden des Instruments gefüllt
+    Clip k; k.id = newId().toStdString(); k.name = "Keimling"; k.gen = true; k.len = bars * 4;       // alle Phasen, wird beim Laden des Instruments gefüllt
     keim.clips.push_back (k);
     proj.tracks.push_back (keim);      // Keimling spielt im Takt des Arrangements
     proj.tracks.push_back (drums);
@@ -1782,6 +1910,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
             if (auto* ids = a["route"].getArray())
                 for (auto& v : *ids) if (auto* r = track (S (v)); r && r->id != id && r->sends.size() < maxSends) r->sends.push_back ({ id, 0.5f });
         changed();
+        // Der neue Keimling hat Tonart und Akkorde des Stücks schon; mit KI schreibt sie seine Stimmen passend zu den anderen Spuren
+        if (inst == Inst::Keimling && ! host.offline)
+            if (auto* k = keimling (juce::String (id)); k && proj.tracks.size() > 1) { auto all = obj(); set (all, "all", true); k->command ("h.adapt", all); }
         auto o = okv(); set (o, "id", juce::String (id)); return o;
     }
     if (name == "delTrack")

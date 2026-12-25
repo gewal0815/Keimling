@@ -104,7 +104,9 @@ struct Seed {
     int quantize = 0;                     // index into quantizeGrids(), saved by its id
     // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
     std::array<std::string, 3> layerSounds;
+    std::array<bool, 3> parts{true, true, true};   // do bass, pad and arpeggio play at all?
     std::array<VoiceSettings, kNumVoices> voices;  // Harmony, Melody, Arp2
+    std::vector<Line> lines;                       // composed lines take the place of what a part would play
     Kick kick;
     std::vector<HandPart> hand;
     int64_t createdAt = 0;            // unix seconds
@@ -158,7 +160,7 @@ inline int64_t nowSeconds() { return int64_t(std::time(nullptr)); }
 }  // namespace seed_detail
 
 // Base values for each stage. [ANNAHME] Keimen is sparse and soft, Wachsen is medium,
-// Wuchern pushes on, Bluehen is full and bright, Welken (off at first) lets go. Tune by ear.
+// Wuchern pushes on, Bluehen is full and bright, Welken lets go. Tune by ear.
 inline StageSettings baseStage(Stage s) {
     StageSettings st;
     switch (s) {
@@ -183,7 +185,6 @@ inline StageSettings baseStage(Stage s) {
             st.brightness = 0.65f; st.chordComplexity = 0.65f;
             break;
         case Stage::Welken:
-            st.on = false;
             st.lengthBars = 8;  st.density = 0.3f;  st.velocity = 0.6f;  st.octaveShift = 0;
             st.swing = 0.05f;   st.mutationRate = 0.03f; st.attackMs = 80.0f;  st.releaseMs = 900.0f;
             st.brightness = 0.35f; st.chordComplexity = 0.6f;
@@ -230,11 +231,29 @@ inline void sanitise(Seed& s) {
         v.level = clampf(v.level, 0.0f, 1.0f);
         v.density = clampf(v.density, 0.0f, 1.0f);
         v.feel = clampf(v.feel, 0.0f, 1.0f);
+        v.gate = clampf(v.gate, 0.0f, 1.0f);
         v.octave = std::clamp(v.octave, -2, 2);
     }
     s.kick.level = clampf(s.kick.level, 0.0f, 1.0f);
     s.kick.tune = clampf(s.kick.tune, -12.0f, 12.0f);
     s.kick.decay = clampf(s.kick.decay, 0.0f, 1.0f);
+    std::vector<Line> lines;
+    for (auto& l : s.lines) {
+        if (!canHaveLine(l.part) || l.notes.empty()) continue;
+        l.bars = std::clamp(l.bars, 1, 32);
+        if (l.notes.size() > 1024) l.notes.resize(1024);
+        for (auto& n : l.notes) {
+            n.bar = std::clamp(n.bar, 0, l.bars - 1);
+            n.pitch = std::clamp(n.pitch, 0, 127);
+            n.at = std::isfinite(n.at) ? std::clamp(n.at, 0.0, 3.99) : 0.0;
+            n.length = std::isfinite(n.length) ? std::clamp(n.length, 0.05, 16.0) : 0.25;
+            n.velocity = clampf(n.velocity, 0.01f, 1.0f);
+        }
+        std::stable_sort(l.notes.begin(), l.notes.end(), [](const LineNote& x, const LineNote& y) { return x.bar * 4.0 + x.at < y.bar * 4.0 + y.at; });
+        lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const Line& x) { return x.part == l.part; }), lines.end());
+        lines.push_back(std::move(l));
+    }
+    s.lines = std::move(lines);
     std::vector<HandPart> hand;
     for (auto& h : s.hand) {
         if (h.bar < 0 || h.bar >= kMaxBars || laneOf(h.part) < 0) continue;
@@ -369,12 +388,29 @@ inline json::Value toJson(const Seed& s) {
         j["level"] = double(v.level);
         j["density"] = double(v.density);
         j["feel"] = double(v.feel);
+        j["gate"] = double(v.gate);
         j["octave"] = v.octave;
         j["dice"] = hex(v.dice);
         j["sound"] = v.sound;
         vs.push(std::move(j));
     }
     o["voices"] = std::move(vs);
+    auto on = json::Value::array();
+    for (bool b : s.parts) on.push(b);
+    o["parts"] = std::move(on);
+    if (!s.lines.empty()) {
+        auto lines = json::Value::array();
+        for (const auto& l : s.lines) {
+            auto j = json::Value::object();
+            j["part"] = int(l.part);
+            j["bars"] = l.bars;
+            auto notes = json::Value::array();  // flat: bar, start, length, pitch, velocity
+            for (const auto& n : l.notes) { notes.push(n.bar); notes.push(n.at); notes.push(n.length); notes.push(n.pitch); notes.push(double(n.velocity)); }
+            j["notes"] = std::move(notes);
+            lines.push(std::move(j));
+        }
+        o["lines"] = std::move(lines);
+    }
     auto kick = json::Value::object();
     kick["on"] = s.kick.on;
     kick["sample"] = s.kick.sample;
@@ -502,6 +538,7 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
                 readF(j, "level", v.level);
                 readF(j, "density", v.density);
                 readF(j, "feel", v.feel);
+                readF(j, "gate", v.gate);
                 readI(j, "octave", v.octave);
                 readS(j, "dice", dice);
                 v.dice = std::strtoull(dice.c_str(), nullptr, 16);
@@ -514,6 +551,26 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
         readF(*k, "tune", s.kick.tune);
         readF(*k, "decay", s.kick.decay);
     }
+    if (auto* arr = o.find("parts"); arr && arr->isArray()) {
+        size_t i = 0;
+        for (const auto& b : arr->items()) if (i < s.parts.size()) s.parts[i++] = b.asBool(true);
+    }
+    if (auto* arr = o.find("lines"); arr && arr->isArray())
+        for (const auto& j : arr->items()) {
+            if (!j.isObject()) continue;
+            Line l;
+            int part = -1;
+            readI(j, "part", part);
+            readI(j, "bars", l.bars);
+            if (part < 0 || part >= kNumParts) continue;
+            l.part = Part(part);
+            if (auto* notes = j.find("notes"); notes && notes->isArray()) {
+                std::vector<double> x;
+                for (const auto& n : notes->items()) x.push_back(std::clamp(n.asNumber(0.0), -1000.0, 1000.0));
+                for (size_t i = 0; i + 4 < x.size(); i += 5) l.notes.push_back({int(x[i]), x[i + 1], x[i + 2], int(x[i + 3]), float(x[i + 4])});
+            }
+            s.lines.push_back(std::move(l));
+        }
     if (auto* arr = o.find("handNotes"); arr && arr->isArray())
         for (const auto& j : arr->items()) {
             if (!j.isObject()) continue;

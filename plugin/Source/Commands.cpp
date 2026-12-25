@@ -392,6 +392,14 @@ juce::var KeimlingProcessor::harmonyVar() const {
         x.add(st.bars);
         path.add(juce::var(x));
     }
+    juce::Array<juce::var> parts, lines;
+    for (bool b : s.parts) parts.add(b);
+    for (const auto& l : s.lines) lines.add(laneOf(size_t(l.part)));
+    o->setProperty("parts", parts);                  // do bass, pad and arpeggio play?
+    o->setProperty("lines", lines);                  // lanes with a composed line
+    // Phases the clip in the track does not reach yet.
+    o->setProperty("clipShort", clip_.beats > 0.0 && s.autoAdvance && onFitClip && clip_.beats < double(phasePath(s).bars()) * 4.0 - 0.01 && clip_.beats < 1023.0 ? int(clip_.beats / 4.0 + 0.01) : 0);
+    o->setProperty("canJoin", bool(onJoin));
     o->setProperty("path", path);                    // the phases as they follow each other
     o->setProperty("wild", s.phaseShuffle);
     for (const auto& vo : s.voices) {
@@ -400,6 +408,7 @@ juce::var KeimlingProcessor::harmonyVar() const {
         x->setProperty("level", r4(vo.level));
         x->setProperty("density", r4(vo.density));
         x->setProperty("feel", r4(vo.feel));
+        x->setProperty("gate", r4(vo.gate));
         x->setProperty("octave", vo.octave);
         x->setProperty("sound", u8(vo.sound));
         voices.add(juce::var(x));
@@ -809,6 +818,15 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
     for (size_t m = 0; m < size_t(numMacros); ++m)
         if (const float v = pMacro[m]->load(); v > 0.01f)
             sc.macros << (sc.macros.isEmpty() ? "" : ", ") << macroNames_[m] << " " << juce::roundToInt(v * 100.0f) << " %";
+    static const char* const names[] = {"harmony voice", "melody", "second arpeggio"};
+    for (size_t i = 0; i < size_t(keimling::kNumVoices); ++i) {
+        const size_t s = size_t(kExtra) + i;
+        if (!ls->extra[i].on || !ls->hasSound[s] || !laneAudible(kLayers + int(i))) continue;
+        Genome g = ls->grown[s].on ? grownSound(ls->grown[s], seed.genes)
+                 : ls->onBranch[s].branch >= 0 ? patchAt(seed.genes, seed.locks, branches, ls->onBranch[s].branch, ls->onBranch[s].growth) : ls->sound[s];
+        sc.more.push_back({int(s), g, ls->extra[i].level * branchGain_[s].load(), names[i]});
+    }
+    sc.kick = ls->kick.on && laneAudible(6);
     // An early stage may leave a layer out; then the last one shows them all.
     auto complete = [](const keimling::PlaySnapshot& p) {
         std::array<bool, 3> has{};
@@ -816,7 +834,7 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
         return has[0] && has[1] && has[2];
     };
     const auto& snap = complete(ls->stage[stage]) ? ls->stage[stage] : ls->stage[size_t(keimling::Stage::Bluehen)];
-    for (const auto& n : snap.notes) if (int(n.part) < kLayers) sc.notes.push_back(n);  // the AI listens to these three
+    for (const auto& n : snap.notes) if (n.part != keimling::Part::Kick) sc.notes.push_back(n);
     sc.loopBeats = snap.loopLengthBeats;
     sc.bpm = double(hostPlaying_.load() ? songBpm_.load() : pTempo->load());
     sc.reverb = pReverb->load();
@@ -841,6 +859,102 @@ bool KeimlingProcessor::askEar(const std::array<bool, 3>& layers) {
     ai_.start(std::move(q));
     ++harmonyVersion_;
     return true;
+}
+
+int KeimlingProcessor::lanesInUse() const {
+    const auto s = activeSeed();
+    int bits = s.kick.on ? 1 << 6 : 0;
+    for (size_t i = 0; i < 3; ++i) bits |= (s.parts[i] ? 1 << i : 0) | (s.voices[i].on ? 8 << i : 0);
+    return bits;
+}
+
+bool KeimlingProcessor::askParts(std::vector<int> lanes) {
+    const auto set = ai::loadSettings();
+    if (!set.on || !ai::key::present()) return false;
+    if (asked_.open && asked_.slot == soundSlot_ && !asked_.parts.empty())  // two tracks added in a row are one question
+        lanes.insert(lanes.end(), asked_.parts.begin(), asked_.parts.end());
+    const auto s = activeSeed();
+    const int bits = lanesInUse();
+    std::sort(lanes.begin(), lanes.end());
+    lanes.erase(std::unique(lanes.begin(), lanes.end()), lanes.end());
+    lanes.erase(std::remove_if(lanes.begin(), lanes.end(), [&](int l) { return l < 0 || l >= kLanes || !(bits >> l & 1) || !keimling::canHaveLine(keimling::partOfLane(l)); }), lanes.end());
+    if (lanes.empty()) return false;
+    ai::Request q;
+    q.model = set.model;
+    q.dice = dice();
+    q.seed = s;
+    q.parts.lanes = lanes;
+    const auto& prog = keimling::progressions()[size_t(s.progression)];
+    q.parts.style = *prog.group ? juce::String::fromUTF8(prog.group) : u8(s.strain == "Basis" ? std::string("electronic") : s.strain);
+    if (onAround) q.parts.around = onAround();
+    asked_ = {true, false, false, false, false, {}, soundSlot_, editCount_.load()};
+    asked_.parts = lanes;
+    ai_.start(std::move(q));
+    ++harmonyVersion_;
+    return true;
+}
+
+// Harmony, melody and second arpeggio, and every part that already has a composed line.
+bool KeimlingProcessor::adaptParts() {
+    std::vector<int> lanes{3, 4, 5};
+    for (const auto& l : activeSeed().lines) lanes.push_back(keimling::laneOf(l.part));
+    return askParts(lanes);
+}
+
+void KeimlingProcessor::joinSong(const HSeed& song, bool fresh, int taken) {
+    const auto r = dice();
+    editHarmony({}, [&](HSeed& s) {
+        s.genome = song.genome;
+        s.randomSeed = song.randomSeed;
+        s.progression = song.progression;
+        s.fixedChords = song.fixedChords;
+        s.composed = song.composed;
+        s.stableChords = song.stableChords;
+        s.phrased = song.phrased;
+        s.turns = song.turns;
+        s.turnAmount = song.turnAmount;
+        s.turnSeed = song.turnSeed;
+        s.quantize = song.quantize;
+        s.loopBars = song.loopBars;
+        s.hand.clear();  // was written over other chords
+        for (size_t i = 0; i < s.stages.size(); ++i) {
+            const int lanes = s.stages[i].lanes;
+            s.stages[i] = song.stages[i];
+            s.stages[i].lanes = fresh ? keimling::kAllLanes : lanes;
+        }
+        s.currentStage = song.currentStage;
+        s.autoAdvance = song.autoAdvance;
+        s.loopStages = song.loopStages;
+        s.phaseShuffle = song.phaseShuffle;
+        s.phaseSeed = song.phaseSeed;
+        if (!fresh) return;
+        // Two parts the song does not have yet. When it has them all: another melody, an octave up.
+        s.parts = {false, false, false};
+        s.lines.clear();
+        int want = 2;
+        for (int lane : {0, 1, 2, 4, 3, 5}) {
+            if (want == 0 || (taken >> lane & 1)) continue;
+            --want;
+            if (lane < 3) s.parts[size_t(lane)] = true;
+            else s.voices[size_t(lane - 3)].on = true;
+        }
+        const bool all = want == 2;
+        if (all) { s.voices[1].on = true; s.voices[1].octave = 1; s.voices[1].density = 0.35f; }
+        static const char* const sounds[3][4] = {{"Streicher", "Chor-Pad", "Glas-Pad", "Warmes Pad"},
+                                                 {"Trance-Zupfer", "Weicher Lead", "Pluck", "Rechteck-Lead"},
+                                                 {"Glitzer-Arp", "Arp-Pluck", "Tropen-Zupfer", "Spieluhr"}};
+        for (size_t i = 0; i < 3; ++i) {
+            auto& x = s.voices[i];
+            if (!x.on) continue;
+            x.dice = r + i + 1;
+            for (size_t k = 0; k < 4; ++k) {
+                x.sound = sounds[i][(k + size_t(r >> 8)) % 4];
+                if (x.sound != song.voices[i].sound) break;
+            }
+        }
+    });
+    settle(soundSlot_);  // the chords of the song, nobody has to answer for them
+    if (fresh) hHistory_[size_t(soundSlot_)] = {};
 }
 
 bool KeimlingProcessor::askAi(bool everything, bool turnsOnly) {
@@ -876,6 +990,15 @@ void KeimlingProcessor::takeAi() {
     asked_.open = false;
     if (asked_.slot != soundSlot_ || asked_.edit != editCount_) {
         tell(u8("Du hast inzwischen etwas geändert, der KI-Vorschlag wurde verworfen."));
+        return;
+    }
+    if (!asked_.parts.empty()) {
+        if (r.ok) {
+            editHarmony({}, [&](HSeed& s) {
+                for (auto& l : r.lines) s.lines.push_back(std::move(l));  // sanitise() keeps the last one of a part
+            });
+            tell(r.note);
+        } else tell(r.note + " " + u8("Es bleibt bei der Linie von Keimling."));
         return;
     }
     if (asked_.node) {  // only shown, the user chooses
@@ -926,7 +1049,8 @@ void KeimlingProcessor::takeAi() {
     }
     if (asked_.turns) {  // our own changes play already
         if (r.ok) editHarmony({}, [&](HSeed& s) { s.composed = r.seed.composed; });
-        tell(r.ok ? r.note : r.note + " " + u8("Es bleibt bei den Akkordwechseln von Keimling."));
+        const bool more = r.ok && adaptParts();
+        tell(more ? r.note + ". " + u8("Die weiteren Spuren passen sich noch an.") : r.ok ? r.note : r.note + " " + u8("Es bleibt bei den Akkordwechseln von Keimling."));
         return;
     }
     if (!r.ok) {
@@ -944,7 +1068,8 @@ void KeimlingProcessor::takeAi() {
         s.stages = r.seed.stages;
         s.layerSounds = keepSnippets(s.layerSounds, r.seed.layerSounds);
     });
-    tell(r.note);
+    // The other tracks find their place in the new chords; until the answer comes they follow by rule.
+    tell(adaptParts() ? r.note + ". " + u8("Die weiteren Spuren passen sich noch an.") : r.note);
 }
 
 juce::var KeimlingProcessor::aiVar() const {
@@ -952,6 +1077,9 @@ juce::var KeimlingProcessor::aiVar() const {
     o->setProperty("busy", asked_.open);
     o->setProperty("listen", asked_.open && asked_.listen);
     o->setProperty("node", asked_.open && asked_.node);
+    juce::Array<juce::var> parts;
+    if (asked_.open) for (int l : asked_.parts) parts.add(l);
+    o->setProperty("parts", parts);                 // lanes that wait for a line
     o->setProperty("ideas", nodeIdeas_);            // for the bar in the note window
     o->setProperty("ideasId", nodeIdeasId_);
     o->setProperty("report", aiReport_);
@@ -1185,6 +1313,25 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         setActiveSlot(int(a["i"]));
         return harmonyVar();
     }
+    if (name == "h.goto") {  // to the first place of a phase (s) or to a step of the path (step)
+        const auto path = phasePath(activeSeed());
+        double beat = 0.0;
+        for (size_t i = 0; i < path.steps.size(); ++i) {
+            if (a.hasProperty("step") ? int(i) == int(a["step"]) : path.steps[i].stage == stage) {
+                if (trackMode() && onLocate && hostPlaying_.load()) onLocate(beat);
+                else if (hostPlaying_.load()) return false;  // the DAW has its own transport
+                else seekTo_.store(beat);
+                return true;
+            }
+            beat += std::max(1, path.steps[i].bars) * 4.0;
+        }
+        return false;
+    }
+    if (name == "h.fitClip") {
+        if (onFitClip) onFitClip();
+        return bool(onFitClip);
+    }
+    if (name == "h.join") return onJoin && onJoin() && (adaptParts() || true);
     if (name == "h.stage")  // stay in this phase
         return edit("stage", [&](HSeed& s) { s.currentStage = Stage(juce::jlimit(0, kNumStages - 1, int(a["i"]))); s.autoAdvance = false; });
     if (name == "h.set") {

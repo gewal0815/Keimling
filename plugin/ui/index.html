@@ -22,6 +22,7 @@ button.pri:hover{background:#ff9173}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
 .seg button{border:0;border-radius:0;background:var(--bg3);min-height:30px}
 .seg button+button{border-left:1px solid var(--line)}
+#gtabs{flex:1 1 0;flex-wrap:wrap;min-width:0;border:0;gap:4px;border-radius:0}#gtabs button{border:1px solid var(--line);border-radius:7px}#gtabs i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}#short:not([hidden]){display:flex;color:#ffd9a0}#short[hidden]{display:none}
 .seg button.on{background:var(--moss);color:#0b1610;font-weight:600}
 header{display:flex;gap:8px;align-items:center;padding:8px 14px;background:var(--bg2);border-bottom:1px solid var(--line)}
 header button,header .seg{flex:none}
@@ -184,10 +185,11 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <section class="card">
 <div class="row"><span class="seg" id="stages"></span><span class="sp"></span><button id="wild" title="Würfelt, in welcher Reihenfolge die Phasen spielen. Jeder Klick ist ein neuer Wurf">Phasen würfeln</button><button id="tame" title="Wieder der Reihe nach">Der Reihe nach</button><label class="ck" title="Die Phasen folgen der Songposition: jeder Takt im Song hat immer dieselbe Phase."><input type="checkbox" id="auto"> Phasen wechseln automatisch</label></div>
 <div id="path" title="So folgen die Phasen aufeinander"></div>
+<div class="row note" id="short" hidden><span id="shortt"></span><button id="fitclip" class="pri" style="min-height:26px;font-size:13px">Clip verlängern</button></div>
 <div class="scr" id="stset"></div>
 </section>
 <section class="card">
-<div class="row"><span class="seg" id="gtabs"></span><span class="sp"></span><button id="rnd" class="opt" title="Würfelt alle Harmonie-Gene, die Tonart bleibt">Gene würfeln</button></div>
+<div class="row"><span class="seg" id="gtabs"></span><span class="sp"></span><button id="join" hidden title="Übernimmt Tonart, Akkorde und Phasen der anderen Spuren im Arrangement">Akkorde vom Stück</button><button id="rnd" class="opt" title="Würfelt alle Harmonie-Gene, die Tonart bleibt">Gene würfeln</button></div>
 <div class="scr" id="gset" style="flex:1"></div>
 </section>
 </div>
@@ -227,7 +229,7 @@ textarea{width:100%;height:110px;padding:8px;font:12px var(--mono);user-select:t
 <div class="note" id="lfolder" style="user-select:text"></div>
 </div></div>
 <div class="dlg" id="node" role="dialog" aria-label="Node-Fenster"><div class="box">
-<div class="row"><h2 id="nt"></h2><span class="sp"></span><button class="ic" id="nundo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button><button class="ic" id="nredo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button><button id="nplay" title="Spielt einmal den Takt davor, diesen und den danach (Leertaste)"></button><button id="ntake" class="pri">Übernehmen</button><button id="nclose">Schließen</button></div>
+<div class="row"><button class="ic" id="nprev" title="Takt davor" aria-label="Takt davor">◀</button><h2 id="nt"></h2><button class="ic" id="nnext" title="Takt danach" aria-label="Takt danach">▶</button><span class="sp"></span><button class="ic" id="nundo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button><button class="ic" id="nredo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button><button id="nplay" title="Spielt einmal den Takt davor, diesen und den danach (Leertaste)"></button><button id="ntake" class="pri">Übernehmen</button><button id="nclose">Schließen</button></div>
 <div class="ngrid"><div class="nleft"><div id="nch"></div><canvas id="nroll"></canvas><div class="note" id="ninfo"></div></div><div class="scr" id="nside"></div></div>
 </div></div>
 <div class="dlg" id="js" role="dialog" aria-label="Klang als Text"><div class="box" style="height:auto">
@@ -310,7 +312,7 @@ badges().forEach(q=>{x.globalAlpha=heard(q.i)?1:.35;x.fillStyle=NC[q.i];x.stroke
 /* Bass, Pad und Arpeggio als Punkte: auf ihrem Ast, sonst rund um den Samen */
 const NC=['#ffb35c','#7ccf8a','#7fb8ff','#e9a6ff','#ff8fa3','#7fe0d2','#f4e9c8'],LN=['Bass','Pad','Arpeggio','Harmonie','Melodie','Arpeggio 2','Kick'],LB=['B','P','A','H','M','A2','K'];let bdrag=-1;
 /* Spuren zählen 0 bis 6, die Noten nennen ihren MIDI-Kanal minus 1 */
-const laneOf=p=>p<0?-1:p<3?p:p>10?p-8:-1,laneOn=i=>i<3||!!H&&(i===6?H.kick.on:H.voices[i-3].on),lanes=()=>LN.map((_,i)=>i).filter(laneOn);
+const laneOf=p=>p<0?-1:p<3?p:p>10?p-8:-1,laneOn=i=>H?i<3?H.parts[i]:i===6?H.kick.on:H.voices[i-3].on:i<3,lanes=()=>LN.map((_,i)=>i).filter(laneOn);
 const layerOf=i=>i<3?H.layers[i]:H.voices[i-3].sound,setLocal=(i,n)=>{if(i<3)H.layers[i]=n;else H.voices[i-3].sound=n};
 const onAst=n=>{const m=/^ast:(\d):([\d.]+)$/.exec(n||'');return m?{b:m[1]-1,t:+m[2]}:null};
 const isGrown=n=>/^dna:/.test(n||'');
@@ -633,7 +635,7 @@ const inp=el('input',{type:'password',autocomplete:'off',spellcheck:false,placeh
 const save=()=>{const v=inp.value.trim();inp.value='';if(v)call('h.ki',{key:v}).then(r=>{if(!r||!r.saved){toast('Der Schlüssel konnte nicht gespeichert werden');return}build(r);toast('Schlüssel gespeichert, wird geprüft')})};
 inp.onkeydown=e=>{if(e.key==='Enter')save()};
 p.append(el('b',{textContent:'KI für Variationen und Klänge'}),
-el('div',{className:'note',textContent:'„Neue Variation“ und „Gene würfeln“ fragen ein Sprachmodell über OpenRouter. Keimling und Jev prüfen den Vorschlag, bevor er klingt. „KI hört zu“ schickt sechs Sekunden deines Klangs an Qwen, das ihn anhört. Sonst gehen nur Tonart, Akkorde und Einstellungen hinaus, keine Namen und keine Projektdaten.'}),
+el('div',{className:'note',textContent:'„Neue Variation“ und „Gene würfeln“ fragen ein Sprachmodell über OpenRouter. Keimling und Jev prüfen den Vorschlag, bevor er klingt. „KI hört zu“ schickt sechs Sekunden deines Klangs an Qwen, das ihn anhört. Sonst gehen Tonart, Akkorde, Einstellungen und, damit eine neue Spur zum Stück passt, die Noten der Spuren hinaus. Keine Namen und kein Ton.'}),
 el('div',{className:'row'},inp,el('button',{textContent:'Speichern',onclick:save})),
 el('label',{className:'fld'},el('input',{type:'checkbox',checked:k.on,onchange:e=>call('h.ki',{on:e.target.checked})}),' KI benutzen'),
 el('label',{className:'fld'},'Modell ',el('select',{onchange:e=>call('h.ki',{model:e.target.value})},...k.models.map(x=>el('option',{value:x.id,textContent:x.name,selected:x.id===k.model})))));
@@ -654,9 +656,16 @@ el('div',{className:'note',textContent:'Wer in dieser Phase spielt'}),
 el('div',{className:'row'},...lanes().map(l=>{const on=!!(st.lanes>>l&1);return el('button',{className:'chip'+(on?' on':''),style:`--cc:${NC[l]};min-height:28px;opacity:${on?1:.5}`,textContent:LN[l],ariaPressed:on,onclick:()=>hrun('h.stageSet',{s:i,k:'lanes',v:H.stages[i].lanes^1<<l}).then(build)})})));
 SET.forEach(([k,name,min,max,step,fmt,tip])=>slider(p,{name,min,max,step,fmt,tip,send:v=>tq('s'+k+i,'h.stageSet',{s:i,k,v},applyH)}).set(st[k]));
 p.append(el('div',{className:'row'},el('button',{textContent:H.autoAdvance?'Nur diese Phase spielen':'Phasen wieder wechseln',onclick:()=>(H.autoAdvance?hrun('h.stage',{i}):hrun('h.set',{k:'autoAdvance',v:true})).then(build)}),el('button',{textContent:'Grundwerte',title:'Setzt alle Regler dieser Phase zurück',onclick:()=>hrun('h.stageReset',{s:i}).then(build)})))};build()})}
-let pKey='';function drawPath(){const k=JSON.stringify(H.path);if(k!==pKey){pKey=k;$('path').replaceChildren(...H.path.map(([s,n],i)=>el('button',{style:`flex-grow:${n};background:${STC[s]}`,title:`${STG[s]}, ${n} ${n===1?'Takt':'Takte'}`,textContent:STG[s],onclick:()=>{ES=s;if(!H.autoAdvance)hrun('h.stage',{i:s});else{uiH();needChords()}}})))}
+let pKey='';function drawPath(){const k=JSON.stringify(H.path);if(k!==pKey){pKey=k;$('path').replaceChildren(...H.path.map(([s,n],i)=>el('button',{style:`flex-grow:${n};background:${STC[s]}`,title:`${STG[s]}, ${n} ${n===1?'Takt':'Takte'}. Klick springt dorthin`,textContent:STG[s],onclick:()=>goStage(s,i)})))}
 $('path').classList.toggle('idle',!H.autoAdvance);[...$('path').children].forEach((b,i)=>b.classList.toggle('on',P.r&&H.autoAdvance&&i===P.st))}
-$('stages').onclick=e=>{const b=e.target.closest('[data-i]');if(!b)return;ES=+b.dataset.i;if(H&&!H.autoAdvance)hrun('h.stage',{i:ES});else{uiH();needChords()}};
+/* Klick auf eine Phase: einschalten, wenn sie aus ist, zeigen und beim Spielen hinspringen */
+let jumpTo=-1,jumpT=0;const jump=a=>call('h.goto',a);
+async function goStage(i,step){const was=!H.stages[i].on;if(was){await hrun('h.stageSet',{s:i,k:'on',v:true});toast(STG[i]+' spielt jetzt mit. Rechtsklick auf die Phase schaltet sie wieder aus.',4000)}
+ES=i;if(!H.autoAdvance){hrun('h.stage',{i});return}uiH();
+if(P.r){const ok=await jump(step==null||was?{s:i}:{step});if(ok){jumpTo=i;jumpT=performance.now()}else toast(H.clipShort?'Der Clip ist für diese Phase zu kurz. „Clip verlängern“ steht unter den Phasen.':'Diese Stelle liegt außerhalb des Clips',4000)}needChords()}
+$('stages').onclick=e=>{const b=e.target.closest('[data-i]');if(b)goStage(+b.dataset.i)};
+$('fitclip').onclick=()=>call('h.fitClip').then(r=>{call('h.state').then(applyH);toast(r?'Der Clip reicht jetzt für alle Phasen':'Kein Clip gefunden')});
+$('join').onclick=()=>call('h.join').then(r=>{call('h.state').then(applyH);toast(r?'Akkorde, Tonart und Phasen kommen jetzt vom Stück':'In den anderen Spuren stehen noch keine Noten, an die er sich anlehnen kann',4000)});
 $('auto').onchange=e=>e.target.checked?setH('autoAdvance',true):hrun('h.stage',{i:ES});
 const shown=()=>H&&H.autoAdvance&&P.r?P.s:ES;
 
@@ -675,13 +684,15 @@ const stS=SET.map(([k,name,min,max,step,fmt,tip])=>slider($('stset'),{name,min,m
 const CH={5:['1 Akkord pro Takt','2 Akkorde pro Takt'],7:['Gehalten','Viertel','Grundton und Quinte'],10:['Achtel','Sechzehntel','Triolen'],11:['Auf','Ab','Auf und ab','Zufall'],16:['Offbeat','Viertel','Achtel','Gehalten','Halbe','Charleston','3-3-2'],18:['Offbeat','Oktaven','Schlicht','Walking','3-3-2'],19:['Tief','Eine Oktave','Zwei Oktaven'],21:['5 aus 8','Jeder Schritt','3-3-2'],22:['Endet auf IV','Frei','Endet auf V'],23:['Tiefer','Normal','Höher']};
 const chV=(g,i)=>g===5?(i?.85:.35):(i+.5)/CH[g].length;
 const chI=(g,v)=>g===5?+(v>.7):Math.min(CH[g].length-1,Math.floor(v*CH[g].length));
-const GTAB=[['Harmonie',[2,3,4,5,6,22,15]],['Bass',[18,7,23],0],['Pad',[16,17,8],1],['Arpeggio',[9,10,21,11,19,20],2],['Ausdruck',[12,13,14]],['DNA',[]]];
+/* Ein Reiter je Spur, dazu Akkorde, Ausdruck und DNA */
+const GGEN={akk:[2,3,4,5,6,22,15],0:[18,7,23],1:[16,17,8],2:[9,10,21,11,19,20],aus:[12,13,14],dna:[]};
 const GTIP={3:'Mehr Spannung: öfter Dominante und VII',6:'Wie oft sich Phrasen wiederholen',7:'Wirkt beim Bass-Stil „Schlicht“',14:'Baut den Loop zur Mitte hin auf',15:'Wie weit eine Hand für die Akkorde greifen muss',17:'Akkordtöne nacheinander, links von unten, rechts von oben'};
-let gt=0,gCtl=[];
+let gt='akk',gCtl=[],gKey='';
 const strum=v=>Math.abs(v-.5)<.04?'Zusammen':(v<.5?'von unten ':'von oben ')+pct(Math.abs(v-.5)*2);
 const sendG=(i,v)=>tq('g'+i,'h.gene',{i,v},applyH),endG=()=>call('gestureEnd');
-$('gtabs').append(...GTAB.map(([n],i)=>{const b=el('button',{textContent:n});b.dataset.i=i;return b}));
-$('gtabs').onclick=e=>{const b=e.target.closest('[data-i]');if(b){gt=+b.dataset.i;buildG()}};
+const openTab=k=>{gt=String(k);if(mode!=='akk')setMode('akk');buildG()};
+$('gtabs').onclick=e=>{const b=e.target.closest('[data-i]');if(b){gt=b.dataset.i;buildG()}};
+$('gtabs').oncontextmenu=e=>{const b=e.target.closest('[data-i]');if(b&&/^\d$/.test(b.dataset.i)){e.preventDefault();trackPop(+b.dataset.i,b)}};
 const LID=['lvlBass','lvlPad','lvlArp'];
 /* Woher eine Ebene ihren Klang nimmt: Samen, ein Ast der Pflanze oder ein fertiger Klang */
 function layerSel(i){const s=el('select',{ariaLabel:'Klang für '+LN[i]},el('option',{value:'',textContent:'Samen'}),el('option',{value:'dna',textContent:'Neu aus DNA'}),el('optgroup',{label:'Äste'},...[...Array(7)].map((_,b)=>el('option',{value:'a'+b,textContent:'Ast '+(b+1)}))));
@@ -699,24 +710,38 @@ msCtl.push(()=>{m.classList.toggle('on',isM(i));s.classList.toggle('on',isS(i));
 function only(i){const was=heard(i)&&LP.every((_,k)=>k===i||!heard(k));LP.forEach((_,k)=>{setP('solo'+LP[k],!was&&k===i);if(k===i||was)setP('mute'+LP[k],false)});uiMS()}
 LN.forEach((n,i)=>{const b=el('button',{className:'nm2',title:'Nur '+n+' hören, noch ein Klick: wieder alle',onclick:()=>only(i)},el('i',{style:'background:'+NC[i]}),n),w=el('span',{className:'pick',oncontextmenu:e=>{e.preventDefault();trackPop(i,w)}},b,msBtns(i));b.title+='. Rechtsklick: Klang und Einstellungen';
 msCtl.push(()=>{w.style.display=laneOn(i)?'':'none';w.classList.toggle('off',!heard(i));b.classList.toggle('on',isS(i))});$('picks').append(w)});
-$('picks').append(el('button',{textContent:'+ Spur',style:'min-height:26px;font-size:13px',title:'Harmonie, zweite Melodie, zweites Arpeggio oder Kick dazunehmen',onclick:e=>addPop(e.currentTarget)}));
-let lKey='';const uiMS=()=>{if(H){const k=lanes().join();if(k!==lKey){lKey=k;buildL()}msCtl.forEach(f=>f());uiL()}};
+$('picks').append(el('button',{textContent:'+ Spur',style:'min-height:26px;font-size:13px',title:'Bass, Pad, Arpeggio, Harmonie, Melodie, zweites Arpeggio oder Kick dazunehmen',onclick:e=>addPop(e.currentTarget)}));
+let lKey='';const uiMS=()=>{if(H){const k=lanes().join();if(k!==lKey){lKey=k;buildL()}if(gKey!==tabKey())buildG();msCtl.forEach(f=>f());uiL()}};
 /* Eine Spur einstellen */
 const vset=(i,k,v,quiet)=>tq('v'+i+k,'h.voice',{i:i-3,k,v},quiet?null:applyH),kset=(k,v)=>tq('k'+k,'h.kick',{k,v},applyH);
-const laneSw=(i,on)=>{if(!on){setP('solo'+LP[i],false);setP('mute'+LP[i],false)}return hrun(i===6?'h.kick':'h.voice',{i:i-3,k:'on',v:on})};
+const laneSw=(i,on)=>{if(!on){setP('solo'+LP[i],false);setP('mute'+LP[i],false)}return(i<3?hrun('h.part',{i,v:on}):hrun(i===6?'h.kick':'h.voice',{i:i-3,k:'on',v:on,ai:true})).then(r=>{if(on&&r){if(r.ai&&r.ai.busy&&(r.ai.parts||[]).includes(i))toast(LN[i]+' spielt schon. Die KI schreibt gerade eine Linie, die zum ganzen Stück passt.',4500);if(mode==='akk'){gt=String(i);buildG()}}return r})};
+/* Alles, was man an einer Spur einstellen kann. box: Reiter oder kleines Fenster, ctl: sammelt, was sich auffrischen muss */
+function laneSet(box,i,ctl){const sl=(name,min,max,step,fmt,get,send,tip,end)=>{const c=slider(box,{name,min,max,step,fmt,send,tip,end});ctl.push(()=>c.set(get()))},sg=v=>(v>0?'+':'')+v;
+const s=i===6?kickSel():layerSel(i);box.append(el('div',{className:'sl ch'},el('span',{textContent:'Klang'}),s));ctl.push(s.up);
+if(i<3)sl('Pegel',0,1,.01,pct,()=>H.p[LID[i]],v=>param(LID[i],v),'',v=>param(LID[i],v,true));
+else if(i===6){sl('Pegel',0,1,.01,pct,()=>H.kick.level,v=>kset('level',v));sl('Stimmung',-12,12,1,v=>sg(v)+' HT',()=>H.kick.tune,v=>kset('tune',v));sl('Ausklang',0,1,.01,pct,()=>H.kick.decay,v=>kset('decay',v))}
+else{const q=()=>H.voices[i-3];sl('Pegel',0,1,.01,pct,()=>q().level,v=>vset(i,'level',v));sl('Dichte',0,1,.01,pct,()=>q().density,v=>vset(i,'density',v),'Wie viel sie spielt');
+if(i!==5)sl('Notenlänge',0,1,.01,pct,()=>q().gate,v=>vset(i,'gate',v),'links kurz, in der Mitte wie geschrieben, rechts gebunden');
+sl(FEEL[i][0],0,1,.01,pct,()=>q().feel,v=>vset(i,'feel',v),FEEL[i][1]);sl('Oktave',-2,2,1,sg,()=>q().octave,v=>vset(i,'octave',v))}}
+/* Knöpfe zum Schreiben: Hand, KI, Würfel */
+function laneActs(i,ctl){const box=el('div',{className:'row',style:'gap:6px'}),line=()=>H.lines.includes(i),b=(t,tip,fn,c)=>{const x=el('button',{textContent:t,title:tip,className:c||'',onclick:fn});box.append(x);return x};
+b('Noten bearbeiten','Öffnet das Node-Fenster für diese Spur',()=>openLane(i),'pri');
+if(i===6)return box;
+if(i!==1){const ai=b('','',()=>{if(H.ai&&H.ai.busy){hrun('h.kiStop');return}hrun('h.adapt',{i}).then(r=>{if(!r)toast('Dafür braucht es den KI-Schlüssel. Er steht unter Mehr, KI.',4000)})});
+ctl.push(()=>{const w=H.ai&&H.ai.busy&&(H.ai.parts||[]).includes(i);ai.textContent=w?'KI schreibt … abbrechen':'KI: ans Stück anpassen';ai.title='Die KI kennt alle Akkorde und die Noten der anderen Spuren und schreibt diese Spur dazu. Jev vergleicht';ai.classList.toggle('busy',!!w)})}
+b('Neu würfeln',i<3?'Eine andere Spielweise, Akkorde und Klang bleiben':'Eine andere Linie über dieselben Akkorde',()=>i<3?hrun('h.partDice',{i}):hrun('h.voice',{i:i-3,k:'dice'}));
+if(i!==1){const a=b('Wieder automatisch','Verwirft die Linie der KI, Keimling spielt wieder selbst',()=>hrun('h.lineClear',{i}));ctl.push(()=>a.style.display=line()?'':'none')}
+return box}
+const openLane=i=>{closePop();const s=shown(),lp=lanePos(),q=lp>=0&&C?placeOf(lp):null,has=H.stages[s].lanes>>i&1,s2=has?s:SORD.find(x=>H.stages[x].on&&H.stages[x].lanes>>i&1);if(s2==null){toast(LN[i]+' ist in jeder Phase ausgeschaltet. Rechtsklick auf eine Phase schaltet sie ein.',4500);return}
+openNode(q&&has?q.s:s2,q&&has?q.bar:0,null,false,i)};
 const FEEL={3:['Bewegung','links lange Töne, rechts viel Bewegung'],4:['Sprünge','links ruhig, rechts weite Sprünge'],5:['Notenlänge','links kurz, rechts lang']};
 function kickSel(){const s=el('select',{ariaLabel:'Kick-Klang'});for(const g of['909','808'])s.append(el('optgroup',{label:g},...(info?info.kicks:[]).filter(k=>k.group===g).map(k=>el('option',{value:k.id,textContent:k.name}))));s.onchange=()=>kset('sample',s.value);s.up=()=>{s.value=H.kick.sample};return s}
 function trackPop(i,anchor){if(popFor===anchor){closePop();return}openPop(anchor,p=>{p.style.width='420px';
-const title=el('div',{className:'row'},el('span',{className:'bdg',textContent:LB[i],style:'background:'+NC[i]}),el('h3',{textContent:LN[i]}),el('span',{className:'sp'}));if(i>2)title.append(el('button',{textContent:'Spur entfernen',onclick:()=>{closePop();laneSw(i,false)}}));title.append(el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop}));p.append(title);
-const s=i===6?kickSel():layerSel(i);p.append(el('div',{className:'sl ch'},el('span',{textContent:'Klang'}),s));s.up();
-const sl=(name,min,max,step,fmt,v,send,tip,end)=>slider(p,{name,min,max,step,fmt,send,tip,end}).set(v);
-if(i<3){sl('Pegel',0,1,.01,pct,H.p[LID[i]],v=>param(LID[i],v),'',v=>param(LID[i],v,true));p.append(el('div',{className:'note',textContent:'Rhythmus und Spielweise stehen rechts im Reiter „'+LN[i]+'“.'}))}
-else if(i===6){const k=H.kick;sl('Pegel',0,1,.01,pct,k.level,v=>kset('level',v));sl('Stimmung',-12,12,1,v=>(v>0?'+':'')+v+' HT',k.tune,v=>kset('tune',v));sl('Ausklang',0,1,.01,pct,k.decay,v=>kset('decay',v));p.append(el('div',{className:'note',textContent:'Spielt auf jedem Viertel. In welchen Phasen, stellst du mit Rechtsklick auf die Phase ein.'}))}
-else{const q=H.voices[i-3];sl('Pegel',0,1,.01,pct,q.level,v=>vset(i,'level',v));sl('Dichte',0,1,.01,pct,q.density,v=>vset(i,'density',v),'Wie viel sie spielt');sl(FEEL[i][0],0,1,.01,pct,q.feel,v=>vset(i,'feel',v),FEEL[i][1]);sl('Oktave',-2,2,1,v=>(v>0?'+':'')+v,q.octave,v=>vset(i,'octave',v));
-p.append(el('div',{className:'row'},el('button',{className:'pri',textContent:'Neu würfeln',title:'Eine andere Linie über dieselben Akkorde',onclick:()=>hrun('h.voice',{i:i-3,k:'dice'})}),el('span',{className:'note',textContent:'Bass, Pad und Arpeggio bleiben dabei gleich.'})))}})}
+const title=el('div',{className:'row'},el('span',{className:'bdg',textContent:LB[i],style:'background:'+NC[i]}),el('h3',{textContent:LN[i]}),el('span',{className:'sp'}));title.append(el('button',{textContent:'Spur entfernen',onclick:()=>{closePop();laneSw(i,false)}}));title.append(el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop}));p.append(title);
+const ctl=[];laneSet(p,i,ctl);p.append(laneActs(i,ctl));if(i<3)p.append(el('button',{textContent:'Rhythmus und Spielweise',onclick:()=>{closePop();openTab(i)}}));if(i===6)p.append(el('div',{className:'note',textContent:'Spielt auf jedem Viertel. In welchen Phasen, stellst du mit Rechtsklick auf die Phase ein.'}));ctl.forEach(f=>f());trackPop.up=()=>{if(popFor===anchor)ctl.forEach(f=>f())}})}
 function addPop(anchor){if(popFor===anchor){closePop();return}openPop(anchor,p=>{p.style.width='430px';const build=()=>{p.replaceChildren(el('div',{className:'row'},el('h3',{textContent:'Spuren'}),el('span',{className:'sp'}),el('button',{className:'ic',textContent:'×',title:'Schließen',onclick:closePop})),
-...[[3,'liegende Gegenstimme zu den Akkorden'],[4,'gespieltes Motiv, nicht arpeggiert'],[5,'Arpeggio in den Lücken des ersten'],[6,'4/4 mit 808- und 909-Klängen']].map(([i,t])=>el('div',{className:'row',style:'flex-wrap:nowrap'},el('span',{className:'bdg',textContent:LB[i],style:'flex:none;background:'+NC[i]}),el('div',{style:'flex:1'},el('b',{textContent:LN[i]}),el('div',{className:'note',textContent:t})),...(laneOn(i)?[el('button',{textContent:'Einstellen',onclick:()=>{closePop();trackPop(i,anchor)}}),el('button',{textContent:'Entfernen',onclick:()=>laneSw(i,false).then(build)})]:[el('button',{className:'pri',textContent:'Hinzufügen',onclick:()=>laneSw(i,true).then(build)})]))))};build()})}
-function buildL(){const box=$('layers');lCtl=[];box.replaceChildren(el('div',{className:'ly h'},el('span'),el('span',{textContent:'Ebene'}),el('span'),el('span',{textContent:'Klang'}),el('span',{textContent:'Tiefe am Ast'}),el('button',{textContent:'+ Spur',style:'min-height:22px;font-size:12px;justify-self:end',title:'Harmonie, zweite Melodie, zweites Arpeggio oder Kick dazunehmen',onclick:e=>addPop(e.currentTarget)})));
+...[[0,'Grundtöne und Rhythmus unten'],[1,'die Akkorde selbst'],[2,'gebrochene Akkorde'],[3,'liegende Gegenstimme zu den Akkorden'],[4,'gespieltes Motiv, nicht arpeggiert'],[5,'Arpeggio in den Lücken des ersten'],[6,'4/4 mit 808- und 909-Klängen']].map(([i,t])=>el('div',{className:'row',style:'flex-wrap:nowrap'},el('span',{className:'bdg',textContent:LB[i],style:'flex:none;background:'+NC[i]}),el('div',{style:'flex:1'},el('b',{textContent:LN[i]}),el('div',{className:'note',textContent:t})),...(laneOn(i)?[el('button',{textContent:'Einstellen',onclick:()=>{closePop();openTab(i)}}),el('button',{textContent:'Entfernen',onclick:()=>laneSw(i,false).then(build)})]:[el('button',{className:'pri',textContent:'Hinzufügen',onclick:()=>laneSw(i,true).then(build)})]))))};build()})}
+function buildL(){const box=$('layers');lCtl=[];box.replaceChildren(el('div',{className:'ly h'},el('span'),el('span',{textContent:'Ebene'}),el('span'),el('span',{textContent:'Klang'}),el('span',{textContent:'Tiefe am Ast'}),el('button',{textContent:'+ Spur',style:'min-height:22px;font-size:12px;justify-self:end',title:'Bass, Pad, Arpeggio, Harmonie, Melodie, zweites Arpeggio oder Kick dazunehmen',onclick:e=>addPop(e.currentTarget)})));
 if(!H)return;lanes().forEach(i=>{const n=LN[i],row=el('div',{className:'ly',oncontextmenu:e=>{e.preventDefault();trackPop(i,row.firstElementChild)}}),s=i===6?kickSel():layerSel(i),t=el('input',{type:'range',min:.07,max:1,step:.01,ariaLabel:n+' Tiefe am Ast'}),l=el('input',{type:'range',min:0,max:1,step:.01,ariaLabel:n+' Pegel'});
 t.oninput=()=>{const o=onAst(layerOf(i));if(o&&snipOf(o.b)){setCross(o.b,+t.value,!t._d);t._d=1}else if(o){ex[o.b]=Math.max(ex[o.b],+t.value);setLayer(i,astName(o.b,+t.value))}};
 l.oninput=()=>i<3?param(LID[i],+l.value):i===6?kset('level',+l.value):vset(i,'level',+l.value);l.onchange=()=>{if(i<3)param(LID[i],+l.value,true)};const lvl=()=>i<3?H.p[LID[i]]:i===6?H.kick.level:H.voices[i-3].level;
@@ -727,15 +752,19 @@ const uiL=()=>{if(H)lCtl.forEach(f=>f())};
 $('var2').onclick=()=>$('var').click();
 $('grow').onclick=()=>hrun('h.grow').then(()=>toast('Bass, Pad und Arpeggio sind neu aus der DNA gewachsen'));
 $('scatter').onclick=()=>hrun('h.scatter').then(()=>toast('Bass, Pad und Arpeggio wachsen auf neuen Ästen'));
-function buildG(){const box=$('gset');box.replaceChildren();gCtl=[];[...$('gtabs').children].forEach((b,i)=>b.classList.toggle('on',i===gt));
-const[,genes,layer]=GTAB[gt];
-if(layer!=null){const s=layerSel(layer);box.append(el('div',{className:'sl ch'},el('span',{textContent:'Klang'}),s));gCtl.push(s.up);
-const l=slider(box,{name:'Pegel',min:0,max:1,fmt:pct,send:v=>param(LID[layer],v),end:v=>param(LID[layer],v,true)});gCtl.push(()=>l.set(H.p[LID[layer]]))}
+const tabKey=()=>lanes().join()+'/'+gt;
+function buildG(){const box=$('gset');box.replaceChildren();gCtl=[];const L=lanes();if(/^\d$/.test(gt)&&!L.includes(+gt))gt='akk';gKey=tabKey();
+const T=[['akk','Akkorde'],...L.map(i=>[String(i),LN[i],NC[i]]),['aus','Ausdruck'],['dna','DNA']];
+$('gtabs').replaceChildren(...T.map(([k,n,c])=>{const b=el('button',{title:c?'Diese Spur bearbeiten. Rechtsklick: kleines Fenster':'',className:k===gt?'on':''},...(c?[el('i',{style:'background:'+c})]:[]),n);b.dataset.i=k;return b}));
+const genes=GGEN[gt]||[],lane=/^\d$/.test(gt)?+gt:-1;
+if(lane>=0&&H){laneSet(box,lane,gCtl);const st=el('div',{className:'note'});box.append(laneActs(lane,gCtl),st);
+gCtl.push(()=>st.textContent=H.lines.includes(lane)?'Die KI hat diese Linie für das ganze Stück geschrieben. Sie wandert mit, wenn sich Akkorde ändern.':lane===6?'Spielt auf jedem Viertel. In welchen Phasen, stellst du mit Rechtsklick auf die Phase ein.':lane<3?'':'Folgt den Akkorden und lässt den anderen Spuren Platz.')}
 for(const g of genes){const name=info?info.genes[g]:'';
 if(CH[g]){const c=chooser(box,name,CH[g],i=>{sendG(g,chV(g,i));endG()},GTIP[g]);gCtl.push(()=>c.set(chI(g,H.genes[g])))}
 else{const c=slider(box,{name,min:0,max:1,def:.5,fmt:g===17?strum:pct,tip:GTIP[g],send:v=>sendG(g,v),end:endG});gCtl.push(()=>c.set(H.genes[g]))}}
-if(gt===5)box.append(el('div',{id:'hgene',className:'note',style:'min-height:20px'}),el('div',{style:'height:calc(100% - 24px);min-height:120px'},hgc));
-if(gt===5)hShow(-1);
+if(gt==='dna')box.append(el('div',{id:'hgene',className:'note',style:'min-height:20px'}),el('div',{style:'height:calc(100% - 24px);min-height:120px'},hgc));
+if(gt==='dna')hShow(-1);
+if(lane>=0&&H)box.append(el('div',{className:'row'},el('span',{className:'sp'}),el('button',{textContent:'Spur entfernen',onclick:()=>laneSw(lane,false)})));
 if(H)gCtl.forEach(f=>f())}
 
 /* ---------- Anzeige ---------- */
@@ -747,7 +776,7 @@ if(document.activeElement!==$('key'))$('key').value=H.key;$('scale').value=H.sca
 let own=$('prog').querySelector('[value="-1"]');if(H.written&&!own)$('prog').prepend(own=el('option',{value:-1,textContent:'Von der KI'}));else if(!H.written&&own)own.remove();$('prog').value=H.written?-1:H.prog;
 if(document.activeElement!==$('bars'))$('bars').value=H.loopBars;
 document.querySelectorAll('.send').forEach(b=>b.style.display=H.send?'':'none');$('lockall').textContent=H.fixed?'Alle lösen':'Alle festhalten';
-$('auto').checked=!!H.autoAdvance;$('tame').style.display=H.wild?'':'none';uiAsk();SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());uiMS();
+$('auto').checked=!!H.autoAdvance;$('join').hidden=!H.canJoin;$('short').hidden=!H.clipShort;if(H.clipShort)$('shortt').textContent=`Der Clip endet nach ${H.clipShort} von ${H.path.reduce((a,x)=>a+x[1],0)} Takten. Spätere Phasen kommen darin nicht vor.`;$('tame').style.display=H.wild?'':'none';uiAsk();SET.forEach(([k],i)=>stS[i].set(st[k]));gCtl.forEach(f=>f());if(trackPop.up)trackPop.up();uiMS();
 $('tl').style.display=H.track?'none':'';$('trk').textContent=H.track?(H.clip?'Mit der Spur verbunden':H.writes?'Neue Akkorde gehen in die Spur':'Spielt die Noten der Spur'):'';$('playb').title=H.track?'Vorhören, solange das Arrangement steht':'Spielt ohne DAW. In der DAW folgt Keimling dem Transport.';
 [...$('slots').children].forEach((b,i)=>{b.classList.toggle('on',i===H.slot);b.title=H.slots[i]});
 $('playb').classList.toggle('on',H.p.play>.5);$('playb').textContent=H.p.play>.5?'■ Stopp':H.track?'▶ Vorhören':'▶ Abspielen';
@@ -757,7 +786,7 @@ knobs.forEach((k,i)=>{if(kdrag!==k){const q=qs.get('p'+k.o.id);if(!q||!q.busy)k.
 uiPos()}
 $('slots').append(...[...Array(8)].map((_,i)=>{const b=el('button',{textContent:i+1,style:'padding:0 10px'});b.dataset.i=i;return b}));
 $('slots').onclick=e=>{const b=e.target.closest('[data-i]');if(b)hrun('h.slot',{i:+b.dataset.i}).then(both)};
-$('playb').onclick=()=>{const v=H&&H.p.play>.5?0:1;param('play',v,true);uiH()};
+$('playb').onclick=()=>{const v=H&&H.p.play>.5?0:1;if(v&&H.autoAdvance&&!P.r)jump({s:ES});param('play',v,true);uiH()};
 $('tempo').onchange=e=>param('tempo',Math.max(40,Math.min(240,+e.target.value||120)),true);
 $('keys').onclick=e=>{const b=e.target.closest('[data-v]');if(b){param('keys',+b.dataset.v,true);uiH()}};
 function onPos(p){if(!p)return;const s0=shown();P=p;uiPos();if(shown()!==s0)needChords()}
@@ -868,10 +897,15 @@ if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();editNotes([...selN]
 /* ---------- Node-Fenster: ein Takt zwischen seinen Nachbarn. Alles bleibt ein Entwurf, bis „Übernehmen“. ---------- */
 let NW=null,nStyle='EDM',nAuto=true;
 const STY=['EDM','Elektronisch','Trance','House','Future Bass','Techno','Schlicht'];
-async function openNode(s,bar,keys,ask){if(NW)return;NW={s,bar,steps:[],redo:[],V:null,N:[],lane:-1,scope:keys?'n':'c',tile:0,ideas:[],ai:null,aiId:H.ai?H.ai.ideasId:0,drag:null,list:[]};
-$('node').classList.add('open');$('nt').textContent=`Takt ${bar+1} · ${STG[s]}`;nodeUp=nodeAi;await nodeLoad();if(!NW)return;
+async function openNode(s,bar,keys,ask,lane=-1){if(NW)return;NW={s,bar,steps:[],redo:[],V:null,N:[],lane,scope:keys||lane>=0?'n':'c',tile:0,ideas:[],ai:null,aiId:H.ai?H.ai.ideasId:0,drag:null,list:[]};
+$('node').classList.add('open');nodeHead();nodeUp=nodeAi;await nodeLoad();if(!NW)return;
 if(keys){const f=placeOf(+keys[0].split('/')[2]/96);keys.map(k=>k.split('/').map(Number)).forEach(([p,h,t])=>{const q=placeOf(t/96);if(!q||q.bar!==bar||q.s!==s)return;const at=q.at-bar*C.bpb,n=NW.N.find(n=>n.l===laneOf(p)&&n.p===h&&Math.abs(n.at-at)<.012);if(n)n.sel=true});const ls=new Set(NW.N.filter(n=>n.sel).map(n=>n.l));if(ls.size===1)NW.lane=[...ls][0];nodeSide()}
 if(ask)nodeAsk()}
+function nodeHead(){const n=H.loopBars;$('nt').textContent=`Takt ${NW.bar+1} von ${n} · ${STG[NW.s]}`;$('nprev').disabled=$('nnext').disabled=n<2}
+/* Zum Nachbartakt: der Entwurf wird vorher übernommen */
+async function nodeGo(d){const w=NW;if(!w||w.moving)return;w.moving=true;call('h.nodeStop');if(w.steps.length){applyH(await call('h.nodeTake',{s:w.s,bar:w.bar,draft:w.steps}));toast('Takt '+(w.bar+1)+' übernommen')}if(NW!==w)return;
+if(w.wait)hrun('h.kiStop');Object.assign(w,{bar:(w.bar+d+H.loopBars)%H.loopBars,steps:[],redo:[],N:[],tile:0,ideas:[],ai:null,asked:null,wait:false,drag:null});nodeHead();await nodeLoad();w.moving=false}
+$('nprev').onclick=()=>nodeGo(-1);$('nnext').onclick=()=>nodeGo(1);
 function closeNode(){if(!NW)return;call('h.nodeStop');if(H.ai&&H.ai.busy&&H.ai.node)hrun('h.kiStop');NW=null;nodeUp=null;closePop();$('node').classList.remove('open')}
 async function nodeLoad(){const w=NW,n=w.want=(w.want||0)+1,v=await call('h.node',{s:w.s,bar:w.bar,draft:w.steps});if(NW!==w||n!==w.want||!v)return;const was=w.N.filter(n=>n.sel);w.V=v;w.N=[];
 const q=v.notes[1];for(let i=0;i<q.length;i+=5){const o={l:q[i],p:q[i+1],at:q[i+2]/96,len:q[i+3]/96,v:q[i+4]};o.sel=was.some(a=>a.l===o.l&&a.p===o.p&&Math.abs(a.at-o.at)<.012);w.N.push(o)}
@@ -1003,7 +1037,7 @@ if(i){const g=new Map();i.progs.forEach((p,k)=>{const o=el('option',{value:k,tex
 buildKb();connect();
 setTimeout(()=>{if(!S){const d=$('err');d.style.display='block';d.textContent+='Keine Verbindung zum Plugin.\n'}},5000);
 let lastT=performance.now();
-function frame(now){const dt=now-lastT;lastT=now;grow=Math.min(1,grow+dt/700);pulse=Math.max(0,pulse-dt/400);if(NW)drawNode();else if(mode==='akk'){drawRoll();if(gt===5)drawHG()}else{drawGarden();drawDNA()}requestAnimationFrame(frame)}
+function frame(now){const dt=now-lastT;lastT=now;grow=Math.min(1,grow+dt/700);pulse=Math.max(0,pulse-dt/400);if(NW)drawNode();else if(mode==='akk'){drawRoll();if(gt==='dna')drawHG()}else{drawGarden();drawDNA()}requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 }
 </script>

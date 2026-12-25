@@ -1,6 +1,7 @@
 #include "Ai.h"
 #include "AiEar.h"
 
+#include <set>
 #include <thread>
 
 namespace ai {
@@ -308,6 +309,11 @@ String requestBody (const Request& q, int direction)
         if (f.pos == 0 && f.bar < phrases * 4)
             held << " bar " << (f.bar + 1) << " " << spelled (String (pitchClassName ((detail::geneIndex (s.genome[gene::Key], 12) + scaleSteps (scaleOf (s))[size_t (f.degree)]) % 12))
                          + chordTypes()[size_t (f.typeIndex)].suffix, flat) << ",";
+    String more;
+    static const char* const added[] = { "a singing counter voice", "a lead melody", "a second arpeggio" };
+    for (size_t i = 0; i < s.voices.size(); ++i) if (s.voices[i].on) more << (more.isEmpty() ? "" : ", ") << added[i];
+    if (s.kick.on) more << (more.isEmpty() ? "" : ", ") << "a kick on every beat";
+    if (more.isNotEmpty()) user << "Also playing: " << more << ". They follow your chords, leave them room. ";
     if (held.isNotEmpty()) user << "These chords are fixed, write around them:" << held.dropLastCharacters (1) << ". ";
     if (s.turns > 0)
         user << "Write about " << turnCount (s, juce::jmin (s.loopBars, phrases * 4)) << " changes inside the bars in all"
@@ -501,6 +507,9 @@ String jevBody (const Seed& s)
     String parts;
     parts << "bass " << pick (bassStyles, gene::BassStyle) << ", pad " << pick (padRhythms, gene::PadRhythm) << ", arpeggio "
           << pick (arpRates, gene::ArpRate) << " " << pick (arpDirections, gene::ArpDirection) << " " << pick (arpPatterns, gene::ArpPattern);
+    static const char* const added[] = { ", counter voice in long notes", ", lead melody", ", second arpeggio in the gaps of the first" };
+    for (size_t i = 0; i < s.voices.size(); ++i) if (s.voices[i].on) parts << added[i];
+    if (s.kick.on) parts << ", kick on every beat";
     for (size_t i = 0; i < 3; ++i)
         if (s.layerSounds[i].size() && s.layerSounds[i].find (':') == std::string::npos)   // a name, not a place on the plant
             parts << (i == 0 ? "; sounds: bass " : i == 1 ? ", pad " : ", arpeggio ") << u8 (s.layerSounds[i]);
@@ -570,7 +579,7 @@ bool Job::take (Result& r)
 }
 void Job::run()
 {
-    auto r = checking_ ? checkKey() : req_.listen && req_.scene ? listen() : req_.bar.on ? composeBar() : compose();
+    auto r = checking_ ? checkKey() : req_.listen && req_.scene ? listen() : req_.bar.on ? composeBar() : ! req_.parts.lanes.empty() ? composeParts() : compose();
     req_.scene = nullptr;
     req_.key = {};
     if (threadShouldExit()) return;
@@ -658,6 +667,7 @@ String barBody (const Request& q, int direction)
          << ". This bar now: " << barText (b.now, flat) << ". Bar after: " << barText (b.after, flat) << ". ";
     if (notes)
     {
+        if (b.others.isNotEmpty()) user << "At the same time play: " << b.others << ". Leave them room and do not double them. ";
         user << "Marked notes of the " << b.part << ": ";
         for (const auto& n : b.notes) user << noteName (n.pitch, flat) << " (" << n.pitch << ") on beat " << String (n.at + 1.0, 2) << " for " << String (n.length, 2) << " beats; ";
     }
@@ -803,6 +813,216 @@ Result Job::composeBar()
     if (res.ideas.size() > 5) res.ideas.resize (5);
     res.ok = true;
     res.note = any ? u8 ("Vorschläge der KI, von Jev geprüft") : u8 ("Vorschläge der KI, nur mit festen Regeln geprüft");
+    return res;
+}
+
+// ---------------------------------------------------------------------------
+// Whole parts: a new track finds its place in the song, or finds it again after the
+// chords have changed. The model sees every chord and every note that already plays.
+// ---------------------------------------------------------------------------
+struct Voice { const char* key; const char* what; int lo, hi, most; };
+static const Voice& voiceOf (int lane)
+{
+    static const Voice v[] = {
+        { "bass", "bass line, one note at a time, mostly roots with some fifths, octaves and leading notes", 28, 52, 12 },
+        { "pad", "", 0, 0, 0 },
+        { "arpeggio", "arpeggio, one note at a time, chord tones in a clear repeating pattern", 57, 88, 16 },
+        { "harmony", "singing counter voice, long notes, moves by small steps against the bass, mostly thirds and sevenths of the chords", 55, 76, 6 },
+        { "melody", "lead melody with a short motif that comes back, breathes and answers itself, no arpeggio", 64, 88, 10 },
+        { "second_arpeggio", "second arpeggio that fills the gaps of the first one, chord tones, higher and lighter", 69, 98, 12 },
+    };
+    return v[juce::jlimit (0, 5, lane)];
+}
+static int lineBars (const Seed& s) { return juce::jlimit (1, 8, s.loopBars); }
+static PlaySnapshot fullest (const Seed& s) { return buildSnapshot (s, s.stage (Stage::Bluehen).on ? Stage::Bluehen : s.currentStage); }
+
+String notesText (std::vector<TextNote> notes, int bars, bool flat, int mostPerBar)
+{
+    std::stable_sort (notes.begin(), notes.end(), [] (const TextNote& a, const TextNote& b) { return a.at < b.at; });
+    String t;
+    for (int b = 0; b < bars; ++b)
+    {
+        String line;
+        int count = 0;
+        for (const auto& n : notes)
+            if (n.at >= b * 4 - 0.01 && n.at < b * 4 + 3.99 && count++ < mostPerBar)
+                line << (line.isEmpty() ? "" : ", ") << noteName (juce::jlimit (0, 127, n.pitch), flat) << " on " << String (n.at - b * 4 + 1.0, 2) << " for " << String (n.length, 2);
+        if (line.isNotEmpty()) t << (t.isEmpty() ? "" : " | ") << "bar " << b + 1 << ": " << line;
+    }
+    return t;
+}
+
+// Chords by bar, and what each part plays that is not in `without`.
+static String songText (const Request& q, const PlaySnapshot& snap, const std::vector<int>& without)
+{
+    const bool flat = flatKey (q.seed);
+    const int bars = lineBars (q.seed);
+    String t;
+    t << "Key: " << keyName (q.seed) << " " << scaleName (scaleOf (q.seed)) << ". Chords by bar: ";
+    int bar = -1;
+    for (const auto& c : snap.arrangement.chords)
+    {
+        if (c.bar >= 16) break;
+        const double at = c.startBeat - c.bar * 4;
+        t << (c.bar != bar ? (bar < 0 ? "" : " | ") : ", ") << spelled (u8 (c.chord.name()), flat);
+        if (at > 0.01) t << " on beat " << String (at + 1.0, 2);
+        bar = c.bar;
+    }
+    t << ".";
+    for (int lane = 0; lane < kNumLanes; ++lane)
+    {
+        if (std::find (without.begin(), without.end(), lane) != without.end()) continue;
+        std::vector<TextNote> n;
+        for (const auto& x : snap.notes) if (laneOf (x.part) == lane) n.push_back ({ x.pitch, x.startBeat, x.lengthBeats });
+        if (n.empty()) continue;
+        if (lane == 6) t << "\nkick: on every beat.";
+        else t << "\n" << voiceOf (lane).key << (lane == 1 ? " chords" : "") << ": " << notesText (std::move (n), lane == 1 ? juce::jmin (4, bars) : bars, flat, 16);
+    }
+    if (q.parts.around.isNotEmpty()) t << "\nOther tracks of the song:\n" << q.parts.around;
+    return t;
+}
+
+String partsBody (const Request& q, int direction)
+{
+    const auto& s = q.seed;
+    const int bars = lineBars (s);
+    // One bar is a list of notes, a note is [start, length, pitch], times in sixteenths.
+    const auto whole = obj ({ { "type", "integer" } });
+    const auto note = obj ({ { "type", "array" }, { "items", whole } });
+    const auto part = obj ({ { "type", "array" }, { "items", obj ({ { "type", "array" }, { "items", note } }) } });
+    juce::NamedValueSet top;
+    String wanted;
+    for (const int lane : q.parts.lanes)
+    {
+        const auto& v = voiceOf (lane);
+        top.set (v.key, part);
+        wanted << "\n" << v.key << ": " << v.what << ". MIDI pitches " << v.lo << " to " << v.hi << ", at most " << v.most << " notes in a bar.";
+    }
+    String sys = "You are a producer and composer of electronic music. A song already plays; you write new parts that belong to it. Answer with JSON only. "
+                 "Each part is a list of exactly the requested number of bars, each bar a list of notes, each note [start, length, pitch]: start 0 to 15 and length 1 to 32 in sixteenths, pitch as a MIDI number. "
+                 "Notes on a beat and long notes belong to the chord that sounds then, short notes between them may pass through the scale. "
+                 "Listen to what is there: play where the others leave room, answer their rhythm, avoid their register, never double another part note for note. "
+                 "Repeat a motif so that one remembers it, vary its ending, and let the last bar lead back into the first.";
+    String user;
+    user << "Style: " << (q.parts.style.isEmpty() ? String ("electronic") : q.parts.style) << ".\n" << songText (q, fullest (s), q.parts.lanes)
+         << "\n\nWrite " << bars << (bars == 1 ? " bar" : " bars") << " for:" << wanted << "\n";
+    static const char* const ways[] = { "Simple and memorable, with space.", "Lively, with syncopation and a clear high point." };
+    user << ways[direction % 2] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
+    juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", user } }) };
+    auto body = obj ({ { "model", q.model }, { "messages", messages }, { "max_tokens", 1500 + 1500 * (int) q.parts.lanes.size() },
+                       { "response_format", obj ({ { "type", "json_schema" },
+                           { "json_schema", obj ({ { "name", "parts" }, { "strict", true }, { "schema", object (top) } }) } }) },
+                       { "provider", obj ({ { "require_parameters", true }, { "sort", "latency" }, { "data_collection", "deny" } }) } });
+    for (const auto& m : models())
+        if (q.model == m.id && m.effort != nullptr) body.getDynamicObject()->setProperty ("reasoning", obj ({ { "effort", m.effort } }));
+    return juce::JSON::toString (body, true);
+}
+
+bool partLines (const var& v, const Request& q, std::vector<Line>& out, String& why)
+{
+    out.clear();
+    const int bars = lineBars (q.seed), key = detail::geneIndex (q.seed.genome[gene::Key], 12), up = (key + 6) % 12 - 6;
+    for (const int lane : q.parts.lanes)
+    {
+        const auto& voice = voiceOf (lane);
+        const auto* list = v[voice.key].getArray();
+        if (list == nullptr || list->size() < bars) { why = String ("too few bars for ") + voice.key; return false; }
+        Line line { partOfLane (lane), bars, {} };
+        int filled = 0;
+        for (int b = 0; b < bars; ++b)
+        {
+            const auto* notes = list->getReference (b).getArray();
+            if (notes == nullptr) { why = String ("bad bar for ") + voice.key; return false; }
+            int count = 0;
+            std::set<int> used;
+            for (const auto& n : *notes)
+            {
+                if (! n.isArray() || n.size() < 3 || count >= 2 * voice.most) continue;
+                const int at = (int) n[0], length = (int) n[1];
+                int p = (int) n[2];
+                if (at < 0 || at > 15 || length < 1 || p < 1 || p > 127) continue;
+                while (p < voice.lo) p += 12;
+                while (p > voice.hi) p -= 12;
+                if (! used.insert (at).second) continue;        // these parts sing one note at a time
+                line.notes.push_back ({ b, at * 0.25, juce::jmin (32, length) * 0.25, p - up, at % 8 == 0 ? 0.74f : at % 4 == 0 ? 0.68f : 0.6f });
+                ++count;
+            }
+            filled += count > 0;
+        }
+        if (filled * 2 < bars) { why = String ("too few notes for ") + voice.key; return false; }
+        // One voice: a note ends where the next one begins.
+        std::stable_sort (line.notes.begin(), line.notes.end(), [] (const LineNote& a, const LineNote& b) { return a.bar * 4 + a.at < b.bar * 4 + b.at; });
+        for (size_t i = 0; i < line.notes.size(); ++i)
+        {
+            auto& n = line.notes[i];
+            const double next = i + 1 < line.notes.size() ? line.notes[i + 1].bar * 4 + line.notes[i + 1].at : bars * 4.0;
+            n.length = juce::jmin (n.length, next - n.bar * 4 - n.at);
+        }
+        out.push_back (std::move (line));
+    }
+    return ! out.empty();
+}
+
+String partsJev (const Request& q, const std::vector<Line>& lines)
+{
+    auto s = q.seed;
+    for (const auto& l : lines) s.lines.push_back (l);
+    sanitise (s);
+    const auto snap = fullest (s);
+    auto choice = [] (const char* ask, const char* good, const char* bad)
+    { return obj ({ { "type", "choice" }, { "instructions", ask }, { "criteria", obj ({ { "good", good }, { "bad", bad } }) } }); };
+    String fresh;
+    for (const int lane : q.parts.lanes)
+    {
+        std::vector<TextNote> n;
+        for (const auto& x : snap.notes) if (laneOf (x.part) == lane) n.push_back ({ x.pitch, x.startBeat, x.lengthBeats });
+        fresh << voiceOf (lane).key << ": " << notesText (std::move (n), lineBars (s), flatKey (s), 16) << "\n";
+    }
+    return juce::JSON::toString (obj ({ { "model", "typesafe/jev-1.13" },
+        { "state", obj ({ { "song", songText (q, snap, q.parts.lanes) }, { "new_parts", fresh }, { "style", q.parts.style } }) },
+        { "questions", obj ({
+            { "harmony", choice ("Judge as an experienced producer. Do the new parts fit the chords and the key of the song, bar by bar?",
+                                 "the notes support the chords and passing notes are resolved", "several notes clash with the chords") },
+            { "parts", choice ("Do the new parts belong to the parts that already play, in rhythm and register?",
+                               "they complement each other and leave room", "they get in each other's way or ignore each other") } }) } }), true);
+}
+
+Result Job::composeParts()
+{
+    Result res;
+    if (req_.key.isEmpty()) req_.key = key::load();
+    if (req_.key.isEmpty()) { res.note = u8 ("Der KI-Schlüssel ließ sich nicht lesen."); return res; }
+    const auto answers = askAll ({ chatUrl }, { partsBody (req_, 0), partsBody (req_, 1) }, 20000);
+    if (threadShouldExit()) return {};
+    std::vector<std::vector<Line>> good;
+    for (const auto& a : answers)
+    {
+        std::vector<Line> lines;
+        String why;
+        if (a.status != 200) continue;
+        if (partLines (answerOf (a), req_, lines, why)) good.push_back (std::move (lines));
+        else res.log.add (why);
+    }
+    if (good.empty()) { res.note = troubleText (answers); return res; }
+    juce::StringArray ask;
+    for (const auto& g : good) ask.add (partsJev (req_, g));
+    ask.add (partsJev (req_, {}));   // what Keimling plays there by itself
+    const auto scores = askAll ({ jevUrl }, ask, 4000);
+    if (threadShouldExit()) return {};
+    auto score = [&] (size_t i) { return scores[i].status == 200 ? jevScore (juce::JSON::parse (scores[i].body)) : -1.0; };
+    const double own = score (good.size());
+    size_t best = 0;
+    for (size_t i = 0; i < good.size(); ++i)
+    {
+        res.log.add ("jev " + String (score (i), 2) + " against " + String (own, 2));
+        if (score (i) > score (best)) best = i;
+    }
+    res.jev = score (best);
+    const double bar = own < 0.0 ? kJevAccept : juce::jlimit (kJevFloor, kJevAccept, own);
+    if (res.jev >= 0.0 && res.jev < bar) { res.note = u8 ("Jev hat die Linien der KI abgelehnt."); return res; }
+    res.ok = true;
+    res.lines = std::move (good[best]);
+    res.note = res.jev < 0.0 ? u8 ("Von der KI an das Stück angepasst, nur mit festen Regeln geprüft") : u8 ("Von der KI an das Stück angepasst, von Jev geprüft");
     return res;
 }
 

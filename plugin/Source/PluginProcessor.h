@@ -94,6 +94,17 @@ public:
     std::function<void()> onTransport;   // space bar in the UI: start or stop the song
     // Message thread, shortly after an edit in the UI that changes the notes.
     std::function<void()> onChordsEdited;
+    // The song around this track. `onAround`: what the other tracks play over the first bars of the
+    // own run, as text for the language model. `onJoin`: take over chords and phases of the song.
+    std::function<juce::String()> onAround;
+    std::function<bool()> onJoin;
+    std::function<void()> onFitClip;             // make the clip as long as all phases
+    std::function<void(double)> onLocate;        // move the song to this beat of the own run
+    keimling::Seed harmonySeed() const { return activeSeed(); }
+    int lanesInUse() const;                      // bit per lane that is switched on
+    // Chords, key, loop and phases of `song`. A fresh track also gets the parts that are still missing there.
+    void joinSong(const keimling::Seed& song, bool fresh, int lanesTaken);
+    bool adaptParts();                           // the AI writes the added parts to fit; false: no key
 
 private:
     using HSeed = keimling::Seed;
@@ -164,6 +175,7 @@ private:
     juce::var aiSettings(const juce::var& a);
     bool askAi(bool everything, bool turnsOnly = false);  // false: not possible, do it here
     bool askEar(const std::array<bool, 3>& layers);   // the AI listens and makes new sounds
+    bool askParts(std::vector<int> lanes);            // new lines for these lanes, against all that plays
     void growHere(const std::array<bool, 3>& layers);
     std::shared_ptr<ai::Scene> scene(const std::array<bool, 3>& layers) const;  // what plays now
     void takeAi();                       // an answer has arrived
@@ -192,7 +204,7 @@ private:
     void tell(const juce::String& text) { aiNote_ = text; ++aiNoteId_; ++harmonyVersion_; }
     uint64_t dice() { return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt())); }
     ai::Job ai_;
-    struct Asked { bool open = false, everything = false, listen = false, turns = false, node = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
+    struct Asked { bool open = false, everything = false, listen = false, turns = false, node = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; std::vector<int> parts{}; };
     Asked asked_;
     std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
     std::atomic<float> songBpm_{120.0f};
@@ -353,6 +365,7 @@ private:
     Snap auditionNow_;
     double auditionAt_ = 0.0;
     keimling::Sequencer auditionSeq_;
+    std::atomic<double> seekTo_{-1.0};         // the own loop goes on from here
     std::atomic<bool> running_{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(KeimlingProcessor)

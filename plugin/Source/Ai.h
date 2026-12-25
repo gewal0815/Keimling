@@ -51,6 +51,7 @@ struct BarTask
     struct Note { int pitch; double at, length; };
     std::vector<Note> notes;                           // empty: the chords are asked for
     juce::String part;                                 // whose notes, in English
+    juce::String others;                               // what the other parts play in this bar
 };
 struct BarIdea
 {
@@ -58,6 +59,14 @@ struct BarIdea
     std::vector<keimling::FixedChord> chords;          // of the whole bar
     std::vector<int> pitches;                          // one for each note of the task
     double jev = -1.0;
+};
+
+// New lines for whole parts, written against everything that already plays.
+struct PartTask
+{
+    std::vector<int> lanes;                            // 0 bass, 2 arpeggio, 3 harmony, 4 melody, 5 second arpeggio
+    juce::String around;                               // what the other tracks of the song play, as text
+    juce::String style;
 };
 
 struct Request
@@ -70,6 +79,7 @@ struct Request
     std::shared_ptr<const Scene> scene;   // for new sounds: "everything" or "listen"
     bool listen = false;         // the AI listens and only the sounds change
     BarTask bar;
+    PartTask parts;              // lanes empty = no such task
 };
 
 struct Result
@@ -79,6 +89,7 @@ struct Result
     juce::String note;           // for the user, in German
     double judge = 0.0, jev = 0.0;
     std::array<juce::String, 3> heard, issue;   // after listening: per layer
+    std::vector<keimling::Line> lines;   // for a PartTask, one for each lane
     std::vector<BarIdea> ideas;  // for a BarTask, the best first
     juce::StringArray log;       // what became of each proposal (for tests)
 };
@@ -90,6 +101,12 @@ bool applyProposal (const juce::var& proposal, const Request&, keimling::Seed& o
 juce::String jevBody (const keimling::Seed&);
 juce::String barBody (const Request&, int direction);
 std::vector<BarIdea> barIdeas (const juce::var& answer, const Request&);   // only what is usable
+juce::String partsBody (const Request&, int direction);
+bool partLines (const juce::var& answer, const Request&, std::vector<keimling::Line>&, juce::String& why);
+juce::String partsJev (const Request&, const std::vector<keimling::Line>&);   // no lines: as the parts play now
+// Notes as text for a model: "bar 1: A2 on 1 for 0.5, ...". Pitch, start and length in beats.
+struct TextNote { int pitch; double at, length; };
+juce::String notesText (std::vector<TextNote>, int bars, bool flat, int mostPerBar = 12);
 double jevScore (const juce::var& answer);             // 0..1, below 0 = no usable answer
 constexpr double kJevAccept = 0.4;                     // good enough in any case
 constexpr double kJevEar = 0.35;                       // an analysis: true ones reached 0.30 to 0.90, false ones hardly 0.28
@@ -110,6 +127,7 @@ private:
     void run() override;
     Result compose();
     Result composeBar();
+    Result composeParts();
     Result listen();
     Result checkKey();
     std::vector<Reply> askAll (const juce::StringArray& urls, const juce::StringArray& bodies, int timeoutMs);

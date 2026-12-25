@@ -105,6 +105,11 @@ private:
     void finishRecording();
     KeimlingProcessor* keimling (const juce::String& trackId);
     void fillKeimling (st::Track&, KeimlingProcessor&);
+    static constexpr double maxKeimBeats = 1024;  // so lang wird ein Clip höchstens von selbst
+    void fitKeimClip (const juce::String& id);
+    void locateKeimling (const juce::String& id, double beat);
+    juce::String aroundKeimling (const juce::String& id);
+    bool joinKeimling (const juce::String& id, KeimlingProcessor&, bool fresh, const std::vector<std::unique_ptr<st::TrackRT>>* list = nullptr);
     void chordsEdited (const juce::String& trackId, bool everything = false);     // everything: auch von Hand bearbeitete Takte
     void markHand (st::Track&, st::Clip&);
     void captureKeimling (st::Track&, KeimlingProcessor&);

@@ -49,6 +49,8 @@ static String jevSays (double good)
 
 enum class World { Good, Broken, Prose, WrongKey, NoMoney, Offline, Slow, JevNo, JevDown };
 static std::atomic<int> world { 0 }, chats { 0 }, jevs { 0 };
+static std::atomic<int> lineAsks { 0 };
+static String lastAsk;      // read only while no request runs
 static std::atomic<bool> leaked { false }, heardSound { false };
 
 static ai::Reply fake (const String& url, const String& key, const String& body, int, const std::function<bool()>& cancelled)
@@ -102,6 +104,27 @@ static ai::Reply fake (const String& url, const String& key, const String& body,
             list.add (args ({ { "name", "Idee" }, { idea.hasProperty ("pitches") ? "pitches" : "chords", x } }));
         }
         return { 200, wrapped (juce::JSON::toString (args ({ { "ideas", list } }))) };
+    }
+    if (ask.contains ("\nWrite "))   // whole lines for new parts
+    {
+        ++lineAsks;
+        lastAsk = ask;
+        if (w == World::Broken) return { 200, wrapped (n % 2 ? R"({"melody":[[[0,4]]]})" : R"({"melody":"la la"})") };
+        const int bars = ask.fromLastOccurrenceOf ("\nWrite ", false, false).getIntValue();
+        auto* o = new juce::DynamicObject();
+        const var out (o);
+        for (const auto& p : schema["properties"].getDynamicObject()->getProperties())
+        {
+            juce::Array<var> list;
+            for (int b = 0; b < bars; ++b)
+            {
+                juce::Array<var> bar;
+                for (int k = 0; k < 4; ++k) bar.add (juce::Array<var> { k * 4, 3, 40 + r.nextInt (50) });
+                list.add (bar);
+            }
+            o->setProperty (p.name, list);
+        }
+        return { 200, wrapped (juce::JSON::toString (out)) };
     }
     auto v = sample (schema, r, ask.fromFirstOccurrenceOf ("Exactly ", false, false).getIntValue());
     if (w == World::Broken)
@@ -329,6 +352,58 @@ int aiTests()
             CHECK (w == World::Broken || p.harmonyVar()["ai"]["ideas"].size() == 0, "Kein Vorschlag, keine Änderung");
             CHECK (line (p) == was, "Akkorde bleiben");
         }
+        world = int (World::Good);
+    }
+
+    // A new track hears the whole song: chords, the other parts, the other tracks
+    {
+        world = int (World::Good);
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr;
+        q.onAround = [] { return String ("instrument: | E4@1"); };
+        auto mel = [&]
+        {
+            std::vector<int> out;
+            const auto v = q.command ("h.notes", args ({ { "s", 2 }, { "from", 0 }, { "to", 64 } }));
+            for (int i = 0; i < v.size(); i += 5) if ((int) v[i] == 12) { out.push_back (v[i + 1]); out.push_back (v[i + 2]); }
+            return out;
+        };
+        auto pcs = [&] (int beat)
+        {
+            std::set<int> out;
+            const auto c = q.command ("h.chords", args ({ { "s", 2 } }));
+            const auto d = q.command ("h.choices", args ({ { "s", 2 }, { "bar", beat / 4 }, { "pos", 0 } }));
+            for (const auto& x : *d.getArray()) if ((bool) x["cur"]) for (const auto& n : *x["notes"].getArray()) out.insert ((int) n % 12);
+            return out;
+        };
+        auto fits = [&] { const auto m = mel(); int good = 0, all = 0; for (size_t i = 0; i < m.size(); i += 2) if (m[i + 1] % 384 == 0) { ++all; good += (int) pcs (m[i + 1] / 96).count (m[i] % 12); } return all > 0 && good == all; };
+        q.command ("h.voice", args ({ { "i", 1 }, { "k", "on" }, { "v", true }, { "ai", true } }));
+        const auto own = mel();
+        CHECK (! own.empty() && (bool) q.harmonyVar()["ai"]["busy"] && (int) q.harmonyVar()["ai"]["parts"][0] == 4, "Neue Melodie spielt sofort, die KI schreibt noch");
+        CHECK (settle (q) && mel() != own && q.harmonyVar()["lines"].size() == 1 && q.harmonyVar()["ai"]["note"].toString().contains ("Jev"), "Die Linie der KI ersetzt sie, von Jev geprüft");
+        CHECK (lastAsk.contains ("bass:") && lastAsk.contains ("pad chords:") && lastAsk.contains ("arpeggio:") && lastAsk.contains ("E4@1"), "Die Anfrage kennt alle Akkorde, alle Stimmen und die anderen Spuren");
+        CHECK (fits(), "Auf der Eins stehen Akkordtöne");
+        const auto made = mel();
+        q.command ("h.set", args ({ { "k", "key" }, { "v", ((int) q.harmonyVar()["key"] + 5) % 12 } }));
+        CHECK (mel() != made && fits(), "Neue Tonart: die Linie geht mit");
+        q.command ("h.set", args ({ { "k", "progression" }, { "v", 7 } }));
+        CHECK (fits(), "Andere Akkorde: die Linie passt weiter");
+        const int before2 = lineAsks;
+        q.command ("h.variation", ask);
+        CHECK (settle (q, 12000) && lineAsks > before2 && fits(), "Neue Variation der KI: die Melodie wird danach angepasst");
+        q.command ("h.voice", args ({ { "i", 0 }, { "k", "on" }, { "v", true }, { "ai", true } }));
+        q.command ("h.voice", args ({ { "i", 2 }, { "k", "on" }, { "v", true }, { "ai", true } }));
+        CHECK (settle (q) && q.harmonyVar()["lines"].size() == 3, "Zwei Spuren kurz nacheinander: beide bekommen ihre Linie");
+        q.command ("h.lineClear", args ({ { "i", 4 } }));
+        CHECK (q.harmonyVar()["lines"].size() == 2, "Wieder automatisch");
+        for (const auto w : { World::Offline, World::Prose, World::Broken, World::JevNo, World::NoMoney })
+        {
+            const auto was = mel();
+            world = int (w);
+            CHECK ((bool) q.command ("h.adapt", args ({ { "i", 4 } }))["ai"]["busy"] && settle (q) && mel() == was && q.harmonyVar()["ai"]["note"].toString().isNotEmpty(), "Ohne gute Antwort bleibt die eigene Linie, mit Hinweis");
+        }
+        juce::MemoryBlock saved; q.getStateInformation (saved);
+        const auto twin = std::make_unique<KeimlingProcessor>(); twin->setStateInformation (saved.getData(), (int) saved.getSize());
+        CHECK (twin->harmonyVar()["lines"].size() == 2, "Die Linien stehen im Projekt");
         world = int (World::Good);
     }
 

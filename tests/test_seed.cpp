@@ -135,15 +135,15 @@ static void testBankAndClock() {
     CHECK(restored.activeSlot() == 5 && restored.seed(5).uuid == id);
     CHECK(!restored.setState("garbage") && restored.seed(5).genome[0] == 0.5f);
 
-    // Clock: Keimen 8 bars -> Wachsen 16 -> Wuchern 8 -> Bluehen 16 -> Keimen
+    // Clock: Keimen 8 bars -> Wachsen 16 -> Wuchern 8 -> Bluehen 16 -> Welken 8 -> Keimen
     Seed s = makeBaseSeed();
     StageClock c;
     int changes = 0;
-    for (int bar = 0; bar < 8 + 16 + 8 + 16; ++bar) changes += c.onBarEnd(s);
-    CHECK(changes == 4 && s.currentStage == Stage::Keimen);
+    for (int bar = 0; bar < 8 + 16 + 8 + 16 + 8; ++bar) changes += c.onBarEnd(s);
+    CHECK(changes == 5 && s.currentStage == Stage::Keimen);
     s.loopStages = false;
     for (int bar = 0; bar < 100; ++bar) c.onBarEnd(s);
-    CHECK(s.currentStage == Stage::Bluehen);
+    CHECK(s.currentStage == Stage::Welken);
     fs::remove_all(dir);
 }
 

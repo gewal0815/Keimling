@@ -209,7 +209,55 @@ static void keimlingTests()
     auto inst = [&] (const juce::String& id) { return dynamic_cast<KeimlingProcessor*> (p.instrumentOf (id)); };
     CHECK (trk (a).name == "Keimling" && trk (b).name == "Keimling 2", "Keimlinge bekommen eigene Namen");
     CHECK (trk (a).clips.size() == 1 && trk (a).clips[0].notes.size() > 8 && trk (b).clips[0].notes.size() > 8, "neue Keimling-Spur hat ihre Noten als Clip");
-    CHECK (inst (a) != inst (b) && key (a) != key (b), "zwei Keimlinge sind getrennt und haben eigene Akkorde");
+    CHECK (inst (a) != inst (b) && key (a) != key (b), "zwei Keimlinge sind getrennt und spielen Verschiedenes");
+    {
+        auto chords = [&] (const juce::String& id) { std::string s; auto v = inst (id)->command ("h.chords", args ({ { "s", 2 } })); for (auto& c : *v["chords"].getArray()) s += c[2].toString().toStdString() + " "; return s; };
+        CHECK (chords (a) == chords (b) && inst (a)->harmonyVar()["key"] == inst (b)->harmonyVar()["key"], "der neue Keimling übernimmt Tonart und Akkorde des Stücks");
+        CHECK ((inst (a)->lanesInUse() & inst (b)->lanesInUse()) == 0 && inst (b)->lanesInUse() != 0, "er spielt, was noch fehlt");
+        const auto around = inst (b)->onAround();
+        CHECK (around.contains ("bass:") && ! around.contains ("Keimling"), "die KI bekommt die Noten der anderen Spuren, keine Namen");
+        auto settleAll = [&] { juce::Thread::sleep (170); for (auto& t : p.project().tracks) if (auto* k = inst (t.id)) k->syncNow(); p.pumpMessages(); };
+        // Eine Phase kommt dazu, der Clip wächst mit; ein Sprung führt im Song dorthin
+        CHECK (trk (a).clips[0].len >= inst (a)->naturalBeats() - 1e-6, "der Clip reicht für alle Phasen");
+        const auto len = trk (a).clips[0].len;
+        inst (a)->command ("h.stageSet", args ({ { "s", 3 }, { "k", "lengthBars" }, { "v", 16 } }));
+        juce::Thread::sleep (170); inst (a)->syncNow(); p.pumpMessages();
+        CHECK (trk (a).clips[0].len > len && (int) inst (a)->harmonyVar()["clipShort"] == 0, "längeres Wuchern: der Clip wächst mit");
+        p.command ("clip", args ({ { "track", a }, { "clip", juce::String (trk (a).clips[0].id) }, { "len", 32 } })); settleAll();
+        CHECK ((int) inst (a)->harmonyVar()["clipShort"] == 8, "zu kurzer Clip wird gemeldet");
+        inst (a)->command ("h.fitClip", {}); settleAll();
+        CHECK (trk (a).clips[0].len > len && (int) inst (a)->harmonyVar()["clipShort"] == 0, "Clip verlängern");
+        // Auch ein altes Projekt: laden, dann eine Phase einschalten
+        inst (a)->command ("h.stageSet", args ({ { "s", 4 }, { "k", "on" }, { "v", false } }));
+        juce::Thread::sleep (170); inst (a)->syncNow(); p.pumpMessages();
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        auto old = std::make_unique<StudioProcessor>(); old->prepareToPlay (48000, 256); old->setStateInformation (mb.getData(), (int) mb.getSize());
+        auto* k = dynamic_cast<KeimlingProcessor*> (old->instrumentOf (a));
+        double was = 0; for (auto& t : old->project().tracks) if (juce::String (t.id) == a) was = t.clips[0].len;
+        k->command ("h.stageSet", args ({ { "s", 4 }, { "k", "on" }, { "v", true } }));
+        juce::Thread::sleep (170); k->syncNow(); old->pumpMessages();
+        double now = 0; for (auto& t : old->project().tracks) if (juce::String (t.id) == a) now = t.clips[0].len;
+        CHECK (now >= was + 4, "nach dem Laden: eine neue Phase verlängert den Clip");
+    }
+    {
+        // Ein Stück aus MIDI-Noten: der neue Keimling hört Tonart und Akkorde heraus
+        auto q = std::make_unique<StudioProcessor>(); q->prepareToPlay (48000, 256); q->command ("new", {});
+        for (bool gone = true; gone;) { gone = false; for (auto& t : q->project().tracks) if (t.inst == Inst::Keimling) { q->command ("delTrack", args ({ { "id", juce::String (t.id) } })); gone = true; break; } }
+        const auto lead = q->command ("addTrack", args ({ { "inst", "synth" } }))["id"].toString();
+        for (auto& t : q->project().tracks)
+            if (juce::String (t.id) == lead)
+            {
+                Clip c; c.id = "midi"; c.len = 32;
+                const int roots[] = { 57, 53, 60, 55 }, third[] = { 3, 4, 4, 4 };        // Am F C G
+                for (int b = 0; b < 8; ++b) for (int n : { 0, third[b % 4], 7 }) c.notes.push_back ({ b * 4.0, 4.0, roots[b % 4] + n, 0.8f });
+                t.clips.push_back (c);
+            }
+        const auto id = q->command ("addTrack", args ({ { "inst", "keimling" } }))["id"].toString();
+        auto* k = dynamic_cast<KeimlingProcessor*> (q->instrumentOf (id));
+        juce::String s; auto v = k->command ("h.chords", args ({ { "s", 2 } })); for (auto& c : *v["chords"].getArray()) s << c[2].toString() << " ";
+        std::printf ("   aus MIDI gehört: %s\n", s.toRawUTF8());
+        CHECK (s.startsWith ("Am"), "der neue Keimling spielt die Akkorde der MIDI-Spur");
+    }
 
     auto settle = [&] { juce::Thread::sleep (170); for (auto& t : p.project().tracks) if (auto* k = inst (t.id)) k->syncNow(); p.pumpMessages(); };      // Keimling meldet eine Änderung, sobald sie zur Ruhe kommt
     auto matches = [&] (const juce::String& id) { const auto w = inst (id)->trackNotes (trk (id).clips[0].len); auto& n = trk (id).clips[0].notes; return w.size() == n.size() && std::all_of (w.begin(), w.end(), [&] (auto& x) { return std::any_of (n.begin(), n.end(), [&] (auto& y) { return x.pitch == y.pitch && std::abs (x.start - y.t) < 1e-6; }); }); };

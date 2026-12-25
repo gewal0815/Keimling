@@ -395,6 +395,7 @@ void KeimlingProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         playStep_.store(0);
     } else {
         if (!hostPlaying && !wasPlaying_) internalBeat_ = 0.0;
+        if (const double to = seekTo_.exchange(-1.0); to >= 0.0 && !hostPlaying) internalBeat_ = to;
         start = hostPlaying ? hostBeat : internalBeat_;
         const double end = start + n * beatsPerSample;
         if (!ownLoop && sequencer_.activeCount() > 0) sequencer_.allNotesOff(start, emit);

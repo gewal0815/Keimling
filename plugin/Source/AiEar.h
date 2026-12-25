@@ -19,6 +19,9 @@ struct Scene
     std::array<float, 3> gain { 1, 1, 1 };         // level faders, 0 = silenced
     std::array<bool, 3> grow { true, true, true }; // which layers get a new sound
     std::vector<keimling::PlayNote> notes;         // of the current stage
+    struct More { int part; km::Genome sound; float gain; const char* name; };
+    std::vector<More> more;                        // harmony, melody, second arpeggio: heard in the mix only
+    bool kick = false;
     double loopBeats = 16.0, bpm = 120.0;
     float reverb = 0.0f, reverbSize = 0.5f;
     int transpose = 0;

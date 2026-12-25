@@ -64,6 +64,9 @@ struct Scale {
         return {pitch - up, at, length, float(juce::jlimit(0.01, 1.0, velocity / loud))};
     }
 };
+void dropLine(keimling::Seed& s, int lane) {
+    s.lines.erase(std::remove_if(s.lines.begin(), s.lines.end(), [&](const auto& l) { return keimling::laneOf(l.part) == lane; }), s.lines.end());
+}
 HandPart* written(keimling::Seed& s, int bar, Part part) {
     for (auto& h : s.hand) if (h.bar == bar && h.part == part) return &h;
     return nullptr;
@@ -227,7 +230,7 @@ juce::var KeimlingProcessor::nodeVar(const HSeed& s, int stage, int bar) const {
     for (const auto& h : s.hand) if (h.bar == bar) hand.add(keimling::laneOf(h.part));
     for (int st : keimling::scaleSteps(a.scale)) scale.add((a.keyPc + st) % 12);
     const auto& st = s.stages[size_t(stage)];
-    for (int l = 0; l < kLanes; ++l) lanes.add((st.lanes >> l & 1) != 0 && (l < kLayers || (l == 6 ? s.kick.on : s.voices[size_t(l - kLayers)].on)));
+    for (int l = 0; l < kLanes; ++l) lanes.add((st.lanes >> l & 1) != 0 && (l < kLayers ? s.parts[size_t(l)] : (l == 6 ? s.kick.on : s.voices[size_t(l - kLayers)].on)));
     o->setProperty("s", stage);
     o->setProperty("bar", bar);
     o->setProperty("bars", bars);
@@ -304,8 +307,8 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
         const auto i = size_t(juce::jlimit(0, kNumVoices - 1, int(a["i"])));
         const auto r = dice();
         const auto text = a["v"].toString().toStdString();
-        const bool drag = k == "level" || k == "density" || k == "feel";
-        return editHarmony(drag ? "voice" + k + juce::String(int(i)) : juce::String(), [&](HSeed& s) {
+        const bool drag = k == "level" || k == "density" || k == "feel" || k == "gate";
+        auto done = editHarmony(drag ? "voice" + k + juce::String(int(i)) : juce::String(), [&](HSeed& s) {
             auto& x = s.voices[i];
             if (k == "on") {
                 x.on = bool(a["v"]);
@@ -316,11 +319,39 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
             else if (k == "level") x.level = float(v);
             else if (k == "density") x.density = float(v);
             else if (k == "feel") x.feel = float(v);
+            else if (k == "gate") x.gate = float(v);
             else if (k == "octave") x.octave = int(v);
-            else if (k == "dice") x.dice = r;
+            else if (k == "dice") {  // thrown here, no longer the line of the AI
+                x.dice = r;
+                dropLine(s, 3 + int(i));
+            }
             else if (k == "sound") x.sound = text;
         });
+        // A new track plays at once and then finds its place in the whole song.
+        if (k == "on" && bool(a["v"]) && bool(a["ai"]) && askParts({3 + int(i)})) return harmonyVar();
+        return done;
     }
+    if (name == "h.part") {  // bass, pad or arpeggio on or off
+        const auto i = size_t(juce::jlimit(0, 2, int(a["i"])));
+        return editHarmony({}, [&](HSeed& s) { s.parts[i] = bool(a["v"]); });
+    }
+    if (name == "h.partDice") {  // another way to play for bass, pad or arpeggio; chords and sounds stay
+        const int lane = juce::jlimit(0, 2, int(a["i"]));
+        Rng r(dice());
+        return editHarmony({}, [&](HSeed& s) {
+            static const std::vector<int> of[] = {{gene::BassStyle, gene::BassActivity}, {gene::PadRhythm, gene::Strum},
+                                                  {gene::ArpRate, gene::ArpPattern, gene::ArpDirection, gene::ArpOctaves, gene::ArpGate}};
+            const auto before = s.genome;
+            for (int tries = 0; tries < 8 && s.genome == before; ++tries)
+                for (int g : of[lane]) s.genome[size_t(g)] = g == gene::Strum && r.chance(0.6) ? 0.5f : g == gene::ArpGate ? float(0.15 + 0.6 * r.uniform()) : float(r.uniform());
+            dropLine(s, lane);
+        });
+    }
+    if (name == "h.adapt") {  // the AI writes one lane (i), or all added ones, to fit the song
+        if (bool(a["all"]) ? !askParts({0, 2, 3, 4, 5}) : a.hasProperty("i") ? !askParts({int(a["i"])}) : !adaptParts()) return false;
+        return harmonyVar();
+    }
+    if (name == "h.lineClear") return editHarmony({}, [&](HSeed& s) { dropLine(s, int(a["i"])); });
     if (name == "h.kick") {
         const bool drag = k == "level" || k == "tune" || k == "decay";
         return editHarmony(drag ? "kick" + k : juce::String(), [&](HSeed& s) {
@@ -382,6 +413,16 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
                 q.bar.part = laneNames[juce::jlimit(0, kLanes - 1, int(n[0]))];
                 q.bar.notes.push_back({juce::jlimit(0, 127, int(n[1])), juce::jlimit(0.0, 4.0, double(n[2])), juce::jlimit(0.0, 16.0, double(n[3]))});
             }
+        if (!q.bar.notes.empty()) {
+            const auto snap = playing(q.seed, stage);
+            for (int l = 0; l < 6; ++l) {
+                if (juce::String(laneNames[l]) == q.bar.part) continue;
+                std::vector<ai::TextNote> n;
+                for (const auto& e : snap.notes)
+                    if (keimling::laneOf(e.part) == l && e.startBeat >= bar * 4 - 0.01 && e.startBeat < bar * 4 + 3.99) n.push_back({e.pitch, e.startBeat - bar * 4, e.lengthBeats});
+                if (!n.empty()) q.bar.others << (q.bar.others.isEmpty() ? "" : "; ") << laneNames[l] << " " << ai::notesText(std::move(n), 1, false);
+            }
+        }
         nodeIdeas_ = juce::var();
         asked_ = {true, false, false, false, true, {}, soundSlot_, editCount_.load()};
         ai_.start(std::move(q));

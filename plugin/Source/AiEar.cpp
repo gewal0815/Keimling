@@ -46,14 +46,17 @@ Rendered render (const Scene& sc, float seconds, const std::function<bool()>& ca
         }
         return m;
     };
-    for (size_t p = 0; p < 3; ++p)
+    for (size_t p = 0; p < 3 + sc.more.size(); ++p)
     {
+        const bool extra = p >= 3;
+        const size_t part = extra ? size_t (sc.more[p - 3].part) : p;
+        const float gain = extra ? sc.more[p - 3].gain : sc.gain[p];
         struct Ev { int at, note; float vel; };
         std::vector<Ev> ev;
         for (double loop = 0.0; loop * perBeat < total; loop += juce::jmax (1.0, sc.loopBeats))
             for (const auto& n : sc.notes)
             {
-                if (size_t (n.part) != p) continue;
+                if (size_t (n.part) != part) continue;
                 const int a = int ((loop + n.startBeat) * perBeat), b = int ((loop + n.startBeat + n.lengthBeats) * perBeat);
                 if (a >= total) continue;
                 const int note = juce::jlimit (0, 127, n.pitch + sc.transpose);
@@ -63,7 +66,7 @@ Rendered render (const Scene& sc, float seconds, const std::function<bool()>& ca
         std::stable_sort (ev.begin(), ev.end(), [] (const Ev& a, const Ev& b) { return a.at != b.at ? a.at < b.at : a.vel < b.vel; });
         auto syn = std::make_unique<Synth>();
         syn->prepare (rate);
-        syn->setPatch (sc.sound[p]);
+        syn->setPatch (extra ? sc.more[p - 3].sound : sc.sound[p]);
         std::vector<float> L ((size_t) total), R ((size_t) total);
         size_t next = 0;
         for (int at = 0; at < total;)
@@ -79,10 +82,10 @@ Rendered render (const Scene& sc, float seconds, const std::function<bool()>& ca
         for (size_t i = 0; i < L.size(); ++i)
         {
             if (! std::isfinite (L[i]) || ! std::isfinite (R[i])) L[i] = R[i] = 0.0f;
-            L[i] *= sc.gain[p]; R[i] *= sc.gain[p];
+            L[i] *= gain; R[i] *= gain;
             mixL[i] += L[i]; mixR[i] += R[i];
         }
-        out.layer[p] = halved (L, R);
+        if (! extra) out.layer[p] = halved (L, R);
     }
     if (sc.reverb > 0.0f)
     {
@@ -151,9 +154,16 @@ String factsText (const Scene& sc, const keimling::Seed& s, const Rendered& r)
     t << "Key " << pitchClassName (keimling::detail::geneIndex (s.genome[gene::Key], 12)) << " "
       << scaleName (ScaleType (keimling::detail::geneIndex (s.genome[gene::Scale], int (ScaleType::Count)))) << ", " << juce::roundToInt (sc.bpm) << " BPM";
     if (*prog.group) t << ", style " << u8 (prog.group);
-    t << ". Stage " << int (s.currentStage) + 1 << " of 3: loudness " << percent (st.velocity) << ", brightness " << percent (st.brightness) << ", density " << percent (st.density)
+    t << ". Stage " << stageName (s.currentStage) << ": loudness " << percent (st.velocity) << ", brightness " << percent (st.brightness) << ", density " << percent (st.density)
       << ". Reverb " << percent (sc.reverb) << ", room size " << percent (sc.reverbSize) << ".";
     if (sc.macros.isNotEmpty()) t << " Macros: " << sc.macros << ".";
+    if (! sc.more.empty() || sc.kick)
+    {
+        t << " Also in the mix, with sounds that stay as they are: ";
+        for (size_t i = 0; i < sc.more.size(); ++i) t << (i ? ", " : "") << sc.more[i].name;
+        if (sc.kick) t << (sc.more.empty() ? "" : ", ") << "a kick drum on every beat (not in the recording)";
+        t << ". Leave them room.";
+    }
     t << "\nDNA of the seed: " << geneText (sc.dna) << ".";
     for (size_t i = 0; i < 3; ++i)
     {
