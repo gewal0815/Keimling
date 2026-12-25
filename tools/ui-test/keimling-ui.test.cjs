@@ -98,6 +98,31 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   await page.locator('#pop select[aria-label=Vorlage]').selectOption({ label: 'Uplifting' }); await pause(300);
   ok((await call('h.state')).turns === 4 && ones(await chords()) !== base, 'Vorlage spielt sofort');
   await shot('11-variation'); await page.keyboard.press('Escape');
+  // Spuren, Phasen, Ansicht, Markieren, Node-Fenster
+  const state = () => call('h.state'), btn = (box, t) => page.locator(box + ' button', { hasText: t }).first();
+  await btn('#picks', '+ Spur').click(); for (let i = 0; i < 4; i++) { await btn('#pop', 'Hinzufügen').click(); await pause(250); }
+  let h = await state(); ok(h.voices.every(v => v.on) && h.kick.on, 'vier Spuren dazu'); await page.keyboard.press('Escape');
+  await page.locator('#stages [data-i="3"]').click({ button: 'right' }); await btn('#pop', 'Kick').click(); await pause(250);
+  ok(!((await state()).stages[3].lanes >> 6 & 1), 'Rechtsklick auf Wuchern: Kick aus'); await page.keyboard.press('Escape');
+  await page.click('#wild'); await pause(250); ok((await state()).wild && await page.locator('#path button').count() > 4, 'Phasen würfeln'); await page.click('#tame');
+  const lens = JSON.stringify((await state()).stages.map(x => x.lengthBars)), barsNow = (await state()).loopBars;
+  for (const [v, n] of [[4, 4], [8, 8], [16, 16], [32, 24], [0, 24]]) {
+    await page.click(`#barq [data-v="${v}"]`); await pause(80);
+    ok(Math.abs(await page.evaluate(() => 24 * document.querySelector('#lane').clientWidth / document.querySelector('#tiles').offsetWidth) - n) < .1, 'Ansicht ' + (v || 'Alle'));
+  }
+  ok((await state()).loopBars === barsNow && JSON.stringify((await state()).stages.map(x => x.lengthBars)) === lens, 'Ansicht ändert weder Takte noch Phasen');
+  await page.click('#barq [data-v="8"]'); await pause(100);
+  const tile = i => page.locator('#tiles .tile').nth(i);
+  await tile(0).click(); await tile(2).click({ modifiers: ['Control'] }); await tile(2).click({ button: 'right' }); await pause(300);
+  await page.locator('#pop .cg').first().locator('button').first().click(); await pause(500);
+  h = await state(); ok(h.fixed >= 2 && h.ask && await page.locator('#ask').isVisible(), 'zwei Akkorde geändert, Keimling fragt'); await page.keyboard.press('Escape');
+  await btn('#ask', 'Später').click(); await pause(200); ok(!(await page.locator('#ask').isVisible()), 'Später');
+  await tile(3).dblclick(); await page.waitForSelector('.idea'); await shot('12-node');
+  await page.locator('.idea').nth(1).click(); await pause(500); ok((await page.locator('#nplay').innerText()).includes('Stopp'), 'Beispiel spielt gleich vor'); await page.click('#nplay');
+  const hands = (await state()).hand; await page.locator('#nside .chip', { hasText: 'Melodie' }).click(); const nb = await page.locator('#nroll').boundingBox();
+  await page.mouse.dblclick(nb.x + nb.width * .5, nb.y + 60); await pause(400); await page.keyboard.press('Control+z'); await pause(300); await page.keyboard.press('Control+y'); await pause(300);
+  ok((await state()).hand === hands, 'Entwurf ändert noch nichts'); await page.click('#ntake'); await pause(400);
+  ok((await state()).hand > hands, 'Übernehmen'); await page.click('#undo'); await pause(300); ok((await state()).hand === hands, 'ein Schritt zurück');
   ok(!errs.length, 'keine Fehler auf der Seite ' + errs.join(' | '));
   await page.evaluate(() => { setTimeout(() => { throw new Error('Probe'); }); }); await page.waitForSelector('#err', { state: 'visible' });
   const e = await page.locator('#err').boundingBox();

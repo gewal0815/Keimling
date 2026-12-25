@@ -73,6 +73,19 @@ Harmony: `h.state`, `h.info`, `h.chords`, `h.notes`, `h.choices`, `h.set`, `h.st
 `h.clipChords`, `h.clipNotes`, `h.turns`, `h.quantize`, `h.recipes`, `h.recipe`, `h.recipeSave`, `h.recipeOpen`, `h.recipeDelete`, `h.send`, `h.ki`, `h.kiStop`, `h.transport` ...
 Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 
+## Phases, lanes, kick, note window (`Phases.h`, `Voices.h`, `Kick.*`, `Ideas.*`, `NodeCommands.cpp`)
+- Stage numbers are fixed (files, host parameter), `kStageOrder` is the order in time. Each stage has `on` and a bitmask of the
+  lanes that play. `phasePath()` gives the order, thrown with `phaseShuffle`/`phaseSeed`; a song position always has the same stage.
+- Lanes 0..6: bass, pad, arp, harmony, melody, arp 2, kick. Parts, buses and MIDI channels: 1 to 3, then 12 to 15.
+  The added voices are written against what plays already and never change it.
+- `Seed::hand`: notes by hand replace one part in one bar, in every stage. They are kept relative to the key, hold the chords of
+  their bar and move along when that chord is changed.
+- The note window (`h.node`, `h.nodePlay`, `h.nodeTake`, `h.ideas`, `h.nodeAi`) has no state here: the page sends its list of
+  steps along each time. Listening plays a snapshot of three bars once, only while host and loop stand still.
+- `ask` in `h.state`: chords differ from what was saved or loaded (`chordMark`). `h.save`, `h.saveCopy` and `h.later` settle it.
+- [ANNAHME] Wuchern and Welken as fourth and fifth phase, their base values, the voices' sounds and levels, the kicks' levels:
+  not judged by ear.
+
 ## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
 - `h.variation` and `h.randomGenes` with `ai: true` ask OpenRouter if a key is stored and the switch is on. Without the flag
   they stay local, so the arrangement decides for itself. The first keeps density and sounds, the second sets them too.

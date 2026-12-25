@@ -92,22 +92,26 @@ inline Verdict judge(const PlaySnapshot& s, bool fullDensity = false, const Play
     return v;
 }
 
-// All three stages of a seed. The score is the average, a broken rule in one stage breaks the seed.
+// All stages of a seed that take part. The score is the average, a broken rule in one stage breaks the seed.
 inline Verdict judge(const Seed& seed) {
     Verdict sum;
+    double count = 0.0;
+    for (const auto& st : seed.stages) count += st.on ? 1.0 : 0.0;
+    count = std::max(1.0, count);
     for (int i = 0; i < kNumStages; ++i) {
-        const Verdict v = judge(buildSnapshot(seed, Stage(i)), seed.stableChords && seed.stage(Stage(i)).density >= 0.999f);
+        if (!seed.stages[size_t(i)].on) continue;
+        const Verdict v = judge(buildSnapshot(seed, Stage(i), 0.0f, false), seed.stableChords && seed.stage(Stage(i)).density >= 0.999f);
         sum.offKey += v.offKey;
         sum.unplayable += v.unplayable;
         sum.emptyBars += v.emptyBars;
         sum.noGround += v.noGround;
         sum.strayArp += v.strayArp;
         sum.missingParts += v.missingParts;
-        sum.flow += v.flow / kNumStages;
-        sum.variety += v.variety / kNumStages;
-        sum.tension += v.tension / kNumStages;
-        sum.room += v.room / kNumStages;
-        sum.score += v.score / kNumStages;
+        sum.flow += v.flow / count;
+        sum.variety += v.variety / count;
+        sum.tension += v.tension / count;
+        sum.room += v.room / count;
+        sum.score += v.score / count;
     }
     if (!sum.ok()) sum.score = 0.0;
     return sum;
@@ -116,7 +120,7 @@ inline Verdict judge(const Seed& seed) {
 // What tells two variations apart: the roots and chord types in order.
 inline std::vector<int> chordLine(const Seed& seed) {
     std::vector<int> out;
-    for (const auto& c : buildSnapshot(seed, seed.currentStage).arrangement.chords)
+    for (const auto& c : buildSnapshot(seed, seed.currentStage, 0.0f, false).arrangement.chords)
         out.push_back(c.bar * 1000 + c.chord.rootPc * 20 + c.chord.typeIndex);
     return out;
 }

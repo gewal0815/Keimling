@@ -1,11 +1,11 @@
-// Keimling seed: one strain (24-gene genome) with its three growth stages,
+// Keimling seed: one strain (24-gene genome) with its growth stages,
 // play settings, base values and JSON (de)serialisation.
 // Header-only, C++17, no dependencies. Reuses keimling::Genome from ChordEngine.h.
 //
 // [ANNAHME] markers flag guesses that must be checked against the real plugin.
 #pragma once
 
-#include "../Arranger.h"  // Genome, kNumGenes, kMinBars, kMaxBars
+#include "../Voices.h"  // Genome, kNumGenes, kMinBars, kMaxBars, VoiceSettings
 #include "Json.h"
 #include "Uuid.h"
 
@@ -23,9 +23,11 @@
 
 namespace keimling {
 
-// [ANNAHME] The three stages of a seed: germinate -> grow -> bloom.
-enum class Stage : int { Keimen = 0, Wachsen = 1, Bluehen = 2 };
-constexpr int kNumStages = 3;
+// The stages of a seed. The numbers are fixed (files, host parameter); they grow in the
+// order of kStageOrder: germinate, grow, grow rampant, bloom, wilt.
+enum class Stage : int { Keimen = 0, Wachsen = 1, Bluehen = 2, Wuchern = 3, Welken = 4 };
+constexpr int kNumStages = 5;
+constexpr std::array<int, kNumStages> kStageOrder{0, 1, 3, 2, 4};
 constexpr int kSeedFormatVersion = 2;
 
 inline const char* stageName(Stage s) {
@@ -33,6 +35,8 @@ inline const char* stageName(Stage s) {
         case Stage::Keimen: return "Keimen";
         case Stage::Wachsen: return "Wachsen";
         case Stage::Bluehen: return "Bluehen";
+        case Stage::Wuchern: return "Wuchern";
+        case Stage::Welken: return "Welken";
     }
     return "?";
 }
@@ -40,6 +44,8 @@ inline const char* stageName(Stage s) {
 // Per-stage settings. Every field has a fixed range; sanitise() clamps to it.
 // [ANNAHME] The concrete parameter set ("more settings") is a first proposal.
 struct StageSettings {
+    bool on = true;                // takes part when the stages follow each other
+    int lanes = kAllLanes;         // bit per lane (Voices.h): who plays in this stage
     int lengthBars = 8;            // 1..128, how long the stage plays before the next one
     float density = 0.5f;          // 0..1, how many notes/chords are played
     float velocity = 0.7f;         // 0..1, overall loudness
@@ -54,6 +60,22 @@ struct StageSettings {
     std::array<float, kNumGenes> geneOffsets{};  // each -1..+1, default 0
 };
 
+// Notes written by hand: they take the place of what one part would play in one bar.
+struct HandNote {
+    int pitch;          // from the key note (-6..+5 around C), so that it follows the key
+    double at, length;  // beats in the bar
+    float velocity;     // 0..1, before the loudness of the stage
+};
+struct HandPart { int bar; Part part; std::vector<HandNote> notes; };
+
+struct Kick {
+    bool on = false;
+    std::string sample = "909-klassisch";
+    float level = 0.8f;    // 0..1
+    float tune = 0.0f;     // -12..+12 semitones
+    float decay = 1.0f;    // 0..1, 1 = as recorded
+};
+
 struct Seed {
     std::string uuid;                 // set on creation, stable across save/load
     std::string name = "Neuer Keimling";
@@ -62,7 +84,9 @@ struct Seed {
     std::array<StageSettings, kNumStages> stages{};
     Stage currentStage = Stage::Keimen;
     bool autoAdvance = true;          // move to the next stage after lengthBars
-    bool loopStages = true;           // after Bluehen start again at Keimen
+    bool loopStages = true;           // after the last stage start again at the first
+    bool phaseShuffle = false;        // the order is thrown, see Phases.h
+    uint64_t phaseSeed = 0;
     int loopBars = 8;                 // bar selector 1..128 (matches ArrangerSettings::bars)
     uint64_t randomSeed = 0;          // for the arranger's "Randomise"
     int progression = 0;              // index into progressions(), saved by its id
@@ -80,6 +104,9 @@ struct Seed {
     int quantize = 0;                     // index into quantizeGrids(), saved by its id
     // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
     std::array<std::string, 3> layerSounds;
+    std::array<VoiceSettings, kNumVoices> voices;  // Harmony, Melody, Arp2
+    Kick kick;
+    std::vector<HandPart> hand;
     int64_t createdAt = 0;            // unix seconds
     int64_t modifiedAt = 0;
     // Sound of this seed (the plugin's 63-gene sound seed) as JSON text. Opaque
@@ -97,7 +124,15 @@ struct Seed {
         return g;
     }
 
-    static Stage nextStage(Stage s) { return Stage((int(s) + 1) % kNumStages); }
+    // The next stage in growing order that is switched on.
+    Stage nextStage(Stage s) const {
+        size_t i = size_t(std::find(kStageOrder.begin(), kStageOrder.end(), int(s)) - kStageOrder.begin());
+        for (int k = 0; k < kNumStages; ++k) {
+            i = (i + 1) % kStageOrder.size();
+            if (stages[size_t(kStageOrder[i])].on) return Stage(kStageOrder[i]);
+        }
+        return s;
+    }
 };
 
 // The note values of the quantize list: straight, triplet and dotted. Index 0 = off.
@@ -122,8 +157,8 @@ inline float clampf(float v, float lo, float hi) { return std::isfinite(v) ? std
 inline int64_t nowSeconds() { return int64_t(std::time(nullptr)); }
 }  // namespace seed_detail
 
-// Base values for each stage. [ANNAHME] Keimen is sparse and soft, Wachsen is
-// medium, Bluehen is full and bright. Tune by ear.
+// Base values for each stage. [ANNAHME] Keimen is sparse and soft, Wachsen is medium,
+// Wuchern pushes on, Bluehen is full and bright, Welken (off at first) lets go. Tune by ear.
 inline StageSettings baseStage(Stage s) {
     StageSettings st;
     switch (s) {
@@ -142,11 +177,22 @@ inline StageSettings baseStage(Stage s) {
             st.swing = 0.12f;   st.mutationRate = 0.1f;  st.attackMs = 5.0f;   st.releaseMs = 250.0f;
             st.brightness = 0.8f; st.chordComplexity = 0.8f;
             break;
+        case Stage::Wuchern:
+            st.lengthBars = 8;  st.density = 0.65f; st.velocity = 0.78f; st.octaveShift = 0;
+            st.swing = 0.1f;    st.mutationRate = 0.07f; st.attackMs = 15.0f;  st.releaseMs = 320.0f;
+            st.brightness = 0.65f; st.chordComplexity = 0.65f;
+            break;
+        case Stage::Welken:
+            st.on = false;
+            st.lengthBars = 8;  st.density = 0.3f;  st.velocity = 0.6f;  st.octaveShift = 0;
+            st.swing = 0.05f;   st.mutationRate = 0.03f; st.attackMs = 80.0f;  st.releaseMs = 900.0f;
+            st.brightness = 0.35f; st.chordComplexity = 0.6f;
+            break;
     }
     return st;
 }
 
-// A fresh seed with base values: all genes 0.5, the three base stages, new UUID.
+// A fresh seed with base values: all genes 0.5, the base stages, new UUID.
 inline Seed makeBaseSeed(const std::string& name = "Neuer Keimling") {
     Seed s;
     s.uuid = generateUuid();
@@ -177,7 +223,33 @@ inline void sanitise(Seed& s) {
         st.brightness = clampf(st.brightness, 0.0f, 1.0f);
         st.chordComplexity = clampf(st.chordComplexity, 0.0f, 1.0f);
         for (float& o : st.geneOffsets) o = clampf(o, -1.0f, 1.0f);
+        st.lanes &= kAllLanes;
     }
+    if (std::none_of(s.stages.begin(), s.stages.end(), [](const auto& st) { return st.on; })) s.stages[0].on = true;
+    for (auto& v : s.voices) {
+        v.level = clampf(v.level, 0.0f, 1.0f);
+        v.density = clampf(v.density, 0.0f, 1.0f);
+        v.feel = clampf(v.feel, 0.0f, 1.0f);
+        v.octave = std::clamp(v.octave, -2, 2);
+    }
+    s.kick.level = clampf(s.kick.level, 0.0f, 1.0f);
+    s.kick.tune = clampf(s.kick.tune, -12.0f, 12.0f);
+    s.kick.decay = clampf(s.kick.decay, 0.0f, 1.0f);
+    std::vector<HandPart> hand;
+    for (auto& h : s.hand) {
+        if (h.bar < 0 || h.bar >= kMaxBars || laneOf(h.part) < 0) continue;
+        hand.erase(std::remove_if(hand.begin(), hand.end(), [&](const HandPart& x) { return x.bar == h.bar && x.part == h.part; }), hand.end());
+        if (h.notes.size() > 128) h.notes.resize(128);
+        for (auto& n : h.notes) {
+            n.pitch = std::clamp(n.pitch, 0, 127);
+            n.at = std::isfinite(n.at) ? std::clamp(n.at, 0.0, 3.99) : 0.0;
+            n.length = std::isfinite(n.length) ? std::clamp(n.length, 0.02, 16.0) : 0.25;
+            n.velocity = clampf(n.velocity, 0.01f, 1.0f);
+        }
+        std::sort(h.notes.begin(), h.notes.end(), [](const HandNote& x, const HandNote& y) { return x.at < y.at || (x.at == y.at && x.pitch < y.pitch); });
+        hand.push_back(std::move(h));
+    }
+    s.hand = std::move(hand);
     int cs = std::clamp(int(s.currentStage), 0, kNumStages - 1);
     s.currentStage = Stage(cs);
     s.loopBars = std::clamp(s.loopBars, kMinBars, kMaxBars);
@@ -236,6 +308,8 @@ inline void readS(const json::Value& o, const char* k, std::string& out) { if (a
 inline void readI64(const json::Value& o, const char* k, int64_t& out) { if (auto* v = o.find(k)) out = int64_t(v->asNumber(double(out))); }
 }  // namespace seed_detail
 
+inline const char* voiceId(int i) { return i == 0 ? "harmony" : i == 1 ? "melody" : "arp2"; }
+
 inline json::Value toJson(const Seed& s) {
     using namespace seed_detail;
     auto o = json::Value::object();
@@ -281,6 +355,46 @@ inline json::Value toJson(const Seed& s) {
     auto ls = json::Value::array();
     for (const auto& n : s.layerSounds) ls.push(n);
     o["layerSounds"] = std::move(ls);
+    auto hex = [&buf](uint64_t x) { std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(x)); return std::string(buf); };
+    if (s.phaseShuffle) {
+        o["phaseOrder"] = "wild";
+        o["phaseSeed"] = hex(s.phaseSeed);
+    }
+    auto vs = json::Value::array();
+    for (int i = 0; i < kNumVoices; ++i) {
+        const auto& v = s.voices[size_t(i)];
+        auto j = json::Value::object();
+        j["voice"] = voiceId(i);
+        j["on"] = v.on;
+        j["level"] = double(v.level);
+        j["density"] = double(v.density);
+        j["feel"] = double(v.feel);
+        j["octave"] = v.octave;
+        j["dice"] = hex(v.dice);
+        j["sound"] = v.sound;
+        vs.push(std::move(j));
+    }
+    o["voices"] = std::move(vs);
+    auto kick = json::Value::object();
+    kick["on"] = s.kick.on;
+    kick["sample"] = s.kick.sample;
+    kick["level"] = double(s.kick.level);
+    kick["tune"] = double(s.kick.tune);
+    kick["decay"] = double(s.kick.decay);
+    o["kick"] = std::move(kick);
+    if (!s.hand.empty()) {
+        auto hand = json::Value::array();
+        for (const auto& h : s.hand) {
+            auto j = json::Value::object();
+            j["bar"] = h.bar;
+            j["part"] = int(h.part);
+            auto notes = json::Value::array();  // flat: pitch, start, length, velocity
+            for (const auto& n : h.notes) { notes.push(n.pitch); notes.push(n.at); notes.push(n.length); notes.push(double(n.velocity)); }
+            j["notes"] = std::move(notes);
+            hand.push(std::move(j));
+        }
+        o["handNotes"] = std::move(hand);
+    }
     o["createdAt"] = double(s.createdAt);
     o["modifiedAt"] = double(s.modifiedAt);
     auto stages = json::Value::array();
@@ -288,6 +402,8 @@ inline json::Value toJson(const Seed& s) {
         const auto& st = s.stages[size_t(i)];
         auto j = json::Value::object();
         j["stage"] = stageName(Stage(i));
+        j["on"] = st.on;
+        j["lanes"] = st.lanes;
         j["lengthBars"] = st.lengthBars;
         j["density"] = double(st.density);
         j["velocity"] = double(st.velocity);
@@ -308,7 +424,7 @@ inline json::Value toJson(const Seed& s) {
 }
 
 // Builds a complete seed from JSON. Anything missing falls back to the base
-// values, so older or hand-edited files still load with all 3 stages.
+// values, so older or hand-edited files still load with all stages.
 inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error = nullptr) {
     using namespace seed_detail;
     auto failWith = [&](const char* m) -> std::optional<Seed> { if (error) *error = m; return std::nullopt; };
@@ -373,7 +489,50 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
     }
     readI64(o, "createdAt", s.createdAt);
     readI64(o, "modifiedAt", s.modifiedAt);
+    if (auto* p = o.find("phaseOrder"); p && p->isString()) s.phaseShuffle = p->asString() == "wild";
+    if (auto* r = o.find("phaseSeed"); r && r->isString()) s.phaseSeed = std::strtoull(r->asString().c_str(), nullptr, 16);
+    if (auto* arr = o.find("voices"); arr && arr->isArray())
+        for (const auto& j : arr->items())
+            for (int i = 0; i < kNumVoices; ++i) {
+                std::string id, dice;
+                readS(j, "voice", id);
+                if (id != voiceId(i)) continue;
+                auto& v = s.voices[size_t(i)];
+                readB(j, "on", v.on);
+                readF(j, "level", v.level);
+                readF(j, "density", v.density);
+                readF(j, "feel", v.feel);
+                readI(j, "octave", v.octave);
+                readS(j, "dice", dice);
+                v.dice = std::strtoull(dice.c_str(), nullptr, 16);
+                readS(j, "sound", v.sound);
+            }
+    if (auto* k = o.find("kick"); k && k->isObject()) {
+        readB(*k, "on", s.kick.on);
+        readS(*k, "sample", s.kick.sample);
+        readF(*k, "level", s.kick.level);
+        readF(*k, "tune", s.kick.tune);
+        readF(*k, "decay", s.kick.decay);
+    }
+    if (auto* arr = o.find("handNotes"); arr && arr->isArray())
+        for (const auto& j : arr->items()) {
+            if (!j.isObject()) continue;
+            HandPart h{-1, Part::Pad, {}};
+            int part = -1;
+            readI(j, "bar", h.bar);
+            readI(j, "part", part);
+            if (part < 0 || part >= kNumParts) continue;
+            h.part = Part(part);
+            if (auto* notes = j.find("notes"); notes && notes->isArray()) {
+                std::vector<double> x;
+                for (const auto& n : notes->items()) x.push_back(std::clamp(n.asNumber(0.0), -1000.0, 1000.0));
+                for (size_t i = 0; i + 3 < x.size(); i += 4) h.notes.push_back({int(x[i]), x[i + 1], x[i + 2], float(x[i + 3])});
+            }
+            s.hand.push_back(std::move(h));
+        }
     if (auto* arr = o.find("stages"); arr && arr->isArray()) {
+        // A file from before these stages were there keeps its order.
+        for (Stage n : {Stage::Wuchern, Stage::Welken}) s.stage(n).on = false;
         int idx = 0;
         for (const auto& j : arr->items()) {
             int i = idx++;
@@ -382,6 +541,9 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
                     if (n->asString() == stageName(Stage(k))) i = k;
             if (i < 0 || i >= kNumStages || !j.isObject()) continue;
             auto& st = s.stages[size_t(i)];
+            st.on = true;
+            readB(j, "on", st.on);
+            readI(j, "lanes", st.lanes);
             readI(j, "lengthBars", st.lengthBars);
             readF(j, "density", st.density);
             readF(j, "velocity", st.velocity);

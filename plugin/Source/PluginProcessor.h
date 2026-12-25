@@ -1,6 +1,6 @@
 // Keimling processor: the chord engine plays the gene synth.
 //
-// A slot ("Keimling") = harmony seed (24 genes, 3 stages, keimling::Seed) plus
+// A slot ("Keimling") = harmony seed (24 genes, 5 stages, keimling::Seed) plus
 // its sound (km::Seed, stored inside the harmony seed as "sound").
 //
 // Threads:
@@ -10,11 +10,14 @@
 //   changes into the active slot and slot changes back to the parameters. The
 //   audio thread reads sound genes straight from the parameters.
 // - Audio thread: picks slot and stage by song position, plays the notes with
-//   the Sequencer into bass, pad and arp, and live notes into a fourth synth.
+//   the Sequencer into bass, pad, arp, the added voices and the kick, and live
+//   notes into a synth of their own.
 //   It never locks a mutex or allocates (only an offline bounce may rebuild there).
 #pragma once
 
 #include "AiEar.h"
+#include "Ideas.h"
+#include "Kick.h"
 #include "Params.h"
 #include "SoundSeed.h"
 #include "Synth.h"
@@ -75,7 +78,8 @@ public:
 
     // ---- For the arrangement that hosts this Keimling on a track ----
     // Track mode (not saved): while the song plays the own loop is silent, only incoming notes play. Channel 1 is
-    // the bass, 2 the pad, 3 the arpeggio, every other channel the live sound.
+    // the bass, 2 the pad, 3 the arpeggio, 12 to 15 harmony, melody, second arpeggio and kick when they
+    // are switched on, every other channel the live sound.
     void setTrackMode(bool on);
     bool trackMode() const { return trackMode_.load(); }
     struct TrackNote { int part, pitch; double start, length; int velocity; };
@@ -107,7 +111,7 @@ private:
     juce::var harmonyCommand(const juce::String& name, const juce::var& a, bool& handled);
     juce::var chordsVar(int stage) const;
     juce::var notesVar(int stage, double from, double to) const;
-    juce::var choicesVar(int stage, int bar, int pos) const;
+    juce::var choicesVar(int stage, int bar, int pos, const juce::var& draft = {}) const;
     juce::var exportMidi(int stage);
     juce::var clipChordsVar() const;
     juce::var clipNotesVar(double from, double to) const;
@@ -166,11 +170,29 @@ private:
     void localVariation(bool everything);
     juce::var recipeCommand(const juce::String& name, const juce::var& a, bool& handled);  // what "Neue Variation" follows
     juce::var recipesVar() const;
+    // ---- Phases, added voices, kick, single bars and notes (NodeCommands.cpp) ----
+    juce::var nodeCommand(const juce::String& name, const juce::var& a, bool& handled);
+    juce::var nodeVar(const HSeed& s, int stage, int bar) const;           // a bar between its neighbours
+    void applyDraft(HSeed& s, int stage, int bar, const juce::var& draft) const;
+    // Chooses chords. The others in their bars stay, unless these are to be the whole bar;
+    // notes written by hand follow their new chord.
+    static void setChords(HSeed& s, int stage, const std::vector<keimling::FixedChord>& chords, bool wholeBar = false);
+    keimling::PlaySnapshot playing(const HSeed& s, int stage) const;
+    void audition(const HSeed& s, int stage, int bar);
+    void stopAudition();
+    HSeed activeSeed() const { std::lock_guard<std::mutex> lock(bankMutex_); return bank_.seed(bank_.activeSlot()); }
+    juce::var nodeIdeas_;                // what the AI proposed for a bar
+    int nodeIdeasId_ = 0;
+    juce::String growVoice(int lane, const HSeed& s);
+    // Chords that differ from what was saved or loaded: the page asks where to keep them.
+    uint64_t chordMark(int slot) const;
+    void settle(int slot);
+    std::array<uint64_t, keimling::kNumSeedSlots> settled_{}, later_{};
     juce::String openedRecipe_;          // the file that was opened last, for the page
     void tell(const juce::String& text) { aiNote_ = text; ++aiNoteId_; ++harmonyVersion_; }
     uint64_t dice() { return (uint64_t(uint32_t(rng_.nextInt())) << 32) | uint64_t(uint32_t(rng_.nextInt())); }
     ai::Job ai_;
-    struct Asked { bool open = false, everything = false, listen = false, turns = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
+    struct Asked { bool open = false, everything = false, listen = false, turns = false, node = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; };
     Asked asked_;
     std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
     std::atomic<float> songBpm_{120.0f};
@@ -202,22 +224,36 @@ private:
     std::array<juce::String, km::numMacros> macroNames_;
 
     // ---- Slots ----
-    static constexpr int kLayers = 3;            // bass, pad, arp
-    static constexpr int kSynths = kLayers + 1;  // + live notes
-    static constexpr int kAst = km::numBranches; // one more synth for each branch with a snippet
-    static constexpr int kVoices = kSynths + kAst;
-    static constexpr int kAstPart = 4;           // TrackNote::part of the first branch, MIDI channel 5
+    // A synth, its mixer bus, TrackNote::part and MIDI channel - 1 share one number:
+    // 0..2 bass, pad, arp; 3 live notes; 4..10 branches with a snippet; 11..13 harmony,
+    // melody, second arpeggio; 14 the kick (a sample player instead of a synth).
+    static constexpr int kLayers = 3;
+    static constexpr int kSynths = kLayers + 1;
+    static constexpr int kAst = km::numBranches;
+    static constexpr int kAstPart = 4;
+    static constexpr int kExtra = int(keimling::Part::Harmony);
+    static constexpr int kVoices = kExtra + keimling::kNumVoices;
+    static constexpr int kKick = int(keimling::Part::Kick);
+    static constexpr int kBuses = kKick + 1;
+    static constexpr int kLanes = keimling::kNumLanes;
+    static_assert(kAstPart + kAst == kExtra && kKick == kVoices && kBuses == keimling::kNumParts);
+    static bool isAst(size_t s) { return s >= size_t(kAstPart) && s < size_t(kExtra); }
+    static int laneOf(size_t part) { return keimling::laneOf(keimling::Part(part)); }
+    // Lanes 0..5: which kind of sound suits (0 bass, 1 pad, 2 arpeggio).
+    static int kindOf(int lane) { return lane < 3 ? lane : lane == 3 ? 1 : 2; }
     // Everything the audio thread needs from one slot. Immutable once built.
     struct LiveSlot {
         std::array<keimling::PlaySnapshot, keimling::kNumStages> stage;
-        std::array<int, keimling::kNumStages> lengths{};
-        bool loopStages = true;
+        keimling::PhasePath path;
         km::Genome genes{};                          // own sound (the active slot uses the parameters)
-        std::array<bool, kSynths> hasSound{};        // layer has its own sound ...
-        std::array<km::Genome, kSynths> sound{};     // ... this one
+        std::array<bool, kVoices> hasSound{};        // layer has its own sound ...
+        std::array<km::Genome, kVoices> sound{};     // ... this one
         struct OnBranch { int branch = -1; float growth = 0.0f; };
-        std::array<OnBranch, kSynths> onBranch{};    // ... or grows on a branch of the plant
-        std::array<km::Grown, kSynths> grown{};      // ... or has grown out of the DNA and follows it
+        std::array<OnBranch, kVoices> onBranch{};    // ... or grows on a branch of the plant
+        std::array<km::Grown, kVoices> grown{};      // ... or has grown out of the DNA and follows it
+        struct Extra { bool on = false; float level = 0.0f; };
+        std::array<Extra, keimling::kNumVoices> extra{};
+        struct { bool on = false; float level = 0.0f, tune = 0.0f, decay = 1.0f; const km::KickSample* sample = nullptr; } kick;
         std::array<std::array<int8_t, 6>, 12> keyChord{};  // one-finger chords, -1 = unused
         song::SongPtr song;                          // null: a plant without a song
         km::Branches branches{};
@@ -265,8 +301,8 @@ private:
                       *pBend = nullptr, *pCross = nullptr, *pLvlAst = nullptr;
     std::array<std::atomic<float>*, kSynths> pLevel{};
     std::array<std::atomic<float>*, km::numMacros> pMacro{};
-    std::array<std::atomic<float>*, kLayers> pMute{}, pSolo{};
-    bool layerAudible(size_t layer) const;
+    std::array<std::atomic<float>*, kLanes> pMute{}, pSolo{};
+    bool laneAudible(int lane) const;
 
     // ---- Audio thread ----
     void updatePatches(const LiveSlot&, int slot, int stage);
@@ -285,17 +321,18 @@ private:
     std::atomic<int> previewId_{0};
     int previewSeen_ = 0, previewLeft_ = 0;
     juce::AudioBuffer<float> layerBuf_;
-    std::array<float, kVoices> level_{};
+    std::array<float, kBuses> level_{};
+    km::KickPlayer kickPlayer_;
     juce::Reverb reverb_;
     int reverbTail_ = 0;
     juce::MidiMessageCollector uiNotes;
     juce::MidiBuffer generated_, live_in_, midiOut_;
-    std::array<std::array<bool, 128>, kLayers> outOn_{};        // layer notes the MIDI output holds
+    std::array<std::array<bool, 128>, kLanes> outOn_{};        // layer notes the MIDI output holds
     keimling::Sequencer sequencer_;
-    std::array<std::array<int8_t, 128>, kLayers> sounding_{};   // written pitch -> transposed pitch
+    std::array<std::array<int8_t, 128>, kBuses> sounding_{};   // written pitch -> transposed pitch
     struct Held { std::array<int8_t, 6> notes{-1, -1, -1, -1, -1, -1}; bool out = false; };
     std::array<Held, 128> held_{};
-    std::array<std::array<int8_t, 128>, kAstPart + kAst> trackOn_{};    // track notes: written pitch -> played pitch
+    std::array<std::array<int8_t, 128>, kBuses> trackOn_{};    // track notes: written pitch -> played pitch
     bool wasTrack_ = false;
     std::array<int, 128> liveRef_{};
     double sampleRate_ = 44100.0;
@@ -305,7 +342,17 @@ private:
 
     std::atomic<int> pendingLoops_{0};
     std::atomic<double> loopBeat_{0.0}, songBeat_{0.0};
-    std::atomic<int> playStage_{0}, playBar_{0};
+    std::atomic<int> playStage_{0}, playBar_{0}, playStep_{0};
+    // ---- Listening to one bar between its neighbours, once (NodeCommands.cpp) ----
+    using Snap = std::shared_ptr<const keimling::PlaySnapshot>;
+    Snap audition_;                      // written by the message thread, atomically
+    std::deque<Snap> auditions_;         // message thread: keeps the last ones alive for the audio thread
+    std::atomic<int> auditionId_{0};
+    std::atomic<double> auditionBeat_{-1.0};   // -1 = none
+    int auditionSeen_ = 0;               // audio thread from here
+    Snap auditionNow_;
+    double auditionAt_ = 0.0;
+    keimling::Sequencer auditionSeq_;
     std::atomic<bool> running_{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(KeimlingProcessor)

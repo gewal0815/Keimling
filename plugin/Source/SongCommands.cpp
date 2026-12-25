@@ -124,6 +124,7 @@ void KeimlingProcessor::plantSong(const song::SongPtr& s) {
         for (const auto& [layer, role] : layers)
             if (has[size_t(role)]) h.layerSounds[size_t(layer)] = "ast:" + std::to_string(role + 1) + ":0.10";
     });
+    settle(soundSlot_);  // a new plant, not new chords for the old one
     hHistory_[size_t(soundSlot_)].lastTag = {};
     if (!trackMode()) setParam("tempo", float(juce::jlimit(40.0, 240.0, s->bpm)));
 }

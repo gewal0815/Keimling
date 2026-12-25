@@ -97,7 +97,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout()
 
     // ---- Spielen ----
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "phase", 1 }, "Phase",
-           StringArray { "Automatisch", "Keimen", "Wachsen", u8 ("Blühen") }, 0));
+           StringArray { "Automatisch", "Keimen", "Wachsen", u8 ("Blühen"), "Wuchern", "Welken" }, 0));
     l.add (std::make_unique<AudioParameterInt> (ParameterID { "transpose", 1 }, "Transponieren", -12, 12, 0));
     addF ("density", "Dichte +/-", -1, 1, 0, bip);
     for (int i = 0; i < numMacros; ++i) addF (macroId (i), "Makro " + String (i + 1), -1, 1, 0, bip);
@@ -122,6 +122,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout()
     // ---- Lied auf den Ästen ----
     addF ("cross", "Kreuzung +/-", -1, 1, 0, bip);
     addF ("lvlAst", u8 ("Äste"), 0, 1, 0.6f, pct);
+
+    // ---- Weitere Spuren und Kick ----
+    static const std::pair<const char*, const char*> more[] = { { "Harm", "Harmonie" }, { "Mel", "Melodie" }, { "Arp2", "Arpeggio 2" }, { "Kick", "Kick" } };
+    for (const auto& n : more)
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("mute") + n.first, 1 }, String (n.second) + " stumm", false));
+    for (const auto& n : more)
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("solo") + n.first, 1 }, String (n.second) + " solo", false));
     return l;
 }
 } // namespace km

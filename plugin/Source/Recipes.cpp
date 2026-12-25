@@ -130,6 +130,7 @@ juce::String save (const juce::String& wanted, const Seed& s)
     Seed copy = s;
     copy.soundJson.clear();              // Klänge gehören zum Keimling, nicht zur Vorlage
     copy.layerSounds = {};
+    for (auto& v : copy.voices) v.sound.clear();
     auto* o = new juce::DynamicObject();
     const juce::var v (o);
     o->setProperty ("format", "keimling-vorlage");
@@ -154,6 +155,16 @@ void applyOwn (const Seed& from, Seed& to)
     s.currentStage = to.currentStage;
     s.autoAdvance = to.autoAdvance;
     s.loopStages = to.loopStages;
+    s.phaseShuffle = to.phaseShuffle;    // und welche Phasen und Spuren mitspielen
+    s.phaseSeed = to.phaseSeed;
+    for (size_t i = 0; i < s.stages.size(); ++i)
+    {
+        s.stages[i].on = to.stages[i].on;
+        s.stages[i].lanes = to.stages[i].lanes;
+        s.stages[i].lengthBars = to.stages[i].lengthBars;
+    }
+    s.voices = to.voices;
+    s.kick = to.kick;
     s.layerSounds = to.layerSounds;
     s.soundJson = to.soundJson;
     s.createdAt = to.createdAt;

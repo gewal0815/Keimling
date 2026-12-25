@@ -473,7 +473,7 @@ void StudioProcessor::showInKeimlinge()
             {
                 const double at = c->genPos + n.t;
                 if (n.t < -1e-6 || n.t >= c->len - 1e-6 || covered (at)) continue;
-                notes.push_back ({ n.ch >= 1 && n.ch <= 3 ? n.ch - 1 : -1, n.pitch, at, n.len, juce::roundToInt (n.vel * 127) });
+                notes.push_back ({ n.ch >= 1 && keimling::laneOf (keimling::Part (n.ch - 1)) >= 0 ? n.ch - 1 : -1, n.pitch, at, n.len, juce::roundToInt (n.vel * 127) });
                 mix (n.pitch * 16 + n.ch); mix (at); mix (n.len); mix (n.vel);
             }
             for (int b : c->hand) if (! covered (b * 4.0) && std::find (hand.begin(), hand.end(), b) == hand.end()) { hand.push_back (b); mix (b); }

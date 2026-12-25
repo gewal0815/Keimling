@@ -42,6 +42,24 @@ void setTransport (Transport);
 
 struct Scene;                                          // what the layers sound like now, AiEar.h
 
+// One bar to think about: other chords for it, or other pitches for some of its notes.
+struct BarTask
+{
+    bool on = false;
+    juce::String style;                                // "EDM", "Techno" ...
+    std::vector<std::pair<int, keimling::Chord>> before, now, after;   // place in sixteenths, chord
+    struct Note { int pitch; double at, length; };
+    std::vector<Note> notes;                           // empty: the chords are asked for
+    juce::String part;                                 // whose notes, in English
+};
+struct BarIdea
+{
+    juce::String name;
+    std::vector<keimling::FixedChord> chords;          // of the whole bar
+    std::vector<int> pitches;                          // one for each note of the task
+    double jev = -1.0;
+};
+
 struct Request
 {
     keimling::Seed seed;
@@ -51,6 +69,7 @@ struct Request
     juce::String key, model;
     std::shared_ptr<const Scene> scene;   // for new sounds: "everything" or "listen"
     bool listen = false;         // the AI listens and only the sounds change
+    BarTask bar;
 };
 
 struct Result
@@ -60,6 +79,7 @@ struct Result
     juce::String note;           // for the user, in German
     double judge = 0.0, jev = 0.0;
     std::array<juce::String, 3> heard, issue;   // after listening: per layer
+    std::vector<BarIdea> ideas;  // for a BarTask, the best first
     juce::StringArray log;       // what became of each proposal (for tests)
 };
 
@@ -68,6 +88,8 @@ juce::var answerOf (const Reply&);                     // the JSON the model wro
 juce::String requestBody (const Request&, int direction);
 bool applyProposal (const juce::var& proposal, const Request&, keimling::Seed& out, std::array<km::Character, 3>& sounds, juce::String& why);
 juce::String jevBody (const keimling::Seed&);
+juce::String barBody (const Request&, int direction);
+std::vector<BarIdea> barIdeas (const juce::var& answer, const Request&);   // only what is usable
 double jevScore (const juce::var& answer);             // 0..1, below 0 = no usable answer
 constexpr double kJevAccept = 0.4;                     // good enough in any case
 constexpr double kJevEar = 0.35;                       // an analysis: true ones reached 0.30 to 0.90, false ones hardly 0.28
@@ -87,6 +109,7 @@ public:
 private:
     void run() override;
     Result compose();
+    Result composeBar();
     Result listen();
     Result checkKey();
     std::vector<Reply> askAll (const juce::StringArray& urls, const juce::StringArray& bodies, int timeoutMs);

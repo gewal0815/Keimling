@@ -23,6 +23,17 @@ struct FactorySeed
     const char* arp;                // Werks-Klang der Arpeggio-Ebene
     uint64_t variation;
     std::vector<std::pair<int, float>> genes;   // Harmonie-Gene, der Rest bleibt auf 0.5
+    // Für die neueren: Akkordwechsel im Takt, weitere Spuren und ihr Kick
+    struct More
+    {
+        int turns = 0;                  // 2, 4, 8, 16: Raster der Wechsel
+        float amount = 0.5f;
+        const char* harmony = "";       // Klang der Spur, leer = spielt nicht mit
+        const char* melody = "";
+        const char* arp2 = "";
+        const char* kick = "";
+        bool wild = false;              // Phasen in gewürfelter Reihenfolge
+    } more = {};
 };
 const std::vector<FactorySeed>& factorySeeds();
 

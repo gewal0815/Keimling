@@ -6,7 +6,7 @@
 // [ANNAHME] markers flag guesses that must be checked by ear.
 #pragma once
 
-#include "seed/Seed.h"
+#include "Phases.h"
 
 #include <algorithm>
 #include <array>
@@ -71,26 +71,18 @@ inline double quantizeBeat(double beat, double raster, double chordStart, double
 }
 }  // namespace seq_detail
 
-// Which stage plays in a bar of the song: the stages follow each other by their
-// lengths from bar 0, so any place in the song always has the same stage.
-struct StagePos { int stage; int bar; };
-inline StagePos stageAtBar(const std::array<int, kNumStages>& lengths, bool loop, int64_t bar) {
-    int64_t total = 0;
-    for (int l : lengths) total += std::max(1, l);
-    int64_t b = std::max<int64_t>(0, bar);
-    if (loop) b %= total;
-    for (int i = 0; i < kNumStages; ++i) {
-        const int64_t l = std::max(1, lengths[size_t(i)]);
-        if (b < l || i == kNumStages - 1) return {i, int(std::min<int64_t>(b, 1 << 20))};
-        b -= l;
-    }
-    return {0, 0};
-}
-
-inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOffset = 0.0f);
+inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOffset = 0.0f, bool everything = true);
 
 // Builds the snapshot for the seed's current stage.
 inline PlaySnapshot buildSnapshot(const Seed& seed) { return buildSnapshot(seed, seed.currentStage); }
+
+// Written notes count from the key note, taken as -6..+5 around C.
+inline int handKey(int keyPc) { return (keyPc + 6) % 12 - 6; }
+// The factor a stage puts on every velocity. [ANNAHME] 0.7 = unchanged, 0 = 40 %, 1 = 125 %.
+inline double stageVelocity(const StageSettings& st) { return 0.4 + 0.85 * double(st.velocity); }
+
+// The added voices lie high already, a stage only takes them down.
+inline int stageOctave(const StageSettings& st, int lane) { return lane >= 3 ? std::min(0, st.octaveShift) : st.octaveShift; }
 
 // The genome the arranger gets in a stage.
 // [ANNAHME] The stage's chordComplexity is blended 50/50 with the complexity gene.
@@ -101,7 +93,8 @@ inline Genome playGenome(const Seed& seed, Stage stage) {
 }
 
 // densityOffset (-1..1) comes from the performance control and is not saved in the seed.
-inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOffset) {
+// everything = false: only what the arranger writes, for judging many throws quickly.
+inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOffset, bool everything) {
     using namespace seq_detail;
     PlaySnapshot snap;
     snap.stage = stage;
@@ -131,8 +124,7 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     // Seeds of version 1: density thins pad chords (whole chord) and arp notes; bass always plays.
     // All others hand it to the arranger, which fills the bars.
     const double keep = as.stable ? 2.0 : 0.3 + 0.7 * density;
-    // [ANNAHME] Stage velocity 0.7 = unchanged, 0 = 40 %, 1 = 125 %.
-    const double velScale = 0.4 + 0.85 * double(st.velocity);
+    const double velScale = stageVelocity(st);
     const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(stage) << 56);
     const double swing = double(st.swing);
     const double loopLen = snap.loopLengthBeats;
@@ -140,17 +132,33 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     const auto& chords = snap.arrangement.chords;
     const double perBeat = seed.turns ? 4.0 : 2.0;  // the finest step a pad chord starts on
     size_t slot = 0;
-    std::vector<double> taken(128 * 3, -1.0);  // quantized: the last start per part and pitch
+    std::vector<double> taken(128 * size_t(kNumLanes), -1.0);  // quantized: the last start per part and pitch
+
+    std::vector<NoteEvent> written = snap.arrangement.notes;
+    if (everything) {
+        auto join = [&](std::vector<NoteEvent> more) { written.insert(written.end(), more.begin(), more.end()); };
+        auto full = [&](const VoiceSettings& v) { return std::clamp(double(v.density) * (0.4 + 1.2 * density), 0.0, 1.0); };
+        const auto& v = seed.voices;
+        auto wants = [&](int i) { return v[size_t(i)].on && (st.lanes >> (3 + i) & 1); };
+        static const int rates[] = {2, 4, 3};
+        const int rate = rates[detail::geneIndex(g[gene::ArpRate], 3)];
+        if (wants(0)) join(voices::harmony(snap.arrangement, v[0], full(v[0]), seed.randomSeed));
+        if (wants(1)) join(voices::melody(snap.arrangement, v[1], full(v[1]), seed.randomSeed));
+        if (wants(2)) join(voices::counterArp(snap.arrangement, v[2], full(v[2]), seed.randomSeed, rate == 2 ? 4 : rate, detail::geneIndex(g[gene::ArpDirection], 4) != 1));
+        std::stable_sort(written.begin(), written.end(), [](const NoteEvent& a, const NoteEvent& b) { return a.startBeat < b.startBeat; });
+    }
 
     uint64_t idx = 0;
-    for (const auto& n : snap.arrangement.notes) {
+    for (const auto& n : written) {
         ++idx;
-        if (n.part != Part::Bass) {
+        const int lane = laneOf(n.part);
+        if (!(st.lanes >> lane & 1)) continue;
+        if (n.part == Part::Pad || n.part == Part::Arp) {
             // Pad notes of one chord share a key so they are kept or dropped together.
             const uint64_t key = n.part == Part::Pad ? uint64_t(std::llround(std::floor(n.startBeat * perBeat + 1e-6) * 96.0 / perBeat)) + (1ull << 40) : idx;
             if (hash01(thinSeed, key) >= keep) continue;
         }
-        int pitch = n.pitch + 12 * st.octaveShift;
+        int pitch = n.pitch + 12 * (stageOctave(st, lane) + (lane >= 3 ? seed.voices[size_t(lane - 3)].octave : 0));
         if (n.part == Part::Bass) pitch = std::max(pitch, 24);  // keep bass audible
         if (pitch < 0 || pitch > 127) continue;
         // Strummed pad notes swing together with the first note of their chord.
@@ -161,7 +169,7 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
             const double head = chords[slot].startBeat, end = head + chords[slot].lengthBeats;
             at = quantizeBeat(grid, raster, head, end);
             // Notes that fall on the same place and pitch are one note, and a single line stays one.
-            auto& seen = taken[size_t(n.part) * 128 + size_t(n.part == Part::Pad ? pitch : 0)];
+            auto& seen = taken[size_t(lane) * 128 + size_t(n.part == Part::Pad || n.part == Part::Harmony ? pitch : 0)];
             if (std::abs(seen - at) < 1e-6) continue;
             seen = at;
             const double over = std::max(0.0, n.startBeat + n.lengthBeats - end);  // what rang into the next chord still may
@@ -175,6 +183,23 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
         len = std::min(len, loopLen - start + length);  // may ring over the seam
         const int vel = std::clamp(int(std::lround(double(n.velocity) * velScale)), 1, 127);
         snap.notes.push_back({pitch, start, len, vel, n.part});
+    }
+    if (everything) {
+        if (seed.kick.on && (st.lanes >> laneOf(Part::Kick) & 1))
+            for (int b = 0; b < int(std::lround(loopLen)); ++b)
+                snap.notes.push_back({kKickNote, double(b), 0.25, std::clamp(int((b % snap.beatsPerBar == 0 ? 112.0 : 106.0) * (0.75 + 0.25 * double(st.velocity))), 1, 127), Part::Kick});
+        for (const auto& h : seed.hand) {
+            const int lane = laneOf(h.part);
+            if (h.bar >= seed.loopBars || lane < 0 || !(st.lanes >> lane & 1)) continue;
+            if (h.part == Part::Kick ? !seed.kick.on : lane >= 3 && !seed.voices[size_t(lane - 3)].on) continue;
+            const double from = h.bar * snap.beatsPerBar, to = from + snap.beatsPerBar;
+            snap.notes.erase(std::remove_if(snap.notes.begin(), snap.notes.end(), [&](const PlayNote& n) { return n.part == h.part && n.startBeat >= from - 1e-6 && n.startBeat < to - 1e-6; }), snap.notes.end());
+            for (const auto& n : h.notes) {
+                const int pitch = h.part == Part::Kick ? kKickNote : n.pitch + handKey(snap.arrangement.keyPc) + 12 * stageOctave(st, lane);
+                if (pitch < 0 || pitch > 127) continue;
+                snap.notes.push_back({pitch, from + n.at, n.length, std::clamp(int(std::lround(double(n.velocity) * 127.0 * velScale)), 1, 127), h.part});
+            }
+        }
     }
     std::stable_sort(snap.notes.begin(), snap.notes.end(),
                      [](const PlayNote& a, const PlayNote& b) { return a.startBeat < b.startBeat; });

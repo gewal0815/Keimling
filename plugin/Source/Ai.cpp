@@ -272,7 +272,7 @@ String requestBody (const Request& q, int direction)
     st.set ("chord_colour", number (0, 9));
     st.set ("octave", number (-1, 1));
     st.set ("swing", number (0, 4));
-    for (const char* n : { "keimen", "wachsen", "bluehen" }) p.set (n, object (st));
+    for (const char* n : { "keimen", "wachsen", "bluehen" }) p.set (n, object (st));   // Wuchern follows from its neighbours
     if (q.everything)
     {
         for (const auto* k : soundKeys) p.set (k, characterSchema());   // Keimling grows the sounds from these
@@ -446,6 +446,17 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
         st.octaveShift = level (x, "octave", -1, 1);
         st.swing = float (level (x, "swing", 0, 4)) / 10.0f;
     }
+    {   // Wuchern lies between growing and blooming
+        const auto &a = out.stage (Stage::Wachsen), &b = out.stage (Stage::Bluehen);
+        auto& st = out.stage (Stage::Wuchern);
+        auto mid = [] (float x, float y) { return 0.5f * (x + y); };
+        if (q.everything) st.density = mid (a.density, b.density);
+        st.velocity = mid (a.velocity, b.velocity);
+        st.brightness = mid (a.brightness, b.brightness);
+        st.chordComplexity = mid (a.chordComplexity, b.chordComplexity);
+        st.octaveShift = a.octaveShift;
+        st.swing = mid (a.swing, b.swing);
+    }
     if (q.everything)
     {
         for (size_t i = 0; i < 3; ++i)
@@ -479,10 +490,11 @@ String jevBody (const Seed& s)
     auto choice = [] (const char* ask, const char* good, const char* bad)
     { return obj ({ { "type", "choice" }, { "instructions", ask }, { "criteria", obj ({ { "good", good }, { "bad", bad } }) } }); };
     String stages;
-    for (int i = 0; i < kNumStages; ++i)
+    for (const int i : kStageOrder)
     {
         const auto& st = s.stages[(size_t) i];
-        stages << (i ? "; " : "") << stageName (Stage (i)) << ": density " << juce::roundToInt (st.density * 100) << " %, loudness "
+        if (! st.on) continue;
+        stages << (stages.isNotEmpty() ? "; " : "") << stageName (Stage (i)) << ": density " << juce::roundToInt (st.density * 100) << " %, loudness "
                << juce::roundToInt (st.velocity * 100) << " %, brightness " << juce::roundToInt (st.brightness * 100) << " %";
     }
     auto pick = [&] (const juce::StringArray& from, int g) { return from[detail::geneIndex (s.genome[(size_t) g], from.size())]; };
@@ -500,7 +512,7 @@ String jevBody (const Seed& s)
                              "every step has a clear harmonic function and the loop closes well", "some steps wander without function, or the loop does not close") },
         { "parts", choice ("Do the bass, pad and arpeggio patterns work together in this style?",
                            "the patterns complement each other", "the patterns get in each other's way or do not fit the style") },
-        { "stages", choice ("Do the three stages build up sensibly from first to last?",
+        { "stages", choice ("Do the stages build up sensibly from first to last?",
                             "energy rises or holds from stage to stage", "the build-up is broken") } }) } }), true);
 }
 
@@ -558,7 +570,7 @@ bool Job::take (Result& r)
 }
 void Job::run()
 {
-    auto r = checking_ ? checkKey() : req_.listen && req_.scene ? listen() : compose();
+    auto r = checking_ ? checkKey() : req_.listen && req_.scene ? listen() : req_.bar.on ? composeBar() : compose();
     req_.scene = nullptr;
     req_.key = {};
     if (threadShouldExit()) return;
@@ -602,6 +614,196 @@ static String troubleText (const std::vector<Reply>& r)
     if (worst == 0) return "Keine Antwort von der KI.";
     if (worst == 429) return u8 ("Die KI ist gerade überlastet.");
     return worst == 200 ? "Die KI hatte keinen brauchbaren Vorschlag." : "Die KI meldet Fehler " + String (worst) + ".";
+}
+
+// ---------------------------------------------------------------------------
+// One bar: other chords or other notes, in a style the user chose
+// ---------------------------------------------------------------------------
+static String barText (const std::vector<std::pair<int, Chord>>& list, bool flat)
+{
+    String t;
+    for (const auto& [pos, c] : list) t << (t.isEmpty() ? "" : ", ") << spelled (u8 (c.name()), flat) << (pos > 0 ? " on beat " + beatName (pos) : String());
+    return t;
+}
+static String noteName (int p, bool flat) { return spelled (pitchClassName (p % 12), flat) + String (p / 12 - 1); }
+
+String barBody (const Request& q, int direction)
+{
+    const auto& s = q.seed;
+    const auto& b = q.bar;
+    const bool flat = flatKey (s), notes = ! b.notes.empty();
+    juce::StringArray names, beats { "1" };
+    for (const auto& c : allowed (s)) names.addIfNotAlreadyThere (spelled (u8 (c.name()), flat));
+    beats.addArray (beatNames (16));
+
+    juce::NamedValueSet chord, idea, top;
+    chord.set ("beat", words (beats));
+    chord.set ("chord", words (names));
+    idea.set ("name", obj ({ { "type", "string" } }));
+    if (notes) idea.set ("pitches", obj ({ { "type", "array" }, { "items", obj ({ { "type", "integer" } }) } }));
+    else idea.set ("chords", obj ({ { "type", "array" }, { "items", object (chord) } }));
+    top.set ("ideas", obj ({ { "type", "array" }, { "items", object (idea) } }));
+
+    String sys = "You are a producer and harmony expert for electronic music. Answer with JSON only. Give exactly 3 different ideas. name is a short German description of the idea, 2 to 4 words. ";
+    if (notes)
+        sys << "The user marked notes of one part in one bar and wants other pitches for them; rhythm and length stay. "
+               "pitches holds one MIDI number for each marked note, in the same order. Stay in the key. Notes on a beat and long notes belong to the chord that sounds. "
+               "The line has a direction and leads into the next bar.";
+    else
+        sys << "The user wants other chords for one bar of a loop. chords lists them in time order, the first one on beat 1. Between 1 and 4 chords. "
+               "Each chord leads by function to the next, the first follows the bar before and the last leads into the bar after. Neighbouring chords differ. "
+               "At least one idea is simple, at least one is bold.";
+    String user;
+    user << "Style: " << (b.style.isEmpty() ? String ("electronic") : b.style) << ". Key: " << keyName (s) << " " << scaleName (scaleOf (s)) << ". Bar before: " << barText (b.before, flat)
+         << ". This bar now: " << barText (b.now, flat) << ". Bar after: " << barText (b.after, flat) << ". ";
+    if (notes)
+    {
+        user << "Marked notes of the " << b.part << ": ";
+        for (const auto& n : b.notes) user << noteName (n.pitch, flat) << " (" << n.pitch << ") on beat " << String (n.at + 1.0, 2) << " for " << String (n.length, 2) << " beats; ";
+    }
+    static const char* const ways[] = { "Think of what this style does at a drop.", "Think of tension that is resolved in the next bar." };
+    user << ways[direction % 2] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
+
+    juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", user } }) };
+    auto body = obj ({ { "model", q.model }, { "messages", messages }, { "max_tokens", 1200 },
+                       { "response_format", obj ({ { "type", "json_schema" },
+                           { "json_schema", obj ({ { "name", "bar" }, { "strict", true }, { "schema", object (top) } }) } }) },
+                       { "provider", obj ({ { "require_parameters", true }, { "sort", "latency" }, { "data_collection", "deny" } }) } });
+    for (const auto& m : models())
+        if (q.model == m.id && m.effort != nullptr) body.getDynamicObject()->setProperty ("reasoning", obj ({ { "effort", m.effort } }));
+    return juce::JSON::toString (body, true);
+}
+
+std::vector<BarIdea> barIdeas (const var& v, const Request& q)
+{
+    std::vector<BarIdea> out;
+    const auto* list = v["ideas"].getArray();
+    if (list == nullptr) return out;
+    const bool flat = flatKey (q.seed);
+    const auto chords = allowed (q.seed);
+    juce::StringArray beats { "1" };
+    beats.addArray (beatNames (16));
+    const int key = detail::geneIndex (q.seed.genome[gene::Key], 12);
+    const auto& steps = scaleSteps (scaleOf (q.seed));
+    for (const auto& one : *list)
+    {
+        if (out.size() >= 4) break;
+        BarIdea x;
+        x.name = one["name"].toString().trim().substring (0, 40);
+        bool ok = true;
+        if (q.bar.notes.empty())
+        {
+            if (const auto* a = one["chords"].getArray())
+                for (const auto& c : *a)
+                {
+                    const int pos = beats.indexOf (c["beat"].toString());
+                    const auto it = std::find_if (chords.begin(), chords.end(), [&] (const Chord& k) { return c["chord"].toString() == spelled (u8 (k.name()), flat); });
+                    if (pos < 0 || it == chords.end() || (! x.chords.empty() && pos <= x.chords.back().pos)) { ok = false; break; }
+                    if (! x.chords.empty() && x.chords.back().degree == it->degree && x.chords.back().typeIndex == it->typeIndex) continue;
+                    x.chords.push_back ({ 0, pos, it->degree, it->typeIndex });
+                }
+            ok = ok && ! x.chords.empty() && x.chords.size() <= 6 && x.chords.front().pos == 0;
+            if (ok && x.chords.size() == q.bar.now.size())   // what is there already is no idea
+                ok = ! std::equal (x.chords.begin(), x.chords.end(), q.bar.now.begin(), [] (const FixedChord& a, const auto& b)
+                                   { return a.pos == b.first && a.degree == b.second.degree && a.typeIndex == b.second.typeIndex; });
+        }
+        else
+        {
+            const auto* a = one["pitches"].getArray();
+            ok = a != nullptr && a->size() == (int) q.bar.notes.size();
+            bool moved = false;
+            for (int i = 0; ok && i < a->size(); ++i)
+            {
+                const auto& n = q.bar.notes[(size_t) i];
+                const auto& raw = a->getReference (i);
+                if (! (raw.isInt() || raw.isInt64() || raw.isDouble())) { ok = false; break; }
+                int p = juce::roundToInt (juce::jlimit (-1000.0, 1000.0, (double) raw));
+                if (std::abs (p - n.pitch) > 14) { ok = false; break; }
+                const Chord* sounds = nullptr;
+                for (const auto& c : q.bar.now) if (c.first * 0.25 <= n.at + 1e-6) sounds = &c.second;
+                const bool heavy = std::abs (n.at - std::round (n.at)) < 0.03 || n.length >= 1.0;
+                auto fits = [&] (int k)
+                {
+                    if (std::find (steps.begin(), steps.end(), ((k - key) % 12 + 12) % 12) == steps.end()) return false;
+                    return ! heavy || sounds == nullptr || std::any_of (sounds->notes.begin(), sounds->notes.end(), [&] (int c) { return (c - k) % 12 == 0; });
+                };
+                for (int d = 0; d < 7; ++d)
+                    if (fits (p - d) || fits (p + d)) { p = fits (p - d) ? p - d : p + d; break; }
+                moved = moved || p != n.pitch;
+                x.pitches.push_back (juce::jlimit (0, 127, p));
+            }
+            ok = ok && moved;
+        }
+        if (ok && std::none_of (out.begin(), out.end(), [&] (const BarIdea& o)
+            { return o.pitches == x.pitches && o.chords.size() == x.chords.size() && std::equal (o.chords.begin(), o.chords.end(), x.chords.begin(), [] (auto& f, auto& g) { return f.pos == g.pos && f.degree == g.degree && f.typeIndex == g.typeIndex; }); }))
+            out.push_back (std::move (x));
+    }
+    return out;
+}
+
+static String barJev (const Request& q, const BarIdea& x)
+{
+    const bool flat = flatKey (q.seed);
+    const auto& steps = scaleSteps (scaleOf (q.seed));
+    String now, line;
+    if (x.pitches.empty())
+        for (const auto& c : x.chords)
+            now << (now.isEmpty() ? "" : ", ") << spelled (String (pitchClassName ((detail::geneIndex (q.seed.genome[gene::Key], 12) + steps[(size_t) c.degree]) % 12)) + chordTypes()[(size_t) c.typeIndex].suffix, flat)
+                << (c.pos > 0 ? " on beat " + beatName (c.pos) : String());
+    else
+    {
+        now = barText (q.bar.now, flat);
+        for (size_t i = 0; i < x.pitches.size(); ++i) line << noteName (x.pitches[i], flat) << " on beat " << String (q.bar.notes[i].at + 1.0, 2) << "; ";
+    }
+    auto state = obj ({ { "key", keyName (q.seed) + " " + scaleName (scaleOf (q.seed)) }, { "bar_before", barText (q.bar.before, flat) }, { "this_bar", now },
+                        { "bar_after", barText (q.bar.after, flat) }, { "style", q.bar.style } });
+    if (line.isNotEmpty()) state.getDynamicObject()->setProperty ("notes_of_the_" + q.bar.part.replaceCharacter (' ', '_'), line);
+    const char* ask = x.pitches.empty() ? "Judge as an experienced producer. Do the chords of this bar follow the bar before by function and lead into the bar after?"
+                                        : "Judge as an experienced producer. Do these notes form a line that fits the chords of the bar and leads into the bar after?";
+    return juce::JSON::toString (obj ({ { "model", "typesafe/jev-1.13" }, { "state", state }, { "questions", obj ({
+        { "harmony", obj ({ { "type", "choice" }, { "instructions", ask }, { "criteria", obj ({ { "good", "it connects naturally on both sides" }, { "bad", "it sounds like a mistake between its neighbours" } }) } }) } }) } }), true);
+}
+
+Result Job::composeBar()
+{
+    Result res;
+    if (req_.key.isEmpty()) req_.key = key::load();
+    if (req_.key.isEmpty()) { res.note = u8 ("Der KI-Schlüssel ließ sich nicht lesen."); return res; }
+    const auto answers = askAll ({ chatUrl }, { barBody (req_, 0), barBody (req_, 1) }, 8000);
+    if (threadShouldExit()) return {};
+    for (const auto& a : answers)
+    {
+        if (a.status != 200) continue;
+        for (auto& x : barIdeas (answerOf (a), req_))
+        {
+            auto same = [&] (const BarIdea& o)
+            {
+                return o.pitches == x.pitches && o.chords.size() == x.chords.size()
+                    && std::equal (o.chords.begin(), o.chords.end(), x.chords.begin(), [] (auto& f, auto& g) { return f.pos == g.pos && f.degree == g.degree && f.typeIndex == g.typeIndex; });
+            };
+            if (std::none_of (res.ideas.begin(), res.ideas.end(), same)) res.ideas.push_back (std::move (x));
+        }
+    }
+    if (res.ideas.empty()) { res.note = troubleText (answers); return res; }
+    juce::StringArray ask;
+    for (const auto& x : res.ideas) ask.add (barJev (req_, x));
+    const auto scores = askAll ({ jevUrl }, ask, 2500);
+    if (threadShouldExit()) return {};
+    bool any = false;
+    for (size_t i = 0; i < res.ideas.size(); ++i)
+        if (scores[i].status == 200)
+        {
+            const auto p = juce::JSON::parse (scores[i].body)["answers"]["harmony"]["probabilities"]["good"];
+            if (p.isDouble() || p.isInt()) { res.ideas[i].jev = juce::jlimit (0.0, 1.0, (double) p); any = true; }
+        }
+    std::stable_sort (res.ideas.begin(), res.ideas.end(), [] (const BarIdea& a, const BarIdea& b) { return a.jev > b.jev; });
+    if (any)
+        res.ideas.erase (std::remove_if (res.ideas.begin(), res.ideas.end(), [] (const BarIdea& x) { return x.jev >= 0.0 && x.jev < kJevFloor; }), res.ideas.end());
+    if (res.ideas.empty()) { res.note = u8 ("Kein Vorschlag der KI hat die Prüfung bestanden."); return res; }
+    if (res.ideas.size() > 5) res.ideas.resize (5);
+    res.ok = true;
+    res.note = any ? u8 ("Vorschläge der KI, von Jev geprüft") : u8 ("Vorschläge der KI, nur mit festen Regeln geprüft");
+    return res;
 }
 
 Result Job::compose()

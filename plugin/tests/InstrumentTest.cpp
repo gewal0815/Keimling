@@ -230,9 +230,9 @@ int main (int argc, char** argv)
 
     // ---------- Phasen folgen der Songposition ----------
     {
-        // Grundwerte: Keimen 8, Wachsen 16, Blühen 16 Takte
+        // Grundwerte: Keimen 8, Wachsen 16, Wuchern 8, Blühen 16 Takte
         head.playing = true;
-        const std::pair<int, int> at[] = { { 0, 0 }, { 7, 0 }, { 8, 1 }, { 23, 1 }, { 24, 2 }, { 39, 2 }, { 40, 0 }, { 48, 1 } };
+        const std::pair<int, int> at[] = { { 0, 0 }, { 7, 0 }, { 8, 1 }, { 23, 1 }, { 24, 3 }, { 31, 3 }, { 32, 2 }, { 47, 2 }, { 48, 0 }, { 56, 1 } };
         bool ok = true;
         for (auto [bar, stage] : at)
         {
@@ -241,7 +241,7 @@ int main (int argc, char** argv)
             if ((int) p.positionVar()["s"] != stage) { ok = false; std::printf ("   Takt %d: Phase %d\n", bar, (int) p.positionVar()["s"]); }
         }
         CHECK (ok, "jede Songposition hat ihre feste Phase");
-        host (p, "phase", 1.0f); p.syncNow(); head.beat = 0; render (p, head, 0.1);
+        host (p, "phase", 0.6f); p.syncNow(); head.beat = 0; render (p, head, 0.1);
         CHECK ((int) p.positionVar()["s"] == 2 && ! (bool) p.harmonyVar()["autoAdvance"], "Phase automatisierbar");
         host (p, "phase", 0.0f); p.syncNow();
         CHECK ((bool) p.harmonyVar()["autoAdvance"], "zurück auf automatisch");
@@ -644,6 +644,149 @@ int main (int argc, char** argv)
         }
         CHECK (kept, "Gesperrte Gene bleiben beim Zufallsklang stehen");
         CHECK (! km::parseGrown ("dna:zz").on && ! km::parseGrown ("").on && km::parseGrown ("dna:80").on, "Kaputte Klangtexte werden erkannt");
+    }
+
+    // ---------- Phasen, weitere Spuren, Kick, Node-Fenster ----------
+    {
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr;
+        Head h; q.setPlayHead (&h); q.setPlayConfigDetails (0, 2, 48000, 256); q.prepareToPlay (48000, 256);
+        auto cmd = [&] (const char* n, std::initializer_list<std::pair<const char*, var>> a = {}) { return q.command (n, args (a)); };
+        auto state = [&] { return q.harmonyVar(); };
+        auto notes = [&] (int stage, int part, double from = 0, double to = 512)
+        {
+            std::vector<std::array<int, 3>> out;
+            const auto v = cmd ("h.notes", { { "s", stage }, { "from", from }, { "to", to } });
+            for (int i = 0; i < v.size(); i += 5) if ((int) v[i] == part) out.push_back ({ (int) v[i + 1], (int) v[i + 2], (int) v[i + 3] });
+            return out;
+        };
+        // Takte und Phasenlänge sind zweierlei
+        const auto lengths = juce::JSON::toString (state()["path"]);
+        cmd ("h.set", { { "k", "loopBars" }, { "v", 24 } });
+        CHECK ((int) state()["loopBars"] == 24 && juce::JSON::toString (state()["path"]) == lengths, "Mehr Takte ändern keine Phasenlänge");
+        CHECK (! (bool) state()["ask"], "Mehr Takte sind kein Akkordwechsel");
+        cmd ("h.set", { { "k", "loopBars" }, { "v", 8 } });
+        // Spuren
+        const auto pad = notes (2, 1), arp = notes (2, 2);
+        for (int i = 0; i < 3; ++i) cmd ("h.voice", { { "i", i }, { "k", "on" }, { "v", true } });
+        cmd ("h.kick", { { "k", "on" }, { "v", true } });
+        CHECK (! notes (2, 11).empty() && ! notes (2, 12).empty() && ! notes (2, 13).empty(), "Harmonie, Melodie und zweites Arpeggio spielen");
+        CHECK (notes (2, 14).size() == 32 && notes (2, 14)[5][1] == 5 * 96, "Kick auf jedem Viertel");
+        CHECK (notes (2, 1) == pad && notes (2, 2) == arp, "Neue Spuren lassen die anderen in Ruhe");
+        const auto mel = notes (2, 12);
+        cmd ("h.voice", { { "i", 1 }, { "k", "dice" } });
+        CHECK (notes (2, 12) != mel && notes (2, 1) == pad, "Melodie einzeln würfeln");
+        cmd ("h.kick", { { "k", "sample" }, { "v", "808-tief" } });
+        cmd ("h.kick", { { "k", "sample" }, { "v", "gibtsnicht" } });
+        CHECK (state()["kick"]["sample"].toString() == "808-tief", "Kick wählen, Unbekanntes wird nicht gespeichert");
+        // Der Kick ist zu hören: allein, mit jedem Klang
+        q.params.getParameter ("soloKick")->setValueNotifyingHost (1.0f);
+        const auto info = cmd ("h.info");
+        bool loud = info["kicks"].size() == 8;
+        for (const auto& k : *info["kicks"].getArray())
+        {
+            cmd ("h.kick", { { "k", "sample" }, { "v", k["id"] } });
+            h.beat = 32 * 4.0; h.playing = true;
+            const auto r = render (q, h, 4);
+            loud = loud && r.rms > 0.01 && r.peak < 1.0f && r.finite;
+            if (r.rms <= 0.01) std::printf ("   %s: %.4f\n", k["id"].toString().toRawUTF8(), r.rms);
+        }
+        CHECK (loud, "Alle acht Kicks klingen");
+        q.params.getParameter ("muteKick")->setValueNotifyingHost (1.0f);
+        render (q, h, 8);
+        const auto still = render (q, h, 4);
+        CHECK (still.rms < 1e-3 && still.midi.empty(), "Kick stumm: kein Ton, kein MIDI");
+        q.params.getParameter ("soloKick")->setValueNotifyingHost (0.0f);
+        q.params.getParameter ("muteKick")->setValueNotifyingHost (0.0f);
+        std::set<int> channels;
+        for (const auto& m : render (q, h, 32).midi) if (m.isNoteOn()) channels.insert (m.getChannel());
+        CHECK (channels.count (12) && channels.count (13) && channels.count (14) && channels.count (15), "Neue Spuren auf Kanal 12 bis 15");
+        h.playing = false;
+        CHECK (balance (render (q, h, 4)) <= 0, "Stopp beendet alle Töne");
+        // Wer in einer Phase spielt
+        cmd ("h.stageSet", { { "s", 2 }, { "k", "lanes" }, { "v", 127 & ~(1 << 6) & ~1 } });
+        CHECK (notes (2, 14).empty() && notes (2, 0).empty() && ! notes (1, 14).empty(), "Spuren je Phase");
+        cmd ("h.stageReset", { { "s", 2 } });
+        CHECK (! notes (2, 14).empty(), "Phase auf Grundwerte");
+        cmd ("h.stageSet", { { "s", 4 }, { "k", "on" }, { "v", true } });
+        CHECK (state()["path"].size() == 5 && (int) state()["path"][2][0] == 3 && (int) state()["path"][4][0] == 4, "Fünf Phasen der Reihe nach");
+        std::set<juce::String> orders;
+        for (int i = 0; i < 6; ++i) orders.insert (juce::JSON::toString (cmd ("h.phaseOrder", { { "wild", true } })["path"]));
+        CHECK (orders.size() > 2, "Phasen würfeln");
+        cmd ("h.phaseOrder", { { "wild", false } });
+
+        // Mehrere Akkorde auf einmal, die Frage danach
+        cmd ("h.save");
+        const auto was = chordNames (q);
+        const auto uuid = state()["uuid"].toString();
+        juce::Array<var> places;
+        for (int b : { 0, 2, 5 }) places.add (juce::Array<var> { b, 0 });
+        cmd ("h.fix", { { "s", 0 }, { "bar", 0 }, { "pos", 0 }, { "d", 4 }, { "t", 5 }, { "places", places } });
+        int same = 0;
+        const auto now = cmd ("h.chords", { { "s", 0 } });
+        for (const auto& c : *now["chords"].getArray())
+            if ((int) c[4] == 0 && ((int) c[3] == 0 || (int) c[3] == 2 || (int) c[3] == 5)) same += (int) c[5];
+        CHECK (same == 3 && (bool) state()["ask"], "Drei Akkorde auf einmal, Keimling fragt nach");
+        cmd ("h.later");
+        CHECK (! (bool) state()["ask"], "Später");
+        const auto copied = cmd ("h.saveCopy", { { "name", "Kopie" } });
+        CHECK ((bool) copied["saved"] && copied["uuid"].toString() != uuid && ! (bool) copied["ask"], "Als Kopie sichern");
+        cmd ("h.undo"); cmd ("h.undo");
+        CHECK (chordNames (q) == was && state()["uuid"].toString() == uuid, "Rückgängig bis zum alten Keimling");
+
+        // Ein Entwurf im Node-Fenster ändert nichts, bis er übernommen wird
+        auto draft = [] (const char* json) { return juce::JSON::parse (juce::String (json)); };
+        const auto steps = draft (R"([{"chords":[{"pos":0,"d":3,"t":0},{"pos":8,"d":4,"t":0}]},{"notes":{"4":[[72,0,1,100],[74,1.5,0.5,90]]}}])");
+        const auto before = juce::JSON::toString (cmd ("h.chords", { { "s", 1 } })["chords"]);
+        const auto win = cmd ("h.node", { { "s", 1 }, { "bar", 3 }, { "draft", steps } });
+        int mine = 0;
+        const auto flat = win["notes"][1];
+        for (int i = 0; i < flat.size(); i += 5) mine += (int) flat[i] == 4 && ((int) flat[i + 1] == 72 || (int) flat[i + 1] == 74) && ((int) flat[i + 4] == 100 || (int) flat[i + 4] == 90);
+        CHECK (win["chords"].size() == 3 && win["chords"][1].size() == 2 && mine == 2, "Node-Fenster zeigt den Entwurf");
+        CHECK (juce::JSON::toString (cmd ("h.chords", { { "s", 1 } })["chords"]) == before, "Entwurf ändert noch nichts");
+        CHECK (cmd ("h.ideas", { { "s", 1 }, { "bar", 3 } }).size() > 12, "Beispiele für den Takt");
+        // Vorhören: drei Takte, einmal
+        CHECK ((bool) cmd ("h.nodePlay", { { "s", 1 }, { "bar", 3 }, { "draft", steps } }), "Vorhören beginnt");
+        const auto heard = render (q, h, 11.5);
+        CHECK ((double) q.positionVar()["au"] > 11.0 && heard.rms > 0.003, "Vorhören spielt drei Takte");
+        render (q, h, 2);
+        const auto after = render (q, h, 13);
+        int ons = 0; for (const auto& m : after.midi) ons += m.isNoteOn();
+        CHECK ((double) q.positionVar()["au"] < 0 && ons == 0, "Vorhören endet von selbst und wiederholt nicht");
+        cmd ("h.nodePlay", { { "s", 1 }, { "bar", 3 } }); render (q, h, 2); cmd ("h.nodeStop");
+        CHECK (balance (render (q, h, 1)) <= 0 && (double) q.positionVar()["au"] < 0, "Vorhören anhalten");
+        cmd ("h.nodeTake", { { "s", 1 }, { "bar", 3 }, { "draft", steps } });
+        const auto taken = notes (1, 12, 12, 16);
+        CHECK (taken.size() == 2 && taken[0][0] == 72 && taken[1][1] == int (13.5 * 96) && (bool) state()["ask"], "Entwurf übernehmen");
+        // Die Handnoten gehen mit einem neuen Akkord mit und bleiben bei einer neuen Variation
+        cmd ("h.fix", { { "s", 1 }, { "bar", 3 }, { "pos", 0 }, { "d", 0 }, { "t", 0 } });
+        CHECK (notes (1, 12, 12, 16).size() == 2, "Handnoten bleiben beim Akkordwechsel");
+        const auto hand = notes (1, 12, 12, 16);
+        cmd ("h.variation");
+        CHECK (notes (1, 12, 12, 16) == hand, "Neue Variation lässt Handnoten stehen");
+        // Markierte Noten verschieben und löschen
+        juce::Array<var> picks { var (juce::Array<var> { 4, hand[0][0], hand[0][1] / 96.0 }) };
+        cmd ("h.notesEdit", { { "s", 1 }, { "picks", picks }, { "op", "semi" }, { "v", 12 } });
+        CHECK (notes (1, 12, 12, 16)[0][0] == hand[0][0] + 12, "Note eine Oktave höher");
+        CHECK (! (bool) cmd ("h.notesEdit", { { "s", 1 }, { "picks", picks }, { "op", "delete" } }), "Was nicht da ist, wird nicht geändert");
+        const auto bass = notes (1, 0, 0, 4);
+        juce::Array<var> low;
+        for (const auto& n : bass) low.add (juce::Array<var> { 0, n[0], n[1] / 96.0 });
+        cmd ("h.notesEdit", { { "s", 1 }, { "picks", low }, { "op", "delete" } });
+        CHECK (! bass.empty() && notes (1, 0, 0, 4).empty(), "Bass eines Takts löschen");
+        for (int i = 0; i < 4; ++i) cmd ("h.undo");
+        CHECK (notes (1, 12, 12, 16) == taken, "Vier Schritte zurück");
+        for (int i = 0; i < 4; ++i) cmd ("h.redo");
+        CHECK (notes (1, 0, 0, 4).empty() && notes (1, 12, 12, 16)[0][0] == hand[0][0] + 12, "Vier Schritte vor");
+        // Alles steht im Projekt
+        juce::MemoryBlock mb; q.getStateInformation (mb);
+        const auto twin = std::make_unique<KeimlingProcessor>();
+        twin->setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto a = q.trackNotes (512), b = twin->trackNotes (512);
+        CHECK (a.size() == b.size() && std::equal (a.begin(), a.end(), b.begin(), [] (auto& x, auto& y) { return x.part == y.part && x.pitch == y.pitch && std::abs (x.start - y.start) < 1e-6 && x.velocity == y.velocity; }), "Spuren, Kick und Handnoten stehen im Projekt");
+        cmd ("h.unlockAll");
+        CHECK ((int) state()["hand"] == 0, "Alle lösen gibt auch die Noten frei");
+        q.command ("h.delete", args ({ { "uuid", uuid } })); q.command ("h.delete", args ({ { "uuid", copied["uuid"] } }));
+        q.setPlayHead (nullptr);
     }
 
     // ---------- Vorschläge der KI ----------

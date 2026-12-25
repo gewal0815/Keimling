@@ -6,7 +6,7 @@ Ein Instrument, bei dem Musik wie eine Pflanze aus einem Samen wächst. Zwei DNA
   einen Loop von 1 bis 128 Takten, nur mit spielbaren Akkorden.
 - **Klang-DNA (66 Gene):** der eingebaute Synthesizer (3 Oszillatoren, 2 Filter, 3 Hüllkurven, 2 LFOs, Effekte).
 
-Ein **Keimling** (Slot) besteht aus beiden plus 3 Phasen (Keimen, Wachsen, Blühen). Keimling läuft als **VST3**
+Ein **Keimling** (Slot) besteht aus beiden plus 5 Phasen (Keimen, Wachsen, Wuchern, Blühen, Welken). Keimling läuft als **VST3**
 (Windows, macOS), **AU** (macOS) und **Standalone-App**.
 
 ## Bedienung
@@ -33,7 +33,12 @@ Speichern, Rückgängig/Wiederholen. „Mehr“ enthält Kopieren, Zurücksetzen
   House, Techno und mehr. Eigene Vorlagen speichern, laden und löschen. Mit KI-Schlüssel schreibt auch die KI Wechsel, Jev prüft sie.
 - **Dichte 100 %** spielt Bass, Pad und Arpeggio in jedem Takt. Ab 50 % ist die Harmonie in jedem Takt zu hören.
 - **MIDI-Datei** schreibt einen Durchlauf mit drei Spuren nach `Dokumente/Keimling/MIDI`.
-- **Phasen** Keimen, Wachsen, Blühen mit eigenen Einstellungen. Automatisch folgen sie der Songposition:
+- **Ansicht** 4, 8, 16, 32 oder Alle zeigt so viele Takte, ohne den Loop („Takte“) zu ändern. Strg und Mausrad zoomt.
+- **Spuren**: „+ Spur“ nimmt Harmonie, Melodie, ein zweites Arpeggio und einen 4/4-Kick dazu. Rechtsklick auf eine Spur stellt sie ein.
+- **Markieren** mit Klick, Strg, Umschalt oder Rahmen, **ändern** mit Rechtsklick. Doppelklick öffnet das **Node-Fenster** für den Takt:
+  Akkorde und Noten von Hand, mit Beispielen oder KI, „Vorhören“ zusammen mit den Nachbartakten.
+- Nach neuen Akkorden fragt Keimling, ob sie in diesem Keimling, als Kopie oder später gesichert werden.
+- **Phasen** Keimen, Wachsen, Wuchern, Blühen, Welken mit eigenen Einstellungen (Rechtsklick), auch welche Spuren darin spielen. „Phasen würfeln“ mischt die Reihenfolge. Automatisch folgen sie der Songposition:
   Ein Takt im Song hat immer dieselbe Phase. Der Punkt zeigt die spielende Phase, der Reiter die bearbeitete.
 - **Harmonie, Bass, Pad, Arpeggio, Ausdruck** sind die 24 Harmonie-Gene als Regler, **DNA** zeigt sie als Strang.
   Bass, Pad und Arpeggio können aus der DNA gewachsene Klänge oder Werks-Klänge haben, sonst spielen sie den Klang des Keimlings.
@@ -196,7 +201,7 @@ Plugin (C++20, JUCE 8 wird automatisch geladen; Windows braucht das WebView2-SDK
 | Pfad | Inhalt |
 |---|---|
 | `include/keimling/ChordEngine.h`, `Arranger.h`, `Bridge.h` | Akkord-Engine: nur spielbare Akkorde, Loop 1–128 Takte |
-| `include/keimling/seed/` | Keimling-Samen: 3 Phasen, Grundwerte, 8 Slots, UUID-Speicher |
+| `include/keimling/seed/` | Keimling-Samen: 5 Phasen, Grundwerte, 8 Slots, UUID-Speicher |
 | `include/keimling/Sequencer.h` | Samen → Notenliste, Loop-Wiedergabe im Echtzeit-Thread |
 | `plugin/Source/Genes.*`, `Synth.*` | Klang-DNA und Klangerzeugung |
 | `plugin/Source/SoundSeed.*` | Klang-Samen, Äste, Undo/Redo, Klang-Bibliothek |

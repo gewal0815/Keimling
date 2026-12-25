@@ -1,4 +1,15 @@
-**Neu in 0.3.0: Akkorde wechseln auch im Takt**
+**Neu in 0.4.0: fünf Phasen, mehr Spuren, Kick und Node-Fenster**
+
+- Phasen: Keimen, Wachsen, Wuchern (treibt auf die Blüte zu), Blühen und Welken (Ruhe danach, am Anfang aus). Rechtsklick auf eine Phase stellt alles ein, auch wer darin spielt. „Phasen würfeln“ mischt die Reihenfolge, der farbige Streifen zeigt sie.
+- „Takte“ ist die Länge des Loops. 4, 8, 16, 32 und Alle ändern nur die Ansicht. Strg und Mausrad zoomt, beim Spielen bleibt die Stelle in der Mitte. Die Länge der Phasen bleibt davon unberührt.
+- „+ Spur“: Harmonie, Melodie, zweites Arpeggio und ein 4/4-Kick mit acht 808- und 909-Klängen.
+- Akkorde und Noten markieren (Strg, Umschalt oder Rahmen), mit Rechtsklick ändern.
+- Doppelklick öffnet das Node-Fenster: Akkorde und Noten eines Takts von Hand, mit Beispielen nach Stil oder mit KI. „Vorhören“ spielt einmal den Takt davor, den geänderten und den danach.
+- Nach einem Akkordwechsel fragt Keimling: im Keimling sichern, als Kopie oder später.
+- 16 neue Keimlinge: Trance, House, Techno, Future Bass.
+- Achtung: Der Host-Parameter „Phase“ hat zwei Werte mehr. Alte Automation dieses einen Parameters bitte neu zeichnen.
+
+**Seit 0.3.0: Akkorde wechseln auch im Takt**
 
 - Rechtsklick auf „Neue Variation“ öffnet die Einstellungen dazu. Jede Auswahl spielt sofort und lässt sich zurücknehmen.
 - Akkordwechsel auf 1/2, 1/4, 1/8 oder 1/16. Der Grundakkord auf der Eins bleibt, Bass, Pad und Arpeggio folgen jedem Wechsel.

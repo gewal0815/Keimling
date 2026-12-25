@@ -53,14 +53,17 @@ juce_add_plugin(Keimling
 juce_add_binary_data(KeimlingUI SOURCES ui/index.html ui/studio.html)
 # Notenerkennung für importierte Lieder (Basic Pitch, Apache 2.0, siehe models/README.md)
 juce_add_binary_data(SongModels HEADER_NAME SongModels.h NAMESPACE SongModels SOURCES models/basic_pitch.onnx)
+# Kicks: 808 (CC0) und 909 (selbst gerechnet), siehe samples/README.md und tools/make_kicks.py
+file(GLOB KEIMLING_KICKS ${CMAKE_CURRENT_SOURCE_DIR}/samples/*.wav)
+juce_add_binary_data(KickSamples HEADER_NAME KickSamples.h NAMESPACE KickSamples SOURCES ${KEIMLING_KICKS})
 # Was die Lied-Zerlegung braucht. INTERFACE, damit jedes Ziel es gleich bekommt.
 add_library(keimling_song INTERFACE)
-target_link_libraries(keimling_song INTERFACE SongModels juce::juce_dsp juce::juce_cryptography juce::juce_audio_formats)
+target_link_libraries(keimling_song INTERFACE SongModels KickSamples juce::juce_dsp juce::juce_cryptography juce::juce_audio_formats)
 target_compile_definitions(keimling_song INTERFACE JUCE_USE_MP3AUDIOFORMAT=1)
 
 # Klang (Gene, Synth, Presets) und Keimling-Instrument
 set(KEIMLING_SOUND Source/Genes.cpp Source/SoundSeed.cpp Source/Synth.cpp Source/Sampled.cpp Source/Presets.cpp)
-set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp
+set(KEIMLING_INSTRUMENT ${KEIMLING_SOUND} Source/Params.cpp Source/Factory.cpp Source/Kick.cpp Source/Ideas.cpp Source/NodeCommands.cpp
   Source/PluginProcessor.cpp Source/Commands.cpp Source/Recipes.cpp Source/Ear.cpp Source/Grow.cpp Source/Ai.cpp Source/AiEar.cpp Source/AiKey.cpp
   Source/SongCommands.cpp Source/song/Dsp.cpp Source/song/Nets.cpp Source/song/Split.cpp Source/song/Snippets.cpp
   Source/song/Song.cpp Source/song/Gentle.cpp Source/song/Grow.cpp)

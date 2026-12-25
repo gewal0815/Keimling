@@ -129,17 +129,123 @@ static void testSwing() {
 }
 
 static void testStageFollowsSongPosition() {
-    const std::array<int, kNumStages> len{8, 16, 4};
-    CHECK(stageAtBar(len, true, -3).stage == 0);
-    CHECK(stageAtBar(len, true, 7).stage == 0 && stageAtBar(len, true, 7).bar == 7);
-    CHECK(stageAtBar(len, true, 8).stage == 1 && stageAtBar(len, true, 8).bar == 0);
-    CHECK(stageAtBar(len, true, 24).stage == 2 && stageAtBar(len, true, 27).bar == 3);
-    CHECK(stageAtBar(len, true, 28).stage == 0 && stageAtBar(len, true, 28 * 1000 + 9).stage == 1);
-    CHECK(stageAtBar(len, false, 5000).stage == 2);  // no repeat: stays in bloom
+    PhasePath p{{{0, 8}, {1, 16}, {2, 4}}, true};
+    CHECK(p.at(-3).stage == 0);
+    CHECK(p.at(7).stage == 0 && p.at(7).bar == 7);
+    CHECK(p.at(8).stage == 1 && p.at(8).bar == 0);
+    CHECK(p.at(24).stage == 2 && p.at(27).bar == 3);
+    CHECK(p.at(28).stage == 0 && p.at(28 * 1000 + 9).stage == 1);
+    p.loop = false;
+    CHECK(p.at(5000).stage == 2);  // no repeat: stays in the last one
+}
+
+static void testPhasePath() {
+    Seed s = makeBaseSeed();
+    auto p = phasePath(s);
+    CHECK(p.steps.size() == 4 && p.steps[2].stage == int(Stage::Wuchern) && p.steps[3].stage == int(Stage::Bluehen) && p.bars() == 48);
+    s.stage(Stage::Welken).on = true;
+    s.phaseShuffle = true;
+    int different = 0;
+    std::vector<int> before;
+    for (uint64_t k = 0; k < 500; ++k) {
+        s.phaseSeed = k;
+        s.stage(Stage::Wachsen).on = k % 3 != 0;
+        const auto x = phasePath(s), y = phasePath(s);
+        std::vector<int> order;
+        std::array<int, kNumStages> seen{};
+        for (size_t i = 0; i < x.steps.size(); ++i) {
+            CHECK(x.steps[i].stage == y.steps[i].stage && x.steps[i].bars == y.steps[i].bars);
+            CHECK(x.steps[i].stage != x.steps[(i + 1) % x.steps.size()].stage);  // also over the seam
+            CHECK(x.steps[i].bars >= 2 && s.stages[size_t(x.steps[i].stage)].on);
+            ++seen[size_t(x.steps[i].stage)];
+            order.push_back(x.steps[i].stage);
+        }
+        CHECK(x.steps[0].stage == 0 && x.bars() <= kMaxBars);
+        for (int i = 0; i < kNumStages; ++i) CHECK((seen[size_t(i)] > 0) == s.stages[size_t(i)].on);
+        different += order != before;
+        before = order;
+    }
+    CHECK(different > 400);
+    // The length of the loop and the lengths of the phases have nothing to do with each other.
+    const auto lengths = phasePath(s).bars();
+    for (int bars : {4, 24, 32, 128}) { s.loopBars = bars; sanitise(s); CHECK(phasePath(s).bars() == lengths); }
+}
+
+static void testVoices() {
+    int melodies = 0, harmonies = 0, arps = 0;
+    for (int k = 0; k < 400; ++k) {
+        Seed s = makeBaseSeed();
+        Rng rng(uint64_t(k) + 1);
+        for (auto& g : s.genome) g = float(rng.uniform());
+        s.loopBars = 1 + k % 24;
+        s.randomSeed = rng.next();
+        s.turns = k % 3 == 0 ? 8 : 0;
+        const auto stage = Stage(k % kNumStages);
+        const auto plain = buildSnapshot(s, stage);
+        for (auto& v : s.voices) { v.on = true; v.density = float(rng.uniform()); v.feel = float(rng.uniform()); v.dice = rng.next(); }
+        s.kick.on = true;
+        const auto all = buildSnapshot(s, stage);
+        std::vector<PlayNote> rest;
+        std::array<int, kNumLanes> count{};
+        double arpAt = -1;
+        for (const auto& n : all.notes) {
+            const int lane = laneOf(n.part);
+            if (lane < 0) { CHECK(false); continue; }
+            ++count[size_t(lane)];
+            if (lane < 3) rest.push_back(n);
+            else if (n.part != Part::Kick) {
+                CHECK(voices::inKey(all.arrangement, n.pitch));
+                CHECK(n.pitch > 40 && n.pitch < 115 && n.startBeat < all.loopLengthBeats);
+            }
+            if (n.part == Part::Arp2) { CHECK(n.startBeat > arpAt); arpAt = n.startBeat; }
+        }
+        CHECK(rest.size() == plain.notes.size());  // a new voice leaves the others alone
+        for (size_t i = 0; i < rest.size() && i < plain.notes.size(); ++i) CHECK(rest[i].pitch == plain.notes[i].pitch && rest[i].startBeat == plain.notes[i].startBeat);
+        CHECK(count[6] == s.loopBars * 4);
+        harmonies += count[3] > 0; melodies += count[4] > 0; arps += count[5] > 0;
+        // A phase may leave a lane out.
+        s.stage(stage).lanes = kAllLanes & ~(1 << 6) & ~(1 << 1);
+        for (const auto& n : buildSnapshot(s, stage).notes) CHECK(n.part != Part::Kick && n.part != Part::Pad);
+    }
+    CHECK(harmonies > 395 && melodies > 395 && arps > 340);
+}
+
+static void testHandNotes() {
+    Seed s = makeBaseSeed();
+    s.randomSeed = 5;
+    s.hand.push_back({1, Part::Pad, {{60, 0.0, 1.0, 0.8f}, {64, 2.5, 0.5, 0.8f}}});
+    s.hand.push_back({2, Part::Bass, {}});  // emptied by hand
+    for (int key : {0, 3, 9}) {
+        s.genome[gene::Key] = (float(key) + 0.5f) / 12.0f;
+        const auto snap = buildSnapshot(s, Stage::Wachsen);
+        int pads = 0;
+        for (const auto& n : snap.notes) {
+            const bool two = n.startBeat >= 4.0 && n.startBeat < 8.0;
+            if (two && n.part == Part::Pad) { ++pads; CHECK(n.pitch == (n.startBeat == 4.0 ? 60 : 64) + (key == 9 ? -3 : key)); }
+            CHECK(!(n.part == Part::Bass && n.startBeat >= 8.0 && n.startBeat < 12.0));
+        }
+        CHECK(pads == 2);
+    }
+    s.voices[1].on = true; s.voices[1].sound = "Pluck"; s.voices[1].dice = 99; s.kick.sample = "808-tief"; s.kick.on = true;
+    s.phaseShuffle = true; s.phaseSeed = 0xFFFFFFFFFFFFFFFFull; s.stage(Stage::Wuchern).lanes = 5;
+    const auto back = seedFromJsonText(toJson(s).dump());
+    CHECK(back && toJson(*back).dump() == toJson(s).dump());
+    CHECK(back && back->hand.size() == 2 && back->hand[0].notes.size() == 2 && back->voices[1].dice == 99 && back->phaseSeed == s.phaseSeed);
+    // A file from before the new phases keeps its three.
+    auto old = toJson(s);
+    auto stages = json::Value::array();
+    int i = 0;
+    for (const auto& x : old.find("stages")->items()) if (i++ < 3) stages.push(x);
+    old["stages"] = std::move(stages);
+    const auto o = seedFromJson(old);
+    CHECK(o && !o->stage(Stage::Wuchern).on && !o->stage(Stage::Welken).on && o->stage(Stage::Bluehen).on);
 }
 
 int main() {
     testStageFollowsSongPosition();
+    testPhasePath();
+    testVoices();
+    testHandNotes();
     testSnapshotAppliesStage();
     testLoopPlaysEveryNoteEachLoop();
     testBlockSizeDoesNotMatter();

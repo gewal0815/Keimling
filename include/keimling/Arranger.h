@@ -44,7 +44,10 @@ enum : int {
 };
 }
 
-enum class Part : uint8_t { Bass = 0, Pad = 1, Arp = 2 };
+// The number is fixed: part + 1 is the MIDI channel. 3 is the live sound, 4 to 10 are the
+// branches of a song (plugin). Harmony and later are written by Voices.h, not by the arranger.
+enum class Part : uint8_t { Bass = 0, Pad = 1, Arp = 2, Harmony = 11, Melody = 12, Arp2 = 13, Kick = 14 };
+constexpr int kNumParts = 15;
 
 struct NoteEvent {
     int pitch;          // MIDI note

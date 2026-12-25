@@ -89,6 +89,20 @@ static ai::Reply fake (const String& url, const String& key, const String& body,
         const auto v = sample (schema, r, 1);
         return { 200, wrapped (juce::JSON::toString (n % 2 ? v : var (juce::Array<var> { v }))) };
     }
+    if (const auto idea = schema["properties"]["ideas"]["items"]["properties"]; idea.isObject())   // a single bar
+    {
+        juce::Array<var> list;
+        for (int k = 0; k < 3; ++k)
+        {
+            juce::Array<var> x;
+            if (idea.hasProperty ("pitches")) for (int i = 0; i < 3; ++i) x.add (w == World::Broken ? var ("hoch") : var (55 + r.nextInt (14)));
+            else
+                for (const char* beat : { "1", "2.5", "4" })
+                    x.add (args ({ { "beat", w == World::Broken ? "9" : beat }, { "chord", sample (idea["chords"]["items"]["properties"]["chord"], r, 1) } }));
+            list.add (args ({ { "name", "Idee" }, { idea.hasProperty ("pitches") ? "pitches" : "chords", x } }));
+        }
+        return { 200, wrapped (juce::JSON::toString (args ({ { "ideas", list } }))) };
+    }
     auto v = sample (schema, r, ask.fromFirstOccurrenceOf ("Exactly ", false, false).getIntValue());
     if (w == World::Broken)
     {
@@ -288,6 +302,35 @@ int aiTests()
         t = juce::Time::getMillisecondCounter();
     }
     CHECK (juce::Time::getMillisecondCounter() - t < 500, "Schließen wartet nicht auf die KI");
+
+    // One bar: chords and pitches, only shown until the user takes one
+    {
+        world = int (World::Good);
+        const auto was = line (p);
+        const auto steps = juce::JSON::parse ("[{\"chords\":[{\"pos\":0,\"d\":0,\"t\":1}]}]");
+        CHECK ((bool) p.command ("h.nodeAi", args ({ { "s", 0 }, { "bar", 1 }, { "style", "Trance" }, { "draft", steps } })) && settle (p), "KI für einen Takt");
+        auto list = p.harmonyVar()["ai"]["ideas"];
+        bool fine = list.size() > 0;
+        for (int i = 0; i < list.size(); ++i) fine = fine && list[i]["chords"].size() > 0 && (int) list[i]["chords"][0]["pos"] == 0 && (double) list[i]["jev"] > 0.5;
+        CHECK (fine && line (p) == was, "Akkordvorschläge, noch nichts geändert");
+        juce::Array<var> notes;
+        for (int i = 0; i < 3; ++i) notes.add (juce::Array<var> { 4, 60 + 2 * i, double (i), 0.5 });
+        p.command ("h.nodeAi", args ({ { "s", 0 }, { "bar", 1 }, { "style", "EDM" }, { "notes", notes } }));
+        CHECK (settle (p), "KI für Tonhöhen");
+        list = p.harmonyVar()["ai"]["ideas"];
+        fine = list.size() > 0;
+        for (int i = 0; i < list.size(); ++i) fine = fine && list[i]["pitches"].size() == 3 && std::abs ((int) list[i]["pitches"][0] - 60) < 24;
+        CHECK (fine, "Tonhöhen für genau diese Noten");
+        for (const auto w : { World::Offline, World::Prose, World::JevNo, World::Broken })
+        {
+            world = int (w);
+            p.command ("h.nodeAi", args ({ { "s", 0 }, { "bar", 1 } }));
+            settle (p);
+            CHECK (w == World::Broken || p.harmonyVar()["ai"]["ideas"].size() == 0, "Kein Vorschlag, keine Änderung");
+            CHECK (line (p) == was, "Akkorde bleiben");
+        }
+        world = int (World::Good);
+    }
 
     // Switched off, then without key again
     const int asked = chats;
