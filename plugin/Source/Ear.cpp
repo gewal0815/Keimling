@@ -55,6 +55,7 @@ Heard listen (const Genome& g, int note, float held)
     auto syn = std::make_unique<Synth>();
     syn->prepare (rate);
     syn->setPatch (g);
+    syn->provide();
     const int on = (int) (held * rate) / hop * hop, all = on + 2 * rate / hop * hop;
     std::vector<float> L ((size_t) all), R ((size_t) all);
     syn->noteOn (note, 0.75f);

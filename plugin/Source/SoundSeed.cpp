@@ -23,13 +23,18 @@ struct Mulberry
 };
 } // namespace
 
+juce::uint32 newBranchSeed()
+{
+    return ((juce::uint32) juce::Random::getSystemRandom().nextInt (0x7ffffffe) + 1u) | newBranches;
+}
+
 Seed makeInitSeed()
 {
     Seed s;
     s.uuid = juce::Uuid().toDashedString();
     s.name = "Neuer Samen";
     s.genes = initGenome();
-    s.branchSeed = (juce::uint32) juce::Random::getSystemRandom().nextInt (0x7fffffff) + 1u;
+    s.branchSeed = newBranchSeed();
     return s;
 }
 
@@ -45,12 +50,20 @@ Branches makeBranches (juce::uint32 branchSeed)
         b.curl = (r.next() - 0.5f) * 1.4f;
         b.ph = r.next() * 6.0f;
         float h = 0;
-        for (int k = 0; k < NG; ++k)
+        for (int k = 0; k < numFirstGenes; ++k)
         {
             float v = r.next() < 0.5f ? r.gauss() * 0.6f : r.gauss() * 0.1f;
             if (! geneDefs()[(size_t) k].mutates) v = 0;
             b.d[(size_t) k] = v;
             h += v * (float) (k + 1);
+        }
+        // The later genes have their own dice, and only seeds that were made with them grow into them:
+        // branches of older seeds stay exactly what they were.
+        Mulberry later { branchSeed * 31u + (juce::uint32) i };
+        for (int k = numFirstGenes; k < NG; ++k)
+        {
+            const float v = later.next() < 0.4f ? later.gauss() * 0.4f : 0.0f;
+            b.d[(size_t) k] = (branchSeed & newBranches) != 0 && geneDefs()[(size_t) k].mutates ? v : 0.0f;
         }
         b.hue = std::fmod (std::fmod (h * 57.0f, 360.0f) + 360.0f, 360.0f);
     }
@@ -104,6 +117,12 @@ Genome inTune (const Genome& base, const Genome& changed, const std::array<bool,
     most (DFT, 0.5f);
     most (FM, 1.4f);
     most (MF, 0.35f);
+    most (FO, 0.45f);
+    most (CK, 0.6f);
+    most (RS, 0.75f);
+    most (VW, 0.7f);
+    g[INS] = base[INS];
+    g[PW] = juce::jlimit (std::min (0.12f, base[PW]), std::max (0.88f, base[PW]), g[PW]);
 
     // The tone has to come through.
     least (O1L, 0.45f);

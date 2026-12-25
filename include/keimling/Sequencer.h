@@ -141,10 +141,13 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
             return nullptr;
         };
         const double calm = std::clamp(0.2 + 0.6 * density, 0.0, 1.0);
-        written.erase(std::remove_if(written.begin(), written.end(), [&](const NoteEvent& n) { return !seed.parts[size_t(laneOf(n.part))] || lineOf(n.part) != nullptr; }), written.end());
+        written.erase(std::remove_if(written.begin(), written.end(), [&](const NoteEvent& n) { return !seed.parts[size_t(laneOf(n.part))] || lineOf(n.part) != nullptr || !seed.sequences[size_t(laneOf(n.part))].empty(); }), written.end());
         auto join = [&](std::vector<NoteEvent> more) { written.insert(written.end(), more.begin(), more.end()); };
         for (Part p : {Part::Bass, Part::Arp})
             if (const auto* l = lineOf(p); l != nullptr && seed.parts[size_t(laneOf(p))]) join(voices::composed(snap.arrangement, *l, calm, seed.randomSeed));
+        auto sequence = [&](int lane, double much) { return sequences::play(snap.arrangement, sequences::patternOf(seed.sequences[size_t(lane)], lane), lane, much, seed.randomSeed); };
+        for (int lane = 0; lane < 3; ++lane)
+            if (seed.parts[size_t(lane)] && !seed.sequences[size_t(lane)].empty() && lineOf(partOfLane(lane)) == nullptr) join(sequence(lane, density));
         auto full = [&](const VoiceSettings& v) { return std::clamp(double(v.density) * (0.4 + 1.2 * density), 0.0, 1.0); };
         const auto& v = seed.voices;
         auto wants = [&](int i) { return v[size_t(i)].on && (st.lanes >> (3 + i) & 1); };
@@ -155,6 +158,7 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
             const auto& vo = v[size_t(i)];
             std::vector<NoteEvent> notes;
             if (const auto* l = lineOf(partOfLane(3 + i))) notes = voices::composed(snap.arrangement, *l, full(vo), seed.randomSeed);
+            else if (!seed.sequences[size_t(3 + i)].empty()) notes = sequence(3 + i, full(vo));
             else if (i == 0) notes = voices::harmony(snap.arrangement, vo, full(vo), seed.randomSeed);
             else if (i == 1) notes = voices::melody(snap.arrangement, vo, full(vo), seed.randomSeed);
             else {  // into the gaps of the first arpeggio as it really plays
@@ -205,9 +209,21 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
         snap.notes.push_back({pitch, start, len, vel, n.part});
     }
     if (everything) {
-        if (seed.kick.on && (st.lanes >> laneOf(Part::Kick) & 1))
-            for (int b = 0; b < int(std::lround(loopLen)); ++b)
-                snap.notes.push_back({kKickNote, double(b), 0.25, std::clamp(int((b % snap.beatsPerBar == 0 ? 112.0 : 106.0) * (0.75 + 0.25 * double(st.velocity))), 1, 127), Part::Kick});
+        if (seed.kick.on && (st.lanes >> laneOf(Part::Kick) & 1)) {
+            const double loud = 0.75 + 0.25 * double(st.velocity);
+            if (st.drums & 1)
+                for (int b = 0; b < int(std::lround(loopLen)); ++b)
+                    snap.notes.push_back({kKickNote, double(b), 0.25, std::clamp(int((b % snap.beatsPerBar == 0 ? 112.0 : 106.0) * loud), 1, 127), Part::Kick});
+            auto set = seed.drums;
+            for (size_t i = 0; i < set.size(); ++i) set[i].on = set[i].on && (st.drums >> (i + 1) & 1);
+            // Only what really plays in this stage makes room for the drums.
+            std::vector<NoteEvent> heard;
+            for (const auto& n : written) if (st.lanes >> laneOf(n.part) & 1) heard.push_back(n);
+            for (const auto& n : drums::grow(snap.arrangement, heard, set, density, seed.randomSeed)) {
+                const double at = n.startBeat + swingShift(n.startBeat, swing);
+                if (at < loopLen) snap.notes.push_back({n.pitch, at, n.lengthBeats, std::clamp(int(std::lround(double(n.velocity) * loud)), 1, 127), Part::Kick});
+            }
+        }
         for (const auto& h : seed.hand) {
             const int lane = laneOf(h.part);
             if (h.bar >= seed.loopBars || lane < 0 || !(st.lanes >> lane & 1)) continue;
@@ -216,7 +232,7 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
             const double from = h.bar * snap.beatsPerBar, to = from + snap.beatsPerBar;
             snap.notes.erase(std::remove_if(snap.notes.begin(), snap.notes.end(), [&](const PlayNote& n) { return n.part == h.part && n.startBeat >= from - 1e-6 && n.startBeat < to - 1e-6; }), snap.notes.end());
             for (const auto& n : h.notes) {
-                const int pitch = h.part == Part::Kick ? kKickNote : n.pitch + handKey(snap.arrangement.keyPc) + 12 * stageOctave(st, lane);
+                const int pitch = h.part == Part::Kick ? (isDrumNote(n.pitch) ? n.pitch : kKickNote) : n.pitch + handKey(snap.arrangement.keyPc) + 12 * stageOctave(st, lane);
                 if (pitch < 0 || pitch > 127) continue;
                 snap.notes.push_back({pitch, from + n.at, n.length, std::clamp(int(std::lround(double(n.velocity) * 127.0 * velScale)), 1, 127), h.part});
             }

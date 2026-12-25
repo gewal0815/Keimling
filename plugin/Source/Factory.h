@@ -23,7 +23,7 @@ struct FactorySeed
     const char* arp;                // Werks-Klang der Arpeggio-Ebene
     uint64_t variation;
     std::vector<std::pair<int, float>> genes;   // Harmonie-Gene, der Rest bleibt auf 0.5
-    // Für die neueren: Akkordwechsel im Takt, weitere Spuren und ihr Kick
+    // Für die neueren: Akkordwechsel im Takt, weitere Spuren
     struct More
     {
         int turns = 0;                  // 2, 4, 8, 16: Raster der Wechsel
@@ -31,7 +31,6 @@ struct FactorySeed
         const char* harmony = "";       // Klang der Spur, leer = spielt nicht mit
         const char* melody = "";
         const char* arp2 = "";
-        const char* kick = "";
         bool wild = false;              // Phasen in gewürfelter Reihenfolge
     } more = {};
 };
@@ -39,6 +38,9 @@ const std::vector<FactorySeed>& factorySeeds();
 
 // Harmonie-Teil des Keimlings; den Klang (sound) setzt der Aufrufer.
 keimling::Seed makeFactorySeed (const FactorySeed&);
+
+// Klang für Pad und Tasten: aus FactoryScores.h, sonst der aus der Liste.
+const char* factoryPadSound (const FactorySeed&);
 
 // Werks-Klang für eine Ebene (0 Bass, 1 Pad, 2 Arpeggio), auf gemeinsame Lautheit gebracht. nullptr = unbekannt.
 const Genome* balancedSound (const std::string& name, int layer);

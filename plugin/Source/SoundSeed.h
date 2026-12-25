@@ -35,6 +35,8 @@ struct Seed
 };
 
 Seed makeInitSeed();                                   // Grundwerte, neue UUID
+inline constexpr juce::uint32 newBranches = 0x80000000u;     // branches that also change the genes added in version 3
+juce::uint32 newBranchSeed();
 Branches makeBranches (juce::uint32 branchSeed);
 Genome patchAt (const Genome& genes, const std::array<bool, NG>& locks,
                 const Branches& br, int branch, float t);  // branch < 0: Samen selbst

@@ -248,6 +248,12 @@ void StudioProcessor::sync()
                 k->onChordsEdited = [this, id = juce::String (t.id)] { chordsEdited (id); };
                 k->onSendToTrack = [this, id = juce::String (t.id)] { editTag = {}; chordsEdited (id, true); };
                 k->onAround = [this, id = juce::String (t.id)] { return aroundKeimling (id); };
+                k->onTaken = [this, id = juce::String (t.id)]
+                {
+                    int bits = 0;
+                    for (auto& o : proj.tracks) if (juce::String (o.id) != id) if (auto* other = keimling (juce::String (o.id))) bits |= other->lanesInUse();
+                    return bits;
+                };
                 k->onJoin = [this, id = juce::String (t.id)] { auto* me = keimling (id); return me && joinKeimling (id, *me, false); };
                 k->onFitClip = [this, id = juce::String (t.id)] { fitKeimClip (id); };
                 k->onLocate = [this, id = juce::String (t.id)] (double beat) { locateKeimling (id, beat); };
@@ -1133,6 +1139,7 @@ void StudioProcessor::timerCallback()
         applyProjectVar (juce::JSON::parse (s));
     }
     host.scanStep();
+    for (auto& r : rts) if (r && r->synth.lacking()) r->synth.provide();   // echo, chorus, string or recording that a sound needs for the first time
     watchKeimlinge();
     showInKeimlinge();
     emptyTrash();

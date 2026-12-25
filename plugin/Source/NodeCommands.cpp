@@ -18,7 +18,7 @@ using keimling::StageSettings;
 namespace {
 juce::String u8(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
 double r4(double x) { return std::round(x * 10000.0) / 10000.0; }
-const char* const laneNames[] = {"bass line", "chord pad", "arpeggio", "harmony voice", "melody", "second arpeggio", "kick"};
+const char* const laneNames[] = {"bass line", "chord pad", "arpeggio", "harmony voice", "melody", "second arpeggio", "drums"};
 
 struct Placed { int pos; const Chord* chord; };
 // The chords that sound in a bar. One that rings on from the bar before stands at 0.
@@ -324,6 +324,7 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
             else if (k == "dice") {  // thrown here, no longer the line of the AI
                 x.dice = r;
                 dropLine(s, 3 + int(i));
+                if (auto& q = s.sequences[3 + i]; !q.empty()) q = sequences::growId(r);
             }
             else if (k == "sound") x.sound = text;
         });
@@ -339,6 +340,11 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
         const int lane = juce::jlimit(0, 2, int(a["i"]));
         Rng r(dice());
         return editHarmony({}, [&](HSeed& s) {
+            if (auto& q = s.sequences[size_t(lane)]; !q.empty()) {  // a lane with a sequence gets a new one
+                q = sequences::growId(r.next());
+                dropLine(s, lane);
+                return;
+            }
             static const std::vector<int> of[] = {{gene::BassStyle, gene::BassActivity}, {gene::PadRhythm, gene::Strum},
                                                   {gene::ArpRate, gene::ArpPattern, gene::ArpDirection, gene::ArpOctaves, gene::ArpGate}};
             const auto before = s.genome;
@@ -352,10 +358,42 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
         return harmonyVar();
     }
     if (name == "h.lineClear") return editHarmony({}, [&](HSeed& s) { dropLine(s, int(a["i"])); });
+    if (name == "h.sequence") {  // id "" = automatic again, "grow" = a new one of its own kind
+        const auto lane = size_t(juce::jlimit(0, 5, int(a["i"])));
+        auto id = a["id"].toString().toStdString();
+        if (id == "grow") id = sequences::growId(dice());
+        if (!id.empty() && !sequences::known(id)) return false;
+        return editHarmony({}, [&](HSeed& s) {
+            s.sequences[lane] = id;
+            dropLine(s, int(lane));
+            if (id.empty()) return;
+            if (lane < 3) s.parts[lane] = true;  // choosing one wants to hear it
+            else s.voices[lane - 3].on = true;
+        });
+    }
+    if (name == "h.drum") {  // hat, shaker, clap
+        const auto i = size_t(juce::jlimit(0, kNumDrums - 1, int(a["i"])));
+        const bool drag = k == "level" || k == "density";
+        return editHarmony(drag ? "drum" + k + juce::String(int(i)) : juce::String(), [&](HSeed& s) {
+            auto& d = s.drums[i];
+            if (k == "on") d.on = bool(a["v"]);
+            else if (k == "level") d.level = float(v);
+            else if (k == "density") d.density = float(v);
+            else if (const auto id = a["v"].toString().toStdString(); k == "sample" && km::kickSample(id, int(i))->id == id) {
+                d.sample = id;
+                d.on = true;
+            }
+        });
+    }
     if (name == "h.kick") {
-        const bool drag = k == "level" || k == "tune" || k == "decay";
-        return editHarmony(drag ? "kick" + k : juce::String(), [&](HSeed& s) {
+        const bool drag = k == "level" || k == "tune" || k == "decay" || k == "room";
+        const bool fresh = k == "on" && bool(a["v"]) && !activeSeed().kick.on;
+        auto done = editHarmony(drag ? "kick" + k : juce::String(), [&](HSeed& s) {
             if (k == "on") s.kick.on = bool(a["v"]);
+            else if (k == "room") s.kick.room = float(v);
+            else if (k == "keyed") s.kick.keyed = bool(a["v"]);
+            else if (k == "piece")  // the kick alone, the small drums go on
+                for (auto& st : s.stages) st.drums = bool(a["v"]) ? st.drums | 1 : st.drums & ~1;
             else if (k == "level") s.kick.level = float(v);
             else if (k == "tune") s.kick.tune = float(v);
             else if (k == "decay") s.kick.decay = float(v);
@@ -363,7 +401,15 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
                 s.kick.sample = a["v"].toString().toStdString();
                 s.kick.on = true;
             }
+            if (!fresh) return;
+            if (std::none_of(s.drums.begin(), s.drums.end(), [](const auto& d) { return d.on; }))
+                for (auto& d : s.drums) d.on = true;  // drums are more than a kick
+            // It starts on the one of the song, in every phase, and nobody comes in beside the beat.
+            for (auto& st : s.stages) st.lanes |= 1 << keimling::laneOf(Part::Kick);
         });
+        // Every other part finds its place around the drums.
+        if (fresh && bool(a["ai"]) && askParts({0, 2, 3, 4, 5})) return harmonyVar();
+        return done;
     }
 
     // ---- The note window. The page keeps the draft and sends it along each time. ----
@@ -449,7 +495,7 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
                 auto& h = byHand(s, now, stage, b, lane);
                 const Scale scale(s, now.arrangement, stage, lane);
                 for (auto& n : h.notes) {
-                    if (std::abs(n.at - (at - b * now.beatsPerBar)) > 0.012 || (lane != 6 && n.pitch + scale.up != pitch) || n.velocity < 0.0f) continue;
+                    if (std::abs(n.at - (at - b * now.beatsPerBar)) > 0.012 || (lane == 6 && !isDrumNote(n.pitch) ? pitch != kKickNote : n.pitch + scale.up != pitch) || n.velocity < 0.0f) continue;
                     if (std::find(taken.begin(), taken.end(), &n) != taken.end()) continue;
                     ++found;
                     if (op == "delete") { n.velocity = -1.0f; break; }

@@ -70,7 +70,7 @@ Genome grow (int layer, const Genome& dna, const Character& c, juce::uint32 dice
     // ---- What makes the tone: the wave shapes come half from the DNA, the build is thrown ----
     const float edge = std::clamp (0.15f + 0.55f * c[Bright] + 0.3f * c[Grit] - 0.25f * c[Warm], 0.0f, 1.0f);
     for (const int w : { O1W, O2W, O3W }) { put (w, std::clamp (3.0f * edge + in (-1.1f, 1.1f), 0.0f, 3.0f)); own (w, 0.45f); }
-    const int build = c[Metal] > 0.55f ? 0 : r.range (0, 4);   // FM, stack, pair, sub, thick
+    const int build = c[Metal] > 0.55f ? (r.chance (0.35) ? 5 : 0) : r.range (0, bass ? 6 : 8);   // FM, stack, pair, sub, thick, string, folded, voice, recorded
     put (O1L, in (0.65f, 0.95f));
     put (O1O, bass ? -1.0f : arp && r.chance (0.3) ? 1.0f : 0.0f);
     const float o1 = bass ? -1.0f : mapGene (d[O1O], g[O1O]);
@@ -103,6 +103,33 @@ Genome grow (int layer, const Genome& dna, const Character& c, juce::uint32 dice
         put (O1U, (float) r.range (3, bass ? 4 : 7)); put (O1D, in (7.0f, bass ? 14.0f : 25.0f));
         put (O2O, o1 + (bass ? 0.0f : 1.0f)); put (O2L, in (0.0f, 0.3f));
     }
+    // Builds of the newer core. 4 goes on as the thick one above.
+    if (build == 5)         // a struck or bowed string
+    {
+        const bool bowed = pad || c[Soft] > 0.6f;
+        put (O1L, bowed ? in (0.35f, 0.6f) : in (0.0f, 0.3f)); put (O2L, 0.0f);
+        put (CK, bowed ? in (0.0f, 0.3f) : in (0.6f, 1.0f));
+        put (RS, in (0.65f, 0.95f)); put (RD, 0.3f + 3.5f * c[Long]); put (RB, 0.25f + 0.7f * c[Bright]);
+    }
+    else if (build == 6)    // folded, many partials from a soft wave
+    {
+        put (O1W, in (0.0f, 1.2f)); put (O2O, o1); put (O2F, in (3.0f, 8.0f)); put (O2L, in (0.1f, 0.5f));
+        put (FO, in (0.12f, 0.3f) + 0.3f * c[Grit]);
+    }
+    else if (build == 7)    // a voice that sings vowels
+    {
+        put (O1W, in (1.9f, 2.6f)); put (O1U, (float) r.range (1, pad ? 5 : 3)); put (O1D, in (6.0f, 16.0f)); put (O2L, 0.0f);
+        put (VW, in (0.55f, 0.9f)); put (VV, in (0.0f, 4.0f));
+    }
+    else if (build == 8)    // a recorded instrument with a synth under it
+    {
+        // Pads take the ones that hold, the others those that are struck.
+        static constexpr int held[] = { 9, 10, 11, 14 }, hit[] = { 1, 2, 3, 4, 5, 7, 8, 12 };
+        put (INS, (float) (pad ? held[r.range (0, 3)] : hit[r.range (0, 7)]));
+        put (O2O, o1 + (float) r.range (0, 1)); put (O2L, in (0.0f, 0.3f)); put (O2F, in (-5.0f, 5.0f));
+    }
+    else if (r.chance (0.25)) put (PW, in (0.15f, 0.5f));
+    if (! bass && build != 5 && r.chance (0.2)) put (CK, in (0.1f, 0.4f));
     if (bass && build != 3) put (SUB, in (0.1f, 0.45f));
     put (NL, 0.18f * c[Air] * c[Air] + (r.chance (0.2) ? in (0.0f, 0.03f) : 0.0f));
     put (NC, 0.3f + 0.6f * c[Bright]);
@@ -153,6 +180,8 @@ Genome grow (int layer, const Genome& dna, const Character& c, juce::uint32 dice
     for (const int i : { F1R, F1E, F1K, F1D, FS, L1R, L1C, L2R, L2W, DR, CH, NC, VF, VEL }) own (i, 0.3f);
 
     Genome role = initGenome();
+    for (const int i : { INS, PW, FO, CK, RS, VW }) role[(size_t) i] = g[(size_t) i];
+    if (build == 5) role[O1L] = g[O1L];
     role[O1O] = g[O1O]; role[AA] = g[AA]; role[F1C] = bass ? g[F1C] : role[F1C];
     if (bass) { role[SUB] = 1.0f; }
     return inTune (role, g);
@@ -250,7 +279,9 @@ Genome grownSound (const Grown& g, const Genome& dna)
     const bool low = mapGene (geneDefs()[O1O], out[O1O]) < 0.0f;
     const int f1 = (int) mapGene (geneDefs()[F1T], out[F1T]), f2 = (int) mapGene (geneDefs()[F2T], out[F2T]);
     auto keep = [&out] (int i, float lo, float hi) { out[(size_t) i] = std::clamp (out[(size_t) i], lo, hi); };
-    keep (O1L, 0.5f, 1.0f);
+    if (out[RS] < 0.5f) keep (O1L, 0.5f, 1.0f);     // a struck string needs no wave of its own
+    keep (FO, 0.0f, 0.65f);
+    keep (VW, 0.0f, 0.92f);
     keep (NL, 0.0f, 0.4f);
     keep (F1C, f1 == 2 ? 0.0f : low ? 0.24f : 0.44f, f1 == 0 ? 1.0f : f1 == 1 ? 0.62f : 0.3f);
     keep (F2C, f2 == 2 ? 0.0f : low ? 0.3f : 0.44f, f2 == 0 ? 1.0f : f2 == 1 ? 0.62f : 0.3f);

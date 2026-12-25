@@ -190,8 +190,16 @@ int aiTests()
     before = line (p);
     const auto h0 = p.harmonyVar();
     CHECK (go (World::Good) && written() && line (p) != before, "Vorschlag der KI wird übernommen");
-    CHECK (chats == 3 && jevs >= 2 && jevs <= 4 && note().contains ("Jev"), "Drei Vorschläge, Jev prüft");
+    CHECK (chats == 5 && lineAsks == 2 && jevs >= 4 && jevs <= 7 && note().contains ("Jev"), "Drei Vorschläge, dann die Linien, Jev prüft beides");
     const auto h1 = p.harmonyVar();
+    {   // A whole song: something new plays, it rises, and the bloom has everything
+        auto who = [&] (int s) { int n = 0; for (int l = 0; l < 7; ++l) n += (int) h1["stages"][s]["lanes"] >> l & 1; return n; };
+        CHECK (h1["lines"].size() >= 2 && who (2) >= who (0) && note().startsWith ("Ein Satz."), "Der ganze Song: Linien, Verlauf und was gefehlt hat");
+        const auto s = p.harmonySeed();
+        CHECK (keimling::elementsOf (s, keimling::Stage::Bluehen) == keimling::elementsOf (s) && (keimling::elementsOf (s, keimling::Stage::Keimen) & 63) != 0, "Zum Blühen spielen alle, zum Keimen klingt die Harmonie");
+        for (const auto& l : s.lines)
+            CHECK (std::any_of (l.notes.begin(), l.notes.end(), [] (const auto& n) { return n.bar == 0 && n.at < 0.01; }), "Jede Linie beginnt auf der Eins");
+    }
     CHECK ((int) h1["undo"] == juce::jmin (100, (int) h0["undo"] + 1), "Ein Schritt für Rückgängig");
     CHECK (h1["name"] == h0["name"] && h1["key"] == h0["key"] && h1["scale"] == h0["scale"] && h1["loopBars"] == h0["loopBars"], "Name, Tonart und Länge bleiben");
     CHECK (h1["stages"][0]["density"] == h0["stages"][0]["density"] && h1["layers"][0] == h0["layers"][0], "Neue Variation lässt Dichte und Klänge stehen");
@@ -254,6 +262,8 @@ int aiTests()
         };
         auto count = [&] { return p.command ("h.chords", args ({ { "s", 0 } }))["chords"].size(); };
         p.command ("h.gene", args ({ { "i", 5 }, { "v", 0.5 } }));
+        for (int i = 0; i < 3; ++i) p.command ("h.voice", args ({ { "i", i }, { "k", "on" }, { "v", false } }));     // else they would be adapted right after
+        for (const int l : { 0, 2, 3, 4, 5 }) p.command ("h.lineClear", args ({ { "i", l } }));
         const auto home = ones();
         for (const int v : { 2, 4, 8, 16 })
         {
@@ -390,6 +400,8 @@ int aiTests()
         const int before2 = lineAsks;
         q.command ("h.variation", ask);
         CHECK (settle (q, 12000) && lineAsks > before2 && fits(), "Neue Variation der KI: die Melodie wird danach angepasst");
+        for (const int i : { 0, 2 }) q.command ("h.voice", args ({ { "i", i }, { "k", "on" }, { "v", false } }));
+        for (const int l : { 0, 2, 3, 5 }) q.command ("h.lineClear", args ({ { "i", l } }));
         q.command ("h.voice", args ({ { "i", 0 }, { "k", "on" }, { "v", true }, { "ai", true } }));
         q.command ("h.voice", args ({ { "i", 2 }, { "k", "on" }, { "v", true }, { "ai", true } }));
         CHECK (settle (q) && q.harmonyVar()["lines"].size() == 3, "Zwei Spuren kurz nacheinander: beide bekommen ihre Linie");
@@ -405,6 +417,26 @@ int aiTests()
         const auto twin = std::make_unique<KeimlingProcessor>(); twin->setStateInformation (saved.getData(), (int) saved.getSize());
         CHECK (twin->harmonyVar()["lines"].size() == 2, "Die Linien stehen im Projekt");
         world = int (World::Good);
+        // Drums: four pieces at once, everybody finds the beat
+        for (int i = 0; i < 3; ++i) q.command ("h.drum", args ({ { "i", i }, { "k", "on" }, { "v", false } }));
+        q.command ("h.kick", args ({ { "k", "on" }, { "v", false } }));
+        q.command ("h.kick", args ({ { "k", "on" }, { "v", true }, { "ai", true } }));
+        CHECK ((bool) q.harmonyVar()["ai"]["busy"] && q.harmonyVar()["ai"]["parts"].size() == 5, "Schlagzeug eingefügt: alle anderen Spuren passen sich an");
+        CHECK (settle (q) && q.harmonyVar()["lines"].size() == 5 && lastAsk.contains ("kick: on every beat") && lastAsk.contains ("shaker on beats") && lastAsk.contains ("clap on beats"), "Die KI kennt dabei den Rhythmus");
+        q.command ("h.sequence", args ({ { "i", 4 }, { "id", "grow" } }));
+        const auto seq = q.harmonyVar()["sequences"][4].toString();
+        CHECK (seq.startsWith ("grown:") && q.harmonyVar()["lines"].size() == 4, "Eine Sequenz ersetzt die Linie");
+        q.command ("h.voice", args ({ { "i", 1 }, { "k", "dice" } }));
+        CHECK (q.harmonyVar()["sequences"][4].toString() != seq && q.harmonyVar()["sequences"][4].toString().isNotEmpty(), "Neu würfeln züchtet eine andere");
+        q.command ("h.variation", ask);
+        CHECK (settle (q, 12000) && q.harmonyVar()["sequences"][4].toString().isNotEmpty() && q.harmonyVar()["lines"].size() == 4, "Neue Variation lässt die gewählte Sequenz stehen");
+        q.command ("h.adapt", args ({ { "i", 4 } }));
+        CHECK (settle (q) && q.harmonyVar()["sequences"][4].toString().isEmpty() && q.harmonyVar()["lines"].size() == 5, "KI anpassen ersetzt die Sequenz");
+        // What another track plays already is not offered
+        q.onTaken = [] { return 1 << 0 | 1 << 1 | 1 << 2 | 1 << 6; };
+        const auto r2 = std::make_unique<KeimlingProcessor>();
+        ai::Request ask2; ask2.seed = r2->harmonySeed(); ask2.song = true; ask2.model = "x"; ask2.mayPlay = 0x3ff & ~64;
+        CHECK (! ai::requestBody (ask2, 0).contains ("\"kick\"") && ai::requestBody (ask2, 0).contains ("\"clap\""), "Nur freie Spuren stehen zur Wahl");
     }
 
     // Switched off, then without key again

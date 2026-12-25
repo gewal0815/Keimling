@@ -334,26 +334,43 @@ int main (int argc, char** argv)
     // ---------- Werks-Keimlinge ----------
     {
         int bad = 0;
-        for (int i = 0; i < (int) km::factorySeeds().size(); ++i)
+        const int first = argc > 2 ? juce::String (argv[2]).getIntValue() : 0, last = argc > 3 ? juce::String (argv[3]).getIntValue() : (int) km::factorySeeds().size();
+        for (int i = first; i < last; ++i)
         {
             if (! p.command ("h.factory", args ({ { "i", i } })).isObject()) { ++bad; continue; }
+            double bloom = 0.0;     // where the song blooms
+            for (const auto st : { keimling::Stage::Keimen, keimling::Stage::Wachsen, keimling::Stage::Wuchern }) bloom += 4.0 * p.harmonySeed().stage (st).lengthBars;
             float lv[3]; const char* ids[3] = { "lvlBass", "lvlPad", "lvlArp" };
             for (int k = 0; k < 3; ++k) lv[k] = value (p, ids[k]);
             double part[3];
             head.playing = true;
+            for (const char* id : { "muteHarm", "muteMel", "muteArp2", "muteKick" }) host (p, id, 1.0f);
             for (int k = 0; k < 3; ++k)     // jede Ebene allein, 8 Takte in Phase Blühen
             {
                 for (int j = 0; j < 3; ++j) host (p, ids[j], j == k ? lv[j] : 0.0f);
-                head.beat = 24 * 4.0; part[k] = render (p, head, 32, {}, 512).rms;
+                head.beat = bloom; part[k] = render (p, head, 32, {}, 512).rms;
                 head.playing = false; render (p, head, 8, {}, 512); head.playing = true;
             }
             for (int j = 0; j < 3; ++j) host (p, ids[j], lv[j]);
-            head.beat = 24 * 4.0;
+            for (const char* id : { "muteHarm", "muteMel", "muteArp2", "muteKick" }) host (p, id, 0.0f);
+            head.beat = bloom;
             const auto r = render (p, head, 32, {}, 512);
             head.playing = false; render (p, head, 8, {}, 512);
             std::printf ("   %-18s RMS %.3f Spitze %.2f  Bass %.3f Pad %.3f Arp %.3f  %s\n", km::factorySeeds()[(size_t) i].name, r.rms, r.peak, part[0], part[1], part[2], chordNames (p, 2).substring (0, 50).toRawUTF8());
-            if (! r.finite || r.rms < 0.02 || r.peak > 1.0f) ++bad;
+            const auto top = std::max ({ part[0], part[1], part[2] });
+            if (! r.finite || r.rms < 0.02 || r.rms > 0.3 || r.peak > 1.0f || top > 0.22) { ++bad; std::printf ("   zu laut oder zu leise\n"); }
             if (p.harmonyVar()["layers"][0].toString().isEmpty()) ++bad;
+            // Every phase plays, the bloom has everybody, and the first phase opens with something tonal.
+            const auto s = p.harmonySeed();
+            const auto of = [&] (keimling::Stage st) { return keimling::elementsOf (s, st); };
+            bool song = of (keimling::Stage::Bluehen) == keimling::elementsOf (s) && (of (keimling::Stage::Keimen) & 63) != 0;
+            for (const auto& st : s.stages) song = song && st.on && st.density > 0.0f;
+            for (int st = 0; st < keimling::kNumStages; ++st)
+            {
+                const auto a = keimling::buildSnapshot (s, keimling::Stage (st));
+                song = song && ! a.notes.empty() && std::any_of (a.notes.begin(), a.notes.end(), [] (const auto& n) { return n.startBeat < 0.01; });
+            }
+            if (! song) { ++bad; std::printf ("   kein ganzer Song: %s\n", s.name.c_str()); }
         }
         CHECK (bad == 0, "alle Werks-Keimlinge klingen ohne Clipping");
         p.command ("h.undo", {});
@@ -382,7 +399,7 @@ int main (int argc, char** argv)
         const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; const auto otherPtr = std::make_unique<KeimlingProcessor>(); auto& other = *otherPtr; Head h;
         q.setPlayHead (&h); q.prepareToPlay (48000, 256);
         for (auto* x : { &q, &other }) { x->command ("h.factory", args ({ { "i", 6 } })); x->syncNow(); }
-        for (int i = 0; i < 3; ++i) q.command ("h.stageSet", args ({ { "s", i }, { "k", "mutationRate" }, { "v", 0 } }));   // sonst ändert der Zufall mitten im Vergleich ein Gen
+        for (int i = 0; i < 5; ++i) q.command ("h.stageSet", args ({ { "s", i }, { "k", "mutationRate" }, { "v", 0 } }));   // sonst ändert der Zufall mitten im Vergleich ein Gen
         const auto otherBefore = other.trackNotes (other.naturalBeats());
 
         // trackNotes = das, was die eigene Schleife spielt
@@ -392,9 +409,11 @@ int main (int argc, char** argv)
         int ons = 0; std::map<int, int> want, got;
         for (const auto& m : render (q, h, len).midi) if (m.isNoteOn()) { ++ons; ++got[(m.getChannel() - 1) * 1000 + m.getNoteNumber()]; }
         for (const auto& t : notes) ++want[t.part * 1000 + t.pitch];
-        CHECK (len > 0 && ons > 50 && std::abs (ons - (int) notes.size()) <= 6, "trackNotes liefert die Noten der eigenen Schleife");
+        // The last block may reach into the next round and play its first notes.
+        const int again = (int) std::count_if (notes.begin(), notes.end(), [] (const auto& n) { return n.start < 0.02; });
+        CHECK (len > 0 && ons > 50 && ons >= (int) notes.size() && ons <= (int) notes.size() + again, "trackNotes liefert die Noten der eigenen Schleife");
         int off = 0; for (auto& [k, n] : want) off += std::abs (n - got[k]);
-        CHECK (off <= 6, "trackNotes: gleiche Tonhöhen je Ebene");
+        CHECK (off <= again, "trackNotes: gleiche Tonhöhen je Ebene");
         const auto part2 = q.trackNotes (8, 8);
         CHECK (! part2.empty() && part2.front().start < 8 && part2.back().start < 8, "trackNotes ab einer Stelle im Song");
         h.playing = false; render (q, h, 16);
@@ -459,6 +478,7 @@ int main (int argc, char** argv)
     {
         const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; q.prepareToPlay (48000, 256);
         q.command ("h.factory", args ({ { "i", 0 } }));
+        q.command ("h.stageSet", args ({ { "s", 0 }, { "k", "lengthBars" }, { "v", 8 } }));
         const auto own = q.command ("h.chords", args ({ { "s", 0 } }))["chords"];
         auto notes = q.trackNotes (64);
         // Takt 2 von Hand: F-Dur statt des erzeugten Akkords
@@ -523,7 +543,10 @@ int main (int argc, char** argv)
     for (const bool track : { false, true })
     {
         const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr; Head h; q.setPlayHead (&h); q.prepareToPlay (48000, 256);
-        q.command ("h.factory", args ({ { "i", 6 } })); host (q, "phase", 3); host (q, "reverb", 0); q.syncNow();
+        q.command ("h.factory", args ({ { "i", 6 } })); host (q, "reverb", 0);
+        for (int i = 0; i < 3; ++i) q.command ("h.voice", args ({ { "i", i }, { "k", "on" }, { "v", false } }));     // only the three layers here
+        q.command ("h.kick", args ({ { "k", "on" }, { "v", false } })); q.syncNow();
+        host (q, "phase", 0.6f); q.syncNow();       // blooming, everybody plays
         q.setTrackMode (track);
         // Auf der Spur kommen die Noten von außen, sonst aus der eigenen Schleife.
         auto play = [&] (std::set<int>& chans)
@@ -540,6 +563,7 @@ int main (int argc, char** argv)
         std::set<int> ch;
         const double all = play (ch);
         CHECK (all > 0.005 && ch == (std::set<int> { 1, 2, 3 }), "ohne Solo klingen alle Ebenen");
+
         q.command ("h.param", args ({ { "id", "soloBass" }, { "v", 1 }, { "end", true } }));
         const double bass = play (ch);
         CHECK (bass > 1e-4 && ch == (std::set<int> { 1 }), "Solo Bass: nur der Bass");
@@ -670,7 +694,12 @@ int main (int argc, char** argv)
         for (int i = 0; i < 3; ++i) cmd ("h.voice", { { "i", i }, { "k", "on" }, { "v", true } });
         cmd ("h.kick", { { "k", "on" }, { "v", true } });
         CHECK (! notes (2, 11).empty() && ! notes (2, 12).empty() && ! notes (2, 13).empty(), "Harmonie, Melodie und zweites Arpeggio spielen");
-        CHECK (notes (2, 14).size() == 32 && notes (2, 14)[5][1] == 5 * 96, "Kick auf jedem Viertel");
+        const auto drums = notes (2, 14);
+        auto hits = [&] (int pitch) { std::vector<int> at; for (const auto& n : drums) if (n[0] == pitch) at.push_back (n[1]); return at; };
+        CHECK (hits (keimling::kKickNote).size() == 32 && hits (keimling::kKickNote)[5] == 5 * 96, "Kick auf jedem Viertel");
+        CHECK (hits (42).size() + hits (46).size() >= 32 && ! hits (70).empty(), "Hi-Hat und Shaker spielen mit");
+        const auto claps = hits (39);
+        CHECK (claps.size() >= 16 && std::count_if (claps.begin(), claps.end(), [] (int at) { return at % 192 == 96; }) == 16, "Clap auf zwei und vier");
         CHECK (notes (2, 1) == pad && notes (2, 2) == arp, "Neue Spuren lassen die anderen in Ruhe");
         const auto mel = notes (2, 12);
         cmd ("h.voice", { { "i", 1 }, { "k", "dice" } });
@@ -768,15 +797,15 @@ int main (int argc, char** argv)
         cmd ("h.notesEdit", { { "s", 1 }, { "picks", picks }, { "op", "semi" }, { "v", 12 } });
         CHECK (notes (1, 12, 12, 16)[0][0] == hand[0][0] + 12, "Note eine Oktave höher");
         CHECK (! (bool) cmd ("h.notesEdit", { { "s", 1 }, { "picks", picks }, { "op", "delete" } }), "Was nicht da ist, wird nicht geändert");
-        const auto bass = notes (1, 0, 0, 4);
+        const auto bass = notes (2, 0, 0, 4);
         juce::Array<var> low;
         for (const auto& n : bass) low.add (juce::Array<var> { 0, n[0], n[1] / 96.0 });
-        cmd ("h.notesEdit", { { "s", 1 }, { "picks", low }, { "op", "delete" } });
-        CHECK (! bass.empty() && notes (1, 0, 0, 4).empty(), "Bass eines Takts löschen");
+        cmd ("h.notesEdit", { { "s", 2 }, { "picks", low }, { "op", "delete" } });
+        CHECK (! bass.empty() && notes (2, 0, 0, 4).empty(), "Bass eines Takts löschen");
         for (int i = 0; i < 4; ++i) cmd ("h.undo");
         CHECK (notes (1, 12, 12, 16) == taken, "Vier Schritte zurück");
         for (int i = 0; i < 4; ++i) cmd ("h.redo");
-        CHECK (notes (1, 0, 0, 4).empty() && notes (1, 12, 12, 16)[0][0] == hand[0][0] + 12, "Vier Schritte vor");
+        CHECK (notes (2, 0, 0, 4).empty() && notes (1, 12, 12, 16)[0][0] == hand[0][0] + 12, "Vier Schritte vor");
         // Alles steht im Projekt
         juce::MemoryBlock mb; q.getStateInformation (mb);
         const auto twin = std::make_unique<KeimlingProcessor>();

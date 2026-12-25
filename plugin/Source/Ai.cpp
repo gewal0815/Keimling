@@ -235,6 +235,24 @@ static String chordsText (const Seed& s, bool inside = true)
     return t;
 }
 
+// As the model knows the phases, by Stage.
+static const char* const phaseKeys[] = { "keimen", "wachsen", "bluehen", "wuchern", "welken" };
+
+static String elementsText (int bits)
+{
+    String t;
+    for (int e = 0; e < kNumElements; ++e) if (bits >> e & 1) t << (t.isEmpty() ? "" : ", ") << elementName (e);
+    return t.isEmpty() ? String ("nobody") : t;
+}
+static String courseText (const Seed& s)
+{
+    String t;
+    for (const int i : kStageOrder)
+        if (s.stages[(size_t) i].on)
+            t << (t.isEmpty() ? "" : "; ") << phaseKeys[i] << " (" << s.stages[(size_t) i].lengthBars << " bars): " << elementsText (elementsOf (s, Stage (i)));
+    return t;
+}
+
 String requestBody (const Request& q, int direction)
 {
     const Seed& s = q.seed;
@@ -278,6 +296,22 @@ String requestBody (const Request& q, int direction)
     {
         for (const auto* k : soundKeys) p.set (k, characterSchema());   // Keimling grows the sounds from these
     }
+    if (q.song)
+    {
+        juce::StringArray who;
+        for (int e = 0; e < kNumElements; ++e) if (q.mayPlay >> e & 1) who.add (elementName (e));
+        const auto plays = obj ({ { "type", "array" }, { "items", words (who) } });
+        juce::NamedValueSet course;
+        for (const int i : kStageOrder)
+        {
+            juce::NamedValueSet phase;
+            phase.set ("plays", plays);
+            if (q.mayTime) phase.set ("bars", obj ({ { "type", "integer" }, { "enum", i >= 3 ? juce::Array<var> { 0, 4, 8, 16 } : juce::Array<var> { 4, 8, 16 } } }));
+            course.set (phaseKeys[i], object (phase));
+        }
+        p.set ("check", obj ({ { "type", "string" } }));
+        p.set ("course", object (course));
+    }
     if (q.turnsOnly) p.clear();
     if (s.turns > 0) p.set ("inside", inside);
 
@@ -296,6 +330,14 @@ String requestBody (const Request& q, int direction)
     if (q.turnsOnly)
         sys = String ("You are a producer and harmony expert. A loop has one main chord per bar. You add chord changes inside the bars, so that the harmony keeps moving and still sounds natural. Answer with JSON only.") + insideHelp;
     else if (s.turns > 0) sys << insideHelp;
+    if (q.song)
+        sys << " You also plan the whole song. Its phases run keimen (opening), wachsen (build), wuchern (tension), bluehen (peak, the drop), welken (ending). "
+               "First check what the song has and what it needs: a foundation (bass, kick), a harmony bed (pad, harmony), movement (arpeggio, hat, shaker), a hook (melody). "
+               "check says in one short German sentence what is there and what you add or change. "
+               "course.<phase>.plays lists who plays in that phase. Add the tracks that are missing, but leave out what would crowd the song. "
+               "Every phase brings something new; in wuchern take a pillar away so that bluehen lands, bluehen has the most, welken thins out. "
+               "Every phase has at least one part that shows the chords, and every track of the song plays in bluehen."
+            << (q.mayTime ? " bars is the length of the phase, 0 leaves it out." : "");
     if (q.everything) sys << " bass_sound, pad_sound and arp_sound describe new synthesizer sounds. " << traitHelp();
     String user;
     user << "Key: " << keyName (s) << " " << scaleName (scaleOf (s))
@@ -312,7 +354,7 @@ String requestBody (const Request& q, int direction)
     String more;
     static const char* const added[] = { "a singing counter voice", "a lead melody", "a second arpeggio" };
     for (size_t i = 0; i < s.voices.size(); ++i) if (s.voices[i].on) more << (more.isEmpty() ? "" : ", ") << added[i];
-    if (s.kick.on) more << (more.isEmpty() ? "" : ", ") << "a kick on every beat";
+    if (s.kick.on) more << (more.isEmpty() ? "" : ", ") << "drums with a kick on every beat";
     if (more.isNotEmpty()) user << "Also playing: " << more << ". They follow your chords, leave them room. ";
     if (held.isNotEmpty()) user << "These chords are fixed, write around them:" << held.dropLastCharacters (1) << ". ";
     if (s.turns > 0)
@@ -326,11 +368,17 @@ String requestBody (const Request& q, int direction)
         "Flowing: neighbouring chords and common tones, like a walking line.",
         "Surprising but clear: anticipate the next chord, use stronger functions.",
     };
+    if (q.song)
+    {
+        user << "Tracks now: " << elementsText (elementsOf (s)) << ". Course now: " << courseText (s) << ". ";
+        if (q.parts.around.isNotEmpty()) user << "Other tracks of the song play already:\n" << q.parts.around << "\n";
+        if (q.hint.isNotEmpty()) user << "The proposal before was refused: " << q.hint << ". Do better there. ";
+    }
     user << (q.turnsOnly ? turnDirections : directions)[direction % 3] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
     if (q.everything) user << " Sounds: lean towards \"" << mood (q.dice + (uint64_t) direction) << "\" where it fits.";
 
     juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", user } }) };
-    auto body = obj ({ { "model", q.model }, { "messages", messages }, { "max_tokens", 3000 },
+    auto body = obj ({ { "model", q.model }, { "messages", messages }, { "max_tokens", 3500 },
                        { "response_format", obj ({ { "type", "json_schema" },
                            { "json_schema", obj ({ { "name", "arrangement" }, { "strict", true }, { "schema", object (p) } }) } }) },
                        { "provider", obj ({ { "require_parameters", true }, { "sort", "latency" }, { "data_collection", "deny" } }) } });
@@ -371,6 +419,68 @@ static bool addInside (const var& list, const Request& q, int bars, std::vector<
             --taken;
         }
     if (taken * 4 < turnCount (q.seed, bars)) { why = "too few changes"; return false; }
+    return true;
+}
+
+// Who plays when. New tracks are switched on; a course without a rise is refused.
+static bool readCourse (const var& course, const Request& q, Seed& out, String& why)
+{
+    std::array<int, kNumStages> bits {};
+    int all = 0;
+    for (const int i : kStageOrder)
+    {
+        const auto phase = course[phaseKeys[i]];
+        const auto* plays = phase["plays"].getArray();
+        if (plays == nullptr) { why = String ("no course for ") + phaseKeys[i]; return false; }
+        for (const auto& x : *plays)
+            for (int e = 0; e < kNumElements; ++e)
+                if ((q.mayPlay >> e & 1) && x.toString() == elementName (e)) bits[(size_t) i] |= 1 << e;
+        if (q.mayTime)
+        {
+            const int bars = phase["bars"].isInt() || phase["bars"].isInt64() || phase["bars"].isDouble() ? juce::jlimit (0, 32, (int) phase["bars"]) : 8;
+            out.stages[(size_t) i].on = i < 3 || bars > 0;
+            if (bars > 0) out.stages[(size_t) i].lengthBars = juce::jmax (4, bars);
+        }
+        all |= bits[(size_t) i];
+    }
+    constexpr int tonal = 0b111111, drums = 0b1111 << 6;
+    const int had = elementsOf (q.seed);
+    if (((all | had) & tonal) == 0) { why = "nobody plays"; return false; }
+    // What is new
+    for (size_t i = 0; i < 3; ++i)
+    {
+        if (all >> i & 1) out.parts[i] = true;
+        auto& x = out.voices[i];
+        if (! (all >> (3 + i) & 1) || x.on) continue;
+        static const char* const first[] = { "Streicher", "Trance-Zupfer", "Glitzer-Arp" };
+        x.on = true;
+        if (x.sound.empty()) x.sound = first[i];
+        if (x.dice == 0) x.dice = q.dice + i + 1;
+    }
+    if ((all & drums) != 0)
+    {
+        if (! out.kick.on)      // a lane that was silent so far comes with the pieces the model wants
+        {
+            for (size_t i = 0; i < out.drums.size(); ++i) out.drums[i].on = (all >> (7 + i) & 1) != 0;
+            for (auto& st : out.stages) st.drums &= ~1;
+        }
+        else
+            for (size_t i = 0; i < out.drums.size(); ++i) out.drums[i].on |= (all >> (7 + i) & 1) != 0;
+        out.kick.on = true;
+        if (all >> 6 & 1) out.stage (Stage::Bluehen).drums |= 1;
+    }
+    const int has = elementsOf (out);
+    // The peak has everything, and the chords can be heard in every phase.
+    bits[(size_t) Stage::Bluehen] = has;
+    for (const int i : kStageOrder)
+    {
+        auto& b = bits[(size_t) i];
+        b &= has;
+        if ((b & tonal) == 0) b |= has & 2 ? 2 : has & 4 ? 4 : has & tonal & -(has & tonal);
+        setElements (out, Stage (i), b);
+    }
+    auto count = [&] (Stage st) { int n = 0; for (int e = 0; e < kNumElements; ++e) n += elementsOf (out, st) >> e & 1; return n; };
+    if (count (Stage::Bluehen) >= 4 && count (Stage::Keimen) >= count (Stage::Bluehen)) { why = "the song does not rise"; return false; }
     return true;
 }
 
@@ -463,6 +573,7 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
         st.octaveShift = a.octaveShift;
         st.swing = mid (a.swing, b.swing);
     }
+    if (q.song && ! readCourse (v["course"], q, out, why)) return false;
     if (q.everything)
     {
         for (size_t i = 0; i < 3; ++i)
@@ -491,7 +602,7 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
 // listen. In a test it told known progressions (0.39 to 0.94) from random chords of the
 // same key (0.14 to 0.52) and from chaos (below 0.1).
 // ---------------------------------------------------------------------------
-String jevBody (const Seed& s)
+String jevBody (const Seed& s, bool song)
 {
     auto choice = [] (const char* ask, const char* good, const char* bad)
     { return obj ({ { "type", "choice" }, { "instructions", ask }, { "criteria", obj ({ { "good", good }, { "bad", bad } }) } }); };
@@ -502,6 +613,7 @@ String jevBody (const Seed& s)
         if (! st.on) continue;
         stages << (stages.isNotEmpty() ? "; " : "") << stageName (Stage (i)) << ": density " << juce::roundToInt (st.density * 100) << " %, loudness "
                << juce::roundToInt (st.velocity * 100) << " %, brightness " << juce::roundToInt (st.brightness * 100) << " %";
+        if (song) stages << ", " << st.lengthBars << " bars, plays: " << elementsText (elementsOf (s, Stage (i)));
     }
     auto pick = [&] (const juce::StringArray& from, int g) { return from[detail::geneIndex (s.genome[(size_t) g], from.size())]; };
     String parts;
@@ -509,7 +621,7 @@ String jevBody (const Seed& s)
           << pick (arpRates, gene::ArpRate) << " " << pick (arpDirections, gene::ArpDirection) << " " << pick (arpPatterns, gene::ArpPattern);
     static const char* const added[] = { ", counter voice in long notes", ", lead melody", ", second arpeggio in the gaps of the first" };
     for (size_t i = 0; i < s.voices.size(); ++i) if (s.voices[i].on) parts << added[i];
-    if (s.kick.on) parts << ", kick on every beat";
+    if (s.kick.on) parts << ", " << elementsText (elementsOf (s) & (15 << 6)) << " with a kick on every beat";
     for (size_t i = 0; i < 3; ++i)
         if (s.layerSounds[i].size() && s.layerSounds[i].find (':') == std::string::npos)   // a name, not a place on the plant
             parts << (i == 0 ? "; sounds: bass " : i == 1 ? ", pad " : ", arpeggio ") << u8 (s.layerSounds[i]);
@@ -875,7 +987,17 @@ static String songText (const Request& q, const PlaySnapshot& snap, const std::v
         std::vector<TextNote> n;
         for (const auto& x : snap.notes) if (laneOf (x.part) == lane) n.push_back ({ x.pitch, x.startBeat, x.lengthBeats });
         if (n.empty()) continue;
-        if (lane == 6) t << "\nkick: on every beat.";
+        if (lane == 6)
+        {
+            // The rhythm the others have to lock into; two bars show it.
+            t << "\nkick: on every beat.";
+            for (const auto& [pitch, name] : { std::pair { kHatNote, "closed hat" }, { kOpenHatNote, "open hat" }, { kShakerNote, "shaker" }, { kClapNote, "clap" } })
+            {
+                String at;
+                for (const auto& x : n) if (x.pitch == pitch && x.at < 7.99) at << (at.isEmpty() ? "" : ", ") << String (x.at + 1.0, 2);
+                if (at.isNotEmpty()) t << " " << name << " on beats " << at << " (of 8).";
+            }
+        }
         else t << "\n" << voiceOf (lane).key << (lane == 1 ? " chords" : "") << ": " << notesText (std::move (n), lane == 1 ? juce::jmin (4, bars) : bars, flat, 16);
     }
     if (q.parts.around.isNotEmpty()) t << "\nOther tracks of the song:\n" << q.parts.around;
@@ -902,11 +1024,13 @@ String partsBody (const Request& q, int direction)
                  "Each part is a list of exactly the requested number of bars, each bar a list of notes, each note [start, length, pitch]: start 0 to 15 and length 1 to 32 in sixteenths, pitch as a MIDI number. "
                  "Notes on a beat and long notes belong to the chord that sounds then, short notes between them may pass through the scale. "
                  "Listen to what is there: play where the others leave room, answer their rhythm, avoid their register, never double another part note for note. "
+                 "The kick marks every beat and beat 1 of each bar is where all parts meet: each part starts with a note at start 0 in bar 1 and at the beginning of every phrase, and stays locked to the grid of the drums. "
                  "Repeat a motif so that one remembers it, vary its ending, and let the last bar lead back into the first.";
     String user;
     user << "Style: " << (q.parts.style.isEmpty() ? String ("electronic") : q.parts.style) << ".\n" << songText (q, fullest (s), q.parts.lanes)
          << "\n\nWrite " << bars << (bars == 1 ? " bar" : " bars") << " for:" << wanted << "\n";
     static const char* const ways[] = { "Simple and memorable, with space.", "Lively, with syncopation and a clear high point." };
+    if (q.hint.isNotEmpty()) user << "The lines before were refused: " << q.hint << ". Do better there. ";
     user << ways[direction % 2] << " Take " << int ((q.dice >> (direction * 8)) % 1000) << ".";
     juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", user } }) };
     auto body = obj ({ { "model", q.model }, { "messages", messages }, { "max_tokens", 1500 + 1500 * (int) q.parts.lanes.size() },
@@ -949,6 +1073,17 @@ bool partLines (const var& v, const Request& q, std::vector<Line>& out, String& 
             }
             filled += count > 0;
         }
+        // Everybody starts on the one: at the beginning, and wherever a phrase begins a little late.
+        for (int b = 0; b < bars; ++b)
+        {
+            const bool phrase = b % 2 == 0 || lane == 0 || lane == 3;
+            LineNote* first = nullptr;
+            for (auto& n : line.notes) if (n.bar == b && (first == nullptr || n.at < first->at)) first = &n;
+            if (first == nullptr || first->at < 0.01 || ! (b == 0 || (phrase && first->at <= 1.0))) continue;
+            first->length += first->at;
+            first->at = 0.0;
+            first->velocity = 0.74f;
+        }
         if (filled * 2 < bars) { why = String ("too few notes for ") + voice.key; return false; }
         // One voice: a note ends where the next one begins.
         std::stable_sort (line.notes.begin(), line.notes.end(), [] (const LineNote& a, const LineNote& b) { return a.bar * 4 + a.at < b.bar * 4 + b.at; });
@@ -987,43 +1122,100 @@ String partsJev (const Request& q, const std::vector<Line>& lines)
                                "they complement each other and leave room", "they get in each other's way or ignore each other") } }) } }), true);
 }
 
+// Which of the questions a refused proposal failed, as advice for the next round.
+static String weakness (const var& scores)
+{
+    String t;
+    static const std::pair<const char*, const char*> what[] = { { "harmony", "the harmony did not lead or notes clashed with the chords" },
+                                                                { "parts", "the parts got in each other's way" }, { "stages", "the course did not build up" } };
+    for (const auto& [q, words] : what)
+        if (const auto p = scores["answers"][q]["probabilities"]["good"]; (p.isDouble() || p.isInt()) && (double) p < 0.5) t << (t.isEmpty() ? "" : "; ") << words;
+    return t.isEmpty() ? String ("it was not convincing") : t;
+}
+
+// Lines for q.parts.lanes. Jev refuses until they fit, at most kRounds times.
+bool Job::findLines (Request q, Result& res)
+{
+    double own = -2.0;   // Jev on what Keimling plays there by itself, asked once
+    const auto begin = juce::Time::getMillisecondCounter();
+    for (int round = 0; round < kRounds; ++round)
+    {
+        const auto answers = askAll ({ chatUrl }, { partsBody (q, 0), partsBody (q, 1) }, 20000);
+        if (threadShouldExit()) return false;
+        std::vector<std::vector<Line>> good;
+        for (const auto& a : answers)
+        {
+            std::vector<Line> lines;
+            String why;
+            if (a.status != 200) continue;
+            if (partLines (answerOf (a), q, lines, why)) good.push_back (std::move (lines));
+            else res.log.add (why);
+        }
+        if (good.empty())
+        {
+            res.note = troubleText (answers);
+            if (std::none_of (answers.begin(), answers.end(), [] (const Reply& a) { return a.status == 200; })) return false;
+        }
+        else
+        {
+            juce::StringArray ask;
+            for (const auto& g : good) ask.add (partsJev (q, g));
+            if (own < -1.5) ask.add (partsJev (q, {}));
+            const auto scores = askAll ({ jevUrl }, ask, 4000);
+            if (threadShouldExit()) return false;
+            auto score = [&] (size_t i) { return scores[i].status == 200 ? jevScore (juce::JSON::parse (scores[i].body)) : -1.0; };
+            if (own < -1.5) own = score (good.size());
+            size_t best = 0;
+            for (size_t i = 0; i < good.size(); ++i)
+            {
+                res.log.add ("jev " + String (score (i), 2) + " against " + String (own, 2));
+                if (score (i) > score (best)) best = i;
+            }
+            res.jev = score (best);
+            const double bar = own < 0.0 ? kJevAccept : juce::jlimit (kJevFloor, kJevAccept, own);
+            if (res.jev < 0.0 || res.jev >= bar) { res.lines = std::move (good[best]); return true; }
+            res.note = u8 ("Jev hat die Linien der KI abgelehnt.");
+            q.hint = weakness (juce::JSON::parse (scores[best].body));
+        }
+        q.dice = q.dice * 31 + 0x51ED270B;
+        if (juce::Time::getMillisecondCounter() - begin > 25000) break;
+    }
+    return false;
+}
+
 Result Job::composeParts()
 {
     Result res;
     if (req_.key.isEmpty()) req_.key = key::load();
     if (req_.key.isEmpty()) { res.note = u8 ("Der KI-Schlüssel ließ sich nicht lesen."); return res; }
-    const auto answers = askAll ({ chatUrl }, { partsBody (req_, 0), partsBody (req_, 1) }, 20000);
-    if (threadShouldExit()) return {};
-    std::vector<std::vector<Line>> good;
-    for (const auto& a : answers)
-    {
-        std::vector<Line> lines;
-        String why;
-        if (a.status != 200) continue;
-        if (partLines (answerOf (a), req_, lines, why)) good.push_back (std::move (lines));
-        else res.log.add (why);
-    }
-    if (good.empty()) { res.note = troubleText (answers); return res; }
-    juce::StringArray ask;
-    for (const auto& g : good) ask.add (partsJev (req_, g));
-    ask.add (partsJev (req_, {}));   // what Keimling plays there by itself
-    const auto scores = askAll ({ jevUrl }, ask, 4000);
-    if (threadShouldExit()) return {};
-    auto score = [&] (size_t i) { return scores[i].status == 200 ? jevScore (juce::JSON::parse (scores[i].body)) : -1.0; };
-    const double own = score (good.size());
-    size_t best = 0;
-    for (size_t i = 0; i < good.size(); ++i)
-    {
-        res.log.add ("jev " + String (score (i), 2) + " against " + String (own, 2));
-        if (score (i) > score (best)) best = i;
-    }
-    res.jev = score (best);
-    const double bar = own < 0.0 ? kJevAccept : juce::jlimit (kJevFloor, kJevAccept, own);
-    if (res.jev >= 0.0 && res.jev < bar) { res.note = u8 ("Jev hat die Linien der KI abgelehnt."); return res; }
+    if (! findLines (req_, res)) return res;
     res.ok = true;
-    res.lines = std::move (good[best]);
     res.note = res.jev < 0.0 ? u8 ("Von der KI an das Stück angepasst, nur mit festen Regeln geprüft") : u8 ("Von der KI an das Stück angepasst, von Jev geprüft");
     return res;
+}
+
+// The chords stand; now every part of the song gets a line over them. Lanes the user gave a
+// sequence keep it, sequences follow the chords by themselves.
+void Job::writeSong (Result& song)
+{
+    Request q = req_;
+    q.seed = song.seed;
+    q.seed.lines.clear();       // were written over the old chords
+    q.parts.lanes.clear();
+    const int has = elementsOf (q.seed);
+    for (const int lane : { 0, 2, 3, 4, 5 })
+        if ((has >> lane & 1) && q.seed.sequences[(size_t) lane].empty()) q.parts.lanes.push_back (lane);
+    song.seed.lines.clear();
+    if (q.parts.lanes.empty()) return;
+    Result lines;
+    if (findLines (std::move (q), lines))
+    {
+        song.seed.lines = std::move (lines.lines);
+        sanitise (song.seed);
+        song.note << u8 (", mit neuen Linien für ") << (int) song.seed.lines.size() << (song.seed.lines.size() == 1 ? " Spur" : " Spuren");
+    }
+    else song.note << u8 (", die Linien spielt Keimling selbst");
+    for (const auto& l : lines.log) song.log.add (l);
 }
 
 Result Job::compose()
@@ -1036,14 +1228,16 @@ Result Job::compose()
         return res;
     }
     double own = -1.0;   // Jev on a variation of our own
+    String hint;
     const auto begin = juce::Time::getMillisecondCounter();
-    for (int round = 0; round < 2; ++round)
+    for (int round = 0; round < kRounds; ++round)
     {
         juce::StringArray bodies;
         Request q = req_;
+        q.hint = hint;
         q.dice += (uint64_t) round * 0x51ED270B;
         for (int i = 0; i < 3; ++i) bodies.add (requestBody (q, i));
-        const auto answers = askAll ({ chatUrl }, bodies, 8000);
+        const auto answers = askAll ({ chatUrl }, bodies, q.song ? 14000 : 8000);
         if (threadShouldExit()) return {};
 
         std::vector<Result> good;
@@ -1058,15 +1252,16 @@ Result Job::compose()
             q.dice = q.dice * 31 + 7;
             if (! v.isObject() || ! applyProposal (v, q, r.seed, taste, why)) { res.log.add (v.isObject() ? why : String ("no JSON")); continue; }
             r.judge = judge (r.seed).score;
+            r.check = v["check"].toString().trim().substring (0, 160);
             good.push_back (std::move (r));
             tastes.push_back (taste);
         }
         if (! good.empty())
         {
             juce::StringArray ask;
-            for (const auto& g : good) ask.add (jevBody (g.seed));
+            for (const auto& g : good) ask.add (jevBody (g.seed, q.song));
             // What the user would get otherwise. A proposal has to be at least as good.
-            if (own < 0.0) ask.add (jevBody (q.turnsOnly ? q.seed : vary (q.seed, q.dice)));
+            if (own < 0.0) ask.add (jevBody (q.turnsOnly ? q.seed : vary (q.seed, q.dice), q.song));
             const auto scores = askAll ({ jevUrl }, ask, 2500);
             if (threadShouldExit()) return {};
             bool anyJev = false;
@@ -1092,16 +1287,20 @@ Result Job::compose()
                 res.ok = true;
                 if (q.turnsOnly) res.note = anyJev ? u8 ("Akkordwechsel von der KI, von Jev geprüft") : u8 ("Akkordwechsel von der KI, nur mit festen Regeln geprüft");
                 else res.note = anyJev ? u8 ("KI-Vorschlag, von Jev geprüft") : u8 ("KI-Vorschlag, nur mit festen Regeln geprüft");
+                if (q.song) writeSong (res);
+                if (threadShouldExit()) return {};
                 return res;
             }
             res.note = u8 ("Kein Vorschlag der KI hat die Prüfung bestanden.");
+            hint = weakness (juce::JSON::parse (scores[0].body));
         }
         else
         {
             res.note = troubleText (answers);
+            if (! res.log.isEmpty()) hint = res.log[res.log.size() - 1];
             if (std::none_of (answers.begin(), answers.end(), [] (const Reply& a) { return a.status == 200; })) return res;  // asking again would not help
         }
-        if (juce::Time::getMillisecondCounter() - begin > 5000) return res;
+        if (juce::Time::getMillisecondCounter() - begin > (q.song ? 25000u : 5000u)) return res;
     }
     return res;
 }

@@ -97,6 +97,7 @@ public:
     // The song around this track. `onAround`: what the other tracks play over the first bars of the
     // own run, as text for the language model. `onJoin`: take over chords and phases of the song.
     std::function<juce::String()> onAround;
+    std::function<int()> onTaken;    // lanes that other Keimling tracks of the song play already, a bit for each
     std::function<bool()> onJoin;
     std::function<void()> onFitClip;             // make the clip as long as all phases
     std::function<void(double)> onLocate;        // move the song to this beat of the own run
@@ -265,7 +266,10 @@ private:
         std::array<km::Grown, kVoices> grown{};      // ... or has grown out of the DNA and follows it
         struct Extra { bool on = false; float level = 0.0f; };
         std::array<Extra, keimling::kNumVoices> extra{};
-        struct { bool on = false; float level = 0.0f, tune = 0.0f, decay = 1.0f; const km::KickSample* sample = nullptr; } kick;
+        struct { bool on = false; float tune = 0.0f, decay = 1.0f, room = 0.0f; } kick;
+        // Kick, hat, shaker, clap (keimling::drumOf + 1)
+        struct Drum { float level = 0.0f; const km::KickSample* sample = nullptr; };
+        std::array<Drum, keimling::kNumDrums + 1> drums;
         std::array<std::array<int8_t, 6>, 12> keyChord{};  // one-finger chords, -1 = unused
         song::SongPtr song;                          // null: a plant without a song
         km::Branches branches{};
@@ -334,7 +338,12 @@ private:
     int previewSeen_ = 0, previewLeft_ = 0;
     juce::AudioBuffer<float> layerBuf_;
     std::array<float, kBuses> level_{};
-    km::KickPlayer kickPlayer_;
+    std::array<km::KickPlayer, keimling::kNumDrums + 1> drums_;
+    std::array<float, keimling::kNumDrums + 1> drumLevel_{};
+    std::vector<float> drumBuf_, duck_;   // duck_: how far the kick pushes the others back, 0..1
+    float duckNow_ = 0.0f, duckTo_ = 0.0f;
+    int duckHold_ = 0;
+    void renderDrums(const LiveSlot*, int n, double bpm, bool& heard, bool& ducks);
     juce::Reverb reverb_;
     int reverbTail_ = 0;
     juce::MidiMessageCollector uiNotes;
@@ -349,6 +358,7 @@ private:
     std::array<int, 128> liveRef_{};
     double sampleRate_ = 44100.0;
     double internalBeat_ = 0.0;
+    double playedTo_ = 0.0;              // audio thread: up to here the sequencer has played
     bool wasPlaying_ = false;
     int64_t lastLoop_ = -1;
 

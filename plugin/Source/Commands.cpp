@@ -112,7 +112,7 @@ juce::var KeimlingProcessor::soundCommand(const juce::String& name, const juce::
     };
     auto gi = [&a] { return juce::jlimit(0, NG - 1, int(a["i"])); };
     auto reseed = [this] {
-        seed.branchSeed = juce::uint32(juce::Random::getSystemRandom().nextInt(0x7fffffff)) + 1u;
+        seed.branchSeed = newBranchSeed();
         branches = makeBranches(seed.branchSeed);
         setSelection(-1, 0);
     };
@@ -371,6 +371,7 @@ juce::var KeimlingProcessor::harmonyVar() const {
         auto* x = new juce::DynamicObject();
         x->setProperty("on", st.on);
         x->setProperty("lanes", st.lanes);
+        x->setProperty("drums", st.drums);
         x->setProperty("lengthBars", st.lengthBars);
         x->setProperty("density", r4(st.density));
         x->setProperty("velocity", r4(st.velocity));
@@ -421,6 +422,20 @@ juce::var KeimlingProcessor::harmonyVar() const {
     kick->setProperty("level", r4(s.kick.level));
     kick->setProperty("tune", r4(s.kick.tune));
     kick->setProperty("decay", r4(s.kick.decay));
+    kick->setProperty("keyed", s.kick.keyed);        // tuned to the key of the song
+    kick->setProperty("room", r4(s.kick.room));      // how far it pushes the others back
+    juce::Array<juce::var> drums, seqs;
+    for (const auto& d : s.drums) {
+        auto* x = new juce::DynamicObject();
+        x->setProperty("on", d.on);
+        x->setProperty("level", r4(d.level));
+        x->setProperty("density", r4(d.density));
+        x->setProperty("sample", u8(d.sample));
+        drums.add(juce::var(x));
+    }
+    o->setProperty("drums", drums);                  // hat, shaker, clap
+    for (const auto& q : s.sequences) seqs.add(u8(q));
+    o->setProperty("sequences", seqs);               // one for each lane without the drums
     o->setProperty("hand", int(s.hand.size()));
     const auto mark = chordMark(slot);
     o->setProperty("ask", mark != settled_[size_t(slot)] && mark != later_[size_t(slot)]);  // where shall the new chords be kept?
@@ -570,7 +585,7 @@ juce::var KeimlingProcessor::exportMidi(int stage) {
     constexpr double tpq = 960.0;
     juce::MidiFile file;
     file.setTicksPerQuarterNote(int(tpq));
-    static const char* names[kLanes] = {"Bass", "Pad", "Arpeggio", "Harmonie", "Melodie", "Arpeggio 2", "Kick"};
+    static const char* names[kLanes] = {"Bass", "Pad", "Arpeggio", "Harmonie", "Melodie", "Arpeggio 2", "Schlagzeug"};
     const int transpose = int(pTranspose->load());
     for (int lane = 0; lane < kLanes; ++lane) {
         const int part = int(keimling::partOfLane(lane));
@@ -770,6 +785,8 @@ void KeimlingProcessor::localVariation(bool everything) {
         keimling::Rng rng(r);
         if (everything) keimling::throwGenes(s.genome, rng);  // the song's key stays
         s = keimling::vary(s, everything ? rng.next() : r);
+        for (auto& q : s.sequences) if (q.rfind("grown:", 0) == 0) q = keimling::sequences::growId(rng.next());  // a grown one grows anew
+        keimling::shapeSong(s, r);
         if (everything) s.layerSounds = keepSnippets(s.layerSounds, grownFor(s, r, *scene({true, true, true})));
     });
 }
@@ -969,6 +986,15 @@ bool KeimlingProcessor::askAi(bool everything, bool turnsOnly) {
         std::lock_guard<std::mutex> lock(bankMutex_);
         q.seed = bank_.active();
     }
+    if (!turnsOnly) {  // the whole song: who plays when, and what is missing
+        q.song = true;
+        q.mayTime = !trackMode();  // on a track the clip has its length already
+        if (onTaken) q.mayPlay &= ~(onTaken() & 63) | keimling::elementsOf(q.seed);
+        if (onTaken && (onTaken() >> 6 & 1) && !q.seed.kick.on) q.mayPlay &= 63;
+        if (onAround) q.parts.around = onAround();
+        const auto& prog = keimling::progressions()[size_t(q.seed.progression)];
+        q.parts.style = *prog.group ? juce::String::fromUTF8(prog.group) : u8(q.seed.strain == "Basis" ? std::string("electronic") : q.seed.strain);
+    }
     if (everything) {
         keimling::Rng rng(q.dice);
         keimling::throwGenes(q.seed.genome, rng);  // for the genes the model is not asked about
@@ -995,7 +1021,10 @@ void KeimlingProcessor::takeAi() {
     if (!asked_.parts.empty()) {
         if (r.ok) {
             editHarmony({}, [&](HSeed& s) {
-                for (auto& l : r.lines) s.lines.push_back(std::move(l));  // sanitise() keeps the last one of a part
+                for (auto& l : r.lines) {
+                    if (const int lane = keimling::laneOf(l.part); lane >= 0 && lane < int(s.sequences.size())) s.sequences[size_t(lane)].clear();
+                    s.lines.push_back(std::move(l));  // sanitise() keeps the last one of a part
+                }
             });
             tell(r.note);
         } else tell(r.note + " " + u8("Es bleibt bei der Linie von Keimling."));
@@ -1067,9 +1096,13 @@ void KeimlingProcessor::takeAi() {
         s.phrased = r.seed.phrased;
         s.stages = r.seed.stages;
         s.layerSounds = keepSnippets(s.layerSounds, r.seed.layerSounds);
+        s.parts = r.seed.parts;
+        s.voices = r.seed.voices;
+        s.kick = r.seed.kick;
+        s.drums = r.seed.drums;
+        s.lines = r.seed.lines;
     });
-    // The other tracks find their place in the new chords; until the answer comes they follow by rule.
-    tell(adaptParts() ? r.note + ". " + u8("Die weiteren Spuren passen sich noch an.") : r.note);
+    tell(r.check.isNotEmpty() ? r.check + (r.check.endsWithChar('.') ? " " : ". ") + r.note : r.note);
 }
 
 juce::var KeimlingProcessor::aiVar() const {
@@ -1296,14 +1329,30 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
         for (const auto& q : quantizeGrids()) grids.add(u8(q.id));
         o->setProperty("quantize", grids);
         juce::Array<juce::var> kicks;
+        std::array<juce::Array<juce::var>, kNumDrums> pieces;
         for (const auto& s : kickSamples()) {
             auto* x = new juce::DynamicObject();
             x->setProperty("id", s.id);
             x->setProperty("name", juce::String::fromUTF8(s.name));
             x->setProperty("group", s.group);
-            kicks.add(juce::var(x));
+            (s.piece < 0 ? kicks : pieces[size_t(s.piece)]).add(juce::var(x));
         }
         o->setProperty("kicks", kicks);
+        juce::Array<juce::var> drumList, seqList;
+        for (const auto& p : pieces) drumList.add(p);
+        o->setProperty("drums", drumList);
+        for (const auto& q : sequences::list()) {
+            auto* x = new juce::DynamicObject();
+            x->setProperty("id", q.id);
+            x->setProperty("name", juce::String::fromUTF8(q.name));
+            x->setProperty("group", juce::String::fromUTF8(q.group));
+            x->setProperty("lanes", q.lanes);
+            seqList.add(juce::var(x));
+        }
+        o->setProperty("sequences", seqList);
+        juce::Array<juce::var> sources;
+        for (int i = 0; i < numSources; ++i) sources.add(geneText(INS, float(i) / float(numSources - 1)));
+        o->setProperty("instruments", sources);
         return juce::var(o);
     }
     if (name == "h.geneText") return harmonyGeneText(juce::jlimit(0, kNumGenes - 1, int(a["i"])), juce::jlimit(0.0f, 1.0f, float(v)));
@@ -1371,6 +1420,7 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             else if (k == "chordComplexity") st.chordComplexity = float(v);
             else if (k == "on") st.on = bool(a["v"]);
             else if (k == "lanes") st.lanes = int(v);
+            else if (k == "drums") st.drums = int(v);
         });
     }
     if (name == "h.gene") {
@@ -1537,9 +1587,9 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             std::lock_guard<std::mutex> lock(bankMutex_);
             auto s = makeFactorySeed(f);
             km::Seed snd = makeInitSeed();
-            if (const auto* g = balancedSound(f.sound, 1)) {
+            if (const auto* g = balancedSound(factoryPadSound(f), 1)) {
                 snd.genes = *g;
-                snd.name = juce::String::fromUTF8(f.sound);
+                snd.name = juce::String::fromUTF8(factoryPadSound(f));
             }
             s.soundJson = juce::JSON::toString(seedToVar(snd), true).toStdString();
             bank_.active() = std::move(s);

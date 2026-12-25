@@ -1,4 +1,5 @@
 #include "Params.h"
+#include "Instruments.h"
 #include <keimling/seed/SeedBank.h>
 
 namespace km
@@ -58,6 +59,18 @@ juce::String geneText (int gi, float v)
     }
     if (unit == "ftyp") return u8 (filt[juce::jlimit (0, 2, (int) r)]);
     if (unit == "lfo")  return u8 (lfo[juce::jlimit (0, 4, (int) r)]);
+    if (unit == "inst")
+    {
+        const auto* i = instrumentInfo ((int) r);
+        return i != nullptr ? u8 (i->name) : juce::String ("Oszillator");
+    }
+    if (unit == "vokal")
+    {
+        static const char* vowel[] = { "A", "E", "I", "O", "U" };
+        const int k = juce::jlimit (0, 4, (int) std::floor (r + 0.001f));
+        if (std::abs (r - std::round (r)) < 0.12f) return vowel[juce::jlimit (0, 4, juce::roundToInt (r))];
+        return juce::String (vowel[k]) + " > " + vowel[std::min (4, k + 1)];
+    }
     if (unit == "slope") return r > 0.5f ? "24 dB" : "12 dB";
     const int places = d.map == Map::Step ? 0 : 1;
     auto num = [&] (float x, int p) { return p == 0 ? juce::String (juce::roundToInt (x)) : juce::String (x, p); };
@@ -110,8 +123,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout()
     // ---- DNA ----
     for (int i = 0; i < numHarmonyGenes; ++i)
         addF (harmonyId (i), harmonyGeneName (i), 0, 1, 0.5f, [i] (float v, int) { return harmonyGeneText (i, v); });
-    for (int i = 0; i < NG; ++i)
-        addF (geneId (i), u8 (geneDefs()[(size_t) i].name), 0, 1, geneDefs()[(size_t) i].init, [i] (float v, int) { return geneText (i, v); });
+    auto addGenes = [&] (int from, int to)
+    {
+        for (int i = from; i < to; ++i)
+            addF (geneId (i), u8 (geneDefs()[(size_t) i].name), 0, 1, geneDefs()[(size_t) i].init, [i] (float v, int) { return geneText (i, v); });
+    };
+    addGenes (0, numFirstGenes);
 
     // ---- Ebenen stumm und solo ----
     for (const char* n : { "Bass", "Pad", "Arp" })
@@ -129,6 +146,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeParameterLayout()
         l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("mute") + n.first, 1 }, String (n.second) + " stumm", false));
     for (const auto& n : more)
         l.add (std::make_unique<AudioParameterBool> (ParameterID { String ("solo") + n.first, 1 }, String (n.second) + " solo", false));
+    // ---- Neue Klang-Gene ----
+    addGenes (numFirstGenes, NG);
     return l;
 }
 } // namespace km

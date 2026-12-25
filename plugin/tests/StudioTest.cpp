@@ -687,7 +687,7 @@ int main (int argc, char** argv)
         int bad = 0, silent = 0; double lo = 1e9, hi = 0;
         for (auto& pr : km::factoryPresets())
         {
-            km::Synth s; s.prepare (48000); s.setPatch (pr.genes);
+            km::Synth s; s.prepare (48000); s.setPatch (pr.genes); s.provide();
             s.noteOn (pr.category == "Bass" ? 36 : 60, 0.8f);
             float L[256], R[256]; double sum = 0, cross = 0; float pk = 0, prev = 0;
             for (int b = 0; b < 375; ++b)   // 2 s

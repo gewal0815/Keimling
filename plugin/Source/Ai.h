@@ -7,6 +7,7 @@
 
 #include <juce_core/juce_core.h>
 #include <keimling/Check.h>
+#include <keimling/Form.h>
 
 #include <atomic>
 #include <functional>
@@ -74,6 +75,12 @@ struct Request
     keimling::Seed seed;
     bool everything = false;     // also density and sounds ("Gene würfeln")
     bool turnsOnly = false;      // the chords on the one stay, only the changes inside the bars are new
+    // The whole song: the model sees what is there, says what it lacks, sets who plays in which phase and
+    // may add tracks. Then the lines are written against the new chords, in the same question.
+    bool song = false;
+    int mayPlay = 0x3ff;         // elements (Form.h) it may use; what another track plays already is left out
+    bool mayTime = false;        // also how long the phases last
+    juce::String hint;           // why the round before was refused
     uint64_t dice = 0;
     juce::String key, model;
     std::shared_ptr<const Scene> scene;   // for new sounds: "everything" or "listen"
@@ -91,6 +98,7 @@ struct Result
     std::array<juce::String, 3> heard, issue;   // after listening: per layer
     std::vector<keimling::Line> lines;   // for a PartTask, one for each lane
     std::vector<BarIdea> ideas;  // for a BarTask, the best first
+    juce::String check;          // what the song had and what it lacked, in German
     juce::StringArray log;       // what became of each proposal (for tests)
 };
 
@@ -98,7 +106,7 @@ struct Result
 juce::var answerOf (const Reply&);                     // the JSON the model wrote, void if there is none
 juce::String requestBody (const Request&, int direction);
 bool applyProposal (const juce::var& proposal, const Request&, keimling::Seed& out, std::array<km::Character, 3>& sounds, juce::String& why);
-juce::String jevBody (const keimling::Seed&);
+juce::String jevBody (const keimling::Seed&, bool song = false);
 juce::String barBody (const Request&, int direction);
 std::vector<BarIdea> barIdeas (const juce::var& answer, const Request&);   // only what is usable
 juce::String partsBody (const Request&, int direction);
@@ -110,6 +118,7 @@ juce::String notesText (std::vector<TextNote>, int bars, bool flat, int mostPerB
 double jevScore (const juce::var& answer);             // 0..1, below 0 = no usable answer
 constexpr double kJevAccept = 0.4;                     // good enough in any case
 constexpr double kJevEar = 0.35;                       // an analysis: true ones reached 0.30 to 0.90, false ones hardly 0.28
+constexpr int kRounds = 3;                             // so often the model may try until Jev accepts
 constexpr double kJevFloor = 0.2;                      // below this never; between, it must beat our own variation
 
 // One question at a time. Message thread, except run().
@@ -128,6 +137,8 @@ private:
     Result compose();
     Result composeBar();
     Result composeParts();
+    bool findLines (Request, Result&);
+    void writeSong (Result&);                          // the lines for a new song
     Result listen();
     Result checkKey();
     std::vector<Reply> askAll (const juce::StringArray& urls, const juce::StringArray& bodies, int timeoutMs);

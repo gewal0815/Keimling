@@ -16,6 +16,14 @@ float Body::shiftFor (int note) const
     return d + fine;
 }
 
+const std::shared_ptr<const Body>* Body::zoneFor (int note) const
+{
+    const std::shared_ptr<const Body>* best = nullptr;
+    for (const auto& z : zones)
+        if (best == nullptr || std::abs (z->root - (float) note) < std::abs ((*best)->root - (float) note)) best = &z;
+    return best;
+}
+
 float Body::shiftFor (unsigned pcs, int lowest) const
 {
     if (! tonal) return 0;

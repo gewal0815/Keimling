@@ -102,8 +102,13 @@ const ok = (c, m) => { console.log((c ? 'ok: ' : 'FEHLER: ') + m); if (!c) fails
   const state = () => call('h.state'), btn = (box, t) => page.locator(box + ' button', { hasText: t }).first();
   await btn('#picks', '+ Spur').click(); for (let i = 0; i < 4; i++) { await btn('#pop', 'Hinzufügen').click(); await pause(250); }
   let h = await state(); ok(h.voices.every(v => v.on) && h.kick.on, 'vier Spuren dazu'); await page.keyboard.press('Escape');
+  ok(h.drums.every(d => d.on), 'Schlagzeug kommt mit Hi-Hat, Shaker und Clap');
+  await page.locator('#gset .chip', { hasText: 'Clap' }).click(); await pause(250); ok(!(await state()).drums[2].on, 'Clap ausgeschaltet');
+  await page.locator('#gtabs button', { hasText: 'Bass' }).click(); await pause(150);
+  await page.locator('#gset select[aria-label="Bass Sequenz"]').selectOption('roll'); await pause(250); ok((await state()).sequences[0] === 'roll', 'Sequenz für den Bass');
+  await btn('#gset', 'Züchten').click(); await pause(250); ok((await state()).sequences[0].startsWith('grown:'), 'Sequenz gezüchtet');
   await page.locator('#stages [data-i="3"]').click({ button: 'right' }); await btn('#pop', 'Kick').click(); await pause(250);
-  ok(!((await state()).stages[3].lanes >> 6 & 1), 'Rechtsklick auf Wuchern: Kick aus'); await page.keyboard.press('Escape');
+  h = await state(); ok(!(h.stages[3].drums & 1) && (h.stages[3].lanes >> 6 & 1), 'Rechtsklick auf Wuchern: Kick aus, Hi-Hat bleibt'); await page.keyboard.press('Escape');
   await page.click('#wild'); await pause(250); ok((await state()).wild && await page.locator('#path button').count() > 4, 'Phasen würfeln'); await page.click('#tame');
   const lens = JSON.stringify((await state()).stages.map(x => x.lengthBars)), barsNow = (await state()).loopBars;
   for (const [v, n] of [[4, 4], [8, 8], [16, 16], [32, 24], [0, 24]]) {

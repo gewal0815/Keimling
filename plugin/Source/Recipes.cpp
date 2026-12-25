@@ -161,10 +161,13 @@ void applyOwn (const Seed& from, Seed& to)
     {
         s.stages[i].on = to.stages[i].on;
         s.stages[i].lanes = to.stages[i].lanes;
+        s.stages[i].drums = to.stages[i].drums;
         s.stages[i].lengthBars = to.stages[i].lengthBars;
     }
     s.voices = to.voices;
     s.kick = to.kick;
+    s.drums = to.drums;
+    s.sequences = to.sequences;
     s.layerSounds = to.layerSounds;
     s.soundJson = to.soundJson;
     s.createdAt = to.createdAt;

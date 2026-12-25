@@ -30,8 +30,12 @@ enum G
     L1R, L1S, L1P, L1C, L1A, L2R, L2S, L2N, L2W, GL, VEL,
     SP, DR, CH, EM, ET, EF, VO,
     F1S, DFT, VF,   // ab Version 2 angehängt: Indizes oben bleiben gleich
+    // ab Version 3: Quelle, Pulsbreite, Falten, Klick, Saite, Stimme
+    INS, PW, FO, CK, RS, RD, RB, VW, VV,
     NG
 };
+inline constexpr int numFirstGenes = INS;   // so viele kannten Dateien, Parameter und Äste vor Version 3
+inline constexpr int numSources = 33;       // Platz für 32 Instrumente, damit neue die alten Werte nicht verschieben
 
 inline constexpr int numGenes = NG;
 using Genome = std::array<float, NG>;

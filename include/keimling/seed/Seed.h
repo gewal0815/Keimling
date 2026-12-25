@@ -5,6 +5,8 @@
 // [ANNAHME] markers flag guesses that must be checked against the real plugin.
 #pragma once
 
+#include "../Drums.h"
+#include "../Sequences.h"
 #include "../Voices.h"  // Genome, kNumGenes, kMinBars, kMaxBars, VoiceSettings
 #include "Json.h"
 #include "Uuid.h"
@@ -46,6 +48,7 @@ inline const char* stageName(Stage s) {
 struct StageSettings {
     bool on = true;                // takes part when the stages follow each other
     int lanes = kAllLanes;         // bit per lane (Voices.h): who plays in this stage
+    int drums = 15;                // bit 0 kick, 1 hat, 2 shaker, 3 clap: which drums play in this stage
     int lengthBars = 8;            // 1..128, how long the stage plays before the next one
     float density = 0.5f;          // 0..1, how many notes/chords are played
     float velocity = 0.7f;         // 0..1, overall loudness
@@ -74,6 +77,8 @@ struct Kick {
     float level = 0.8f;    // 0..1
     float tune = 0.0f;     // -12..+12 semitones
     float decay = 1.0f;    // 0..1, 1 = as recorded
+    bool keyed = true;     // tuned to the key of the song
+    float room = 0.35f;    // 0..1, how far the other parts step back for a moment when it hits
 };
 
 struct Seed {
@@ -107,7 +112,10 @@ struct Seed {
     std::array<bool, 3> parts{true, true, true};   // do bass, pad and arpeggio play at all?
     std::array<VoiceSettings, kNumVoices> voices;  // Harmony, Melody, Arp2
     std::vector<Line> lines;                       // composed lines take the place of what a part would play
-    Kick kick;
+    Kick kick;                                     // on = the drum lane plays
+    std::array<DrumPiece, kNumDrums> drums;        // hat, shaker, clap
+    // Per lane an id from Sequences.h, "" = the part plays in its own way. A composed line goes before it.
+    std::array<std::string, 6> sequences;
     std::vector<HandPart> hand;
     int64_t createdAt = 0;            // unix seconds
     int64_t modifiedAt = 0;
@@ -225,6 +233,7 @@ inline void sanitise(Seed& s) {
         st.chordComplexity = clampf(st.chordComplexity, 0.0f, 1.0f);
         for (float& o : st.geneOffsets) o = clampf(o, -1.0f, 1.0f);
         st.lanes &= kAllLanes;
+        st.drums &= 15;
     }
     if (std::none_of(s.stages.begin(), s.stages.end(), [](const auto& st) { return st.on; })) s.stages[0].on = true;
     for (auto& v : s.voices) {
@@ -237,6 +246,12 @@ inline void sanitise(Seed& s) {
     s.kick.level = clampf(s.kick.level, 0.0f, 1.0f);
     s.kick.tune = clampf(s.kick.tune, -12.0f, 12.0f);
     s.kick.decay = clampf(s.kick.decay, 0.0f, 1.0f);
+    s.kick.room = clampf(s.kick.room, 0.0f, 1.0f);
+    for (auto& d : s.drums) {
+        d.level = clampf(d.level, 0.0f, 1.0f);
+        d.density = clampf(d.density, 0.0f, 1.0f);
+    }
+    for (auto& q : s.sequences) if (!sequences::known(q)) q.clear();
     std::vector<Line> lines;
     for (auto& l : s.lines) {
         if (!canHaveLine(l.part) || l.notes.empty()) continue;
@@ -327,6 +342,7 @@ inline void readS(const json::Value& o, const char* k, std::string& out) { if (a
 inline void readI64(const json::Value& o, const char* k, int64_t& out) { if (auto* v = o.find(k)) out = int64_t(v->asNumber(double(out))); }
 }  // namespace seed_detail
 
+inline const char* drumId(int i) { return i == 0 ? "hat" : i == 1 ? "shaker" : "clap"; }
 inline const char* voiceId(int i) { return i == 0 ? "harmony" : i == 1 ? "melody" : "arp2"; }
 
 inline json::Value toJson(const Seed& s) {
@@ -417,7 +433,23 @@ inline json::Value toJson(const Seed& s) {
     kick["level"] = double(s.kick.level);
     kick["tune"] = double(s.kick.tune);
     kick["decay"] = double(s.kick.decay);
+    kick["keyed"] = s.kick.keyed;
+    kick["room"] = double(s.kick.room);
+    for (int i = 0; i < kNumDrums; ++i) {
+        const auto& d = s.drums[size_t(i)];
+        auto j = json::Value::object();
+        j["on"] = d.on;
+        j["level"] = double(d.level);
+        j["density"] = double(d.density);
+        j["sample"] = d.sample;
+        kick[drumId(i)] = std::move(j);
+    }
     o["kick"] = std::move(kick);
+    if (std::any_of(s.sequences.begin(), s.sequences.end(), [](const auto& q) { return !q.empty(); })) {
+        auto seq = json::Value::array();
+        for (const auto& q : s.sequences) seq.push(q);
+        o["sequences"] = std::move(seq);
+    }
     if (!s.hand.empty()) {
         auto hand = json::Value::array();
         for (const auto& h : s.hand) {
@@ -440,6 +472,7 @@ inline json::Value toJson(const Seed& s) {
         j["stage"] = stageName(Stage(i));
         j["on"] = st.on;
         j["lanes"] = st.lanes;
+        j["drums"] = st.drums;
         j["lengthBars"] = st.lengthBars;
         j["density"] = double(st.density);
         j["velocity"] = double(st.velocity);
@@ -550,10 +583,30 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
         readF(*k, "level", s.kick.level);
         readF(*k, "tune", s.kick.tune);
         readF(*k, "decay", s.kick.decay);
+        // Files from before the drums: a song that had only its kick keeps it, as it was.
+        if (s.kick.on && k->find("hat") == nullptr) {
+            for (auto& d : s.drums) d.on = false;
+            s.kick.keyed = false;
+            s.kick.room = 0.0f;
+        }
+        readB(*k, "keyed", s.kick.keyed);
+        readF(*k, "room", s.kick.room);
+        for (int i = 0; i < kNumDrums; ++i)
+            if (auto* j = k->find(drumId(i)); j && j->isObject()) {
+                auto& d = s.drums[size_t(i)];
+                readB(*j, "on", d.on);
+                readF(*j, "level", d.level);
+                readF(*j, "density", d.density);
+                readS(*j, "sample", d.sample);
+            }
     }
     if (auto* arr = o.find("parts"); arr && arr->isArray()) {
         size_t i = 0;
         for (const auto& b : arr->items()) if (i < s.parts.size()) s.parts[i++] = b.asBool(true);
+    }
+    if (auto* arr = o.find("sequences"); arr && arr->isArray()) {
+        size_t i = 0;
+        for (const auto& q : arr->items()) if (i < s.sequences.size()) s.sequences[i++] = q.isString() ? q.asString() : std::string();
     }
     if (auto* arr = o.find("lines"); arr && arr->isArray())
         for (const auto& j : arr->items()) {
@@ -601,6 +654,7 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
             st.on = true;
             readB(j, "on", st.on);
             readI(j, "lanes", st.lanes);
+            readI(j, "drums", st.drums);
             readI(j, "lengthBars", st.lengthBars);
             readF(j, "density", st.density);
             readF(j, "velocity", st.velocity);

@@ -1,6 +1,7 @@
 #pragma once
 #include "Genes.h"
 #include "Sampled.h"
+#include <atomic>
 #include <bitset>
 #include <memory>
 #include <vector>
@@ -11,13 +12,18 @@ namespace km
 struct Mapped { float m[NG]; };
 Mapped mapGenome (const Genome&);
 
-// Klangerzeugung: 16 Stimmen, 3 Oszillatoren + Sub + Rauschen, 2 Filter,
+// Klangerzeugung: 16 Stimmen mit 3 Oszillatoren (der erste auch als aufgenommenes Instrument), Sub,
+// Rauschen und Anschlag-Klick, Wellenfalter, mitschwingender Saite, 2 Filtern und Vokalfilter,
 // 3 Hüllkurven, 2 LFOs, danach Sättigung, Chorus, Echo, Lautstärke.
+// Speicher für Echo, Chorus, Saite und Instrument gibt es erst, wenn ein Klang ihn braucht: setPatch
+// meldet den Bedarf, provide() holt ihn außerhalb des Audio-Threads.
 class Synth
 {
 public:
     static constexpr int numVoices = 16;
     void prepare (double sampleRate);
+    void provide();                                 // nicht im Audio-Thread
+    bool lacking() const { return wants.load (std::memory_order_relaxed) != 0; }
     // Stufenlose Gene gleiten in wenigen Millisekunden auf den neuen Wert, auch in
     // klingenden Noten. Schalter (Oktave, Unison, Filtertyp ...) gelten ab der nächsten Note.
     void setPatch (const Genome&);
@@ -48,6 +54,7 @@ private:
     struct Svf
     {
         float g = 0, k = 2, a1 = 0, a2 = 0, a3 = 0, s1[2] {}, s2[2] {};
+        float fcNow = -1, resNow = -1;
         void set (float fc, float res, float sr);
         float proc (float x, int ch, int type);
     };
@@ -69,6 +76,14 @@ private:
         float shift = 0;                        // semitones it is moved
         std::bitset<128> keys;                  // a chord snippet: the keys that hold it
         int age16 = 0;                          // control steps since the start
+        bool inst = false, mono = true;         // body is an instrument in place of osc 1; both channels are the same
+        float spread = -1, detune = -1;         // what uL, uR and uRatio were computed for
+        float uRatio[7] {};
+        float click = 0, clickFall = 0, clickLp = 0;
+        float foldX[2] {}, driveX[2] {}, driveF[2] {}, top[2][2] {};
+        int strPos = 0;                         // the string: a delay as long as one period, fed back
+        float strLen = 100, strBack = 0, strCut = 1, strLp = 0, strIn = 1, strBow = 1;
+        Svf vowel[3];
     };
 
     void control (Voice&);
@@ -76,6 +91,7 @@ private:
     void renderFx (float* L, float* R, int n);
     void setEnvs (Voice&);
     void start (int note, float velocity, const std::bitset<128>& keys);
+    void need();
     void startChord();                          // the notes that came together play a chord snippet once
     void glide();                               // ein Schritt Richtung Zielpatch
     void snap();                                // Zielpatch sofort übernehmen
@@ -91,14 +107,28 @@ private:
     int quiet = 0;                              // stille Samples am Stück
     Voice voices[numVoices];
     uint64_t counter = 0;
-    std::shared_ptr<const Body> body;
+    std::shared_ptr<const Body> body;           // a snippet
+    std::shared_ptr<const Body> inst;           // the instrument of gene INS
+    int instNo = 0;
     float crossTo = 0, crossNow = 0;
     std::bitset<128> waiting;                   // keys of a chord that is just being struck
     float waitingVel = 0;
     float lastPitch = -1;
 
     // Effekte
-    std::vector<float> chBuf[2], echoBuf[2];
+    enum Need { wantEcho = 1, wantChorus = 2, wantString = 4, wantInstrument = 8 };
+    std::atomic<int> wants { 0 };
+    std::atomic<int> wantedInst { 0 };
+    struct Lazy                                 // written once by provide(), freed only in prepare()
+    {
+        std::unique_ptr<float[]> own; std::atomic<float*> now { nullptr }; int size = 0;
+        float* get() const { return now.load (std::memory_order_acquire); }
+        void drop (int n) { now.store (nullptr); own.reset(); size = n; }
+        void fetch (int times) { if (get() == nullptr) { own = std::make_unique<float[]> ((size_t) size * (size_t) times); now.store (own.get(), std::memory_order_release); } }
+    };
+    Lazy chMem, echoMem, strMem;                // both channels or all voices in one piece
+    bool echoFresh = true;
+    float outX[2] {}, outF[2] {};
     int chPos = 0, echoPos = 0;
     float chPh = 0, echoTime = 0, echoLp[2] {};
 };

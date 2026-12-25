@@ -191,7 +191,7 @@ static void testVoices() {
         for (const auto& n : all.notes) {
             const int lane = laneOf(n.part);
             if (lane < 0) { CHECK(false); continue; }
-            ++count[size_t(lane)];
+            if (n.part != Part::Kick || n.pitch == kKickNote) ++count[size_t(lane)];
             if (lane < 3) rest.push_back(n);
             else if (n.part != Part::Kick) {
                 CHECK(voices::inKey(all.arrangement, n.pitch));
@@ -322,8 +322,85 @@ static void testListen() {
     CHECK(hearHarmony({{60, 0.0, 1.0}, {60, 1.0, 1.0}, {60, 2.0, 1.0}, {60, 3.0, 1.0}, {60, 40.0, 1.0}, {61, 4000.0, 1.0}}, s));  // odd input stays in range
 }
 
+// Hat, shaker and clap: in every phase, each on its own switch, and they listen to the song.
+static void testDrums() {
+    Seed s = makeBaseSeed();
+    s.kick.on = true;
+    auto count = [&](Stage st, int pitch) { int n = 0; for (const auto& x : buildSnapshot(s, st).notes) n += x.part == Part::Kick && x.pitch == pitch; return n; };
+    for (int i = 0; i < kNumStages; ++i) {
+        const Stage st = Stage(i);
+        CHECK(count(st, kKickNote) == s.loopBars * 4);
+        CHECK(count(st, kHatNote) >= s.loopBars * 3 && count(st, kShakerNote) > 0 && count(st, kClapNote) >= s.loopBars * 2);
+    }
+    CHECK(count(Stage::Bluehen, kHatNote) > count(Stage::Keimen, kHatNote) && count(Stage::Bluehen, kOpenHatNote) > 0);
+    auto hats = [&] { std::vector<long> v; for (const auto& x : buildSnapshot(s, Stage::Bluehen).notes) if (x.part == Part::Kick && x.pitch == kHatNote) v.push_back(std::lround(x.startBeat * 96)); return v; };
+    const auto was = hats();
+    s.voices[1].on = true;
+    s.genome[gene::ArpRate] = 0.5f;
+    CHECK(hats() != was);  // another song, other hats
+    s.stage(Stage::Bluehen).drums = 1 | 8;
+    CHECK(count(Stage::Bluehen, kHatNote) == 0 && count(Stage::Bluehen, kShakerNote) == 0 && count(Stage::Bluehen, kClapNote) > 0 && count(Stage::Bluehen, kKickNote) > 0);
+    s.drums[2].on = false;
+    CHECK(count(Stage::Bluehen, kClapNote) == 0);
+    s.hand.push_back({0, Part::Kick, {{kClapNote, 0.5, 0.25, 0.8f}, {kKickNote, 0.0, 0.25, 0.8f}, {17, 1.0, 0.25, 0.8f}}});
+    CHECK(count(Stage::Bluehen, kClapNote) == 1 && count(Stage::Bluehen, kKickNote) == (s.loopBars - 1) * 4 + 2);
+    const auto back = seedFromJson(toJson(s));
+    CHECK(back && !back->drums[2].on && back->stage(Stage::Bluehen).drums == 9 && back->hand[0].notes.size() == 3 && back->kick.keyed);
+    // A file from before the drums keeps its kick alone.
+    auto old = toJson(s);
+    auto kick = json::Value::object();
+    kick["on"] = true;
+    old["kick"] = std::move(kick);
+    const auto was4 = seedFromJson(old);
+    CHECK(was4 && was4->kick.on && !was4->drums[0].on && !was4->kick.keyed && was4->kick.room == 0.0f);
+}
+
+// Every sequence, listed or grown, in every lane, over chords that change inside the bar.
+static void testSequences() {
+    int odd = 0, first = 0, all = 0;
+    std::vector<std::string> ids;
+    for (const auto& q : sequences::list()) {
+        ids.push_back(q.id);
+        int steps = 0;
+        for (const char* c = q.steps; *c; ++c) steps += *c != '!';
+        CHECK(steps % 16 == 0 && steps <= 64);
+        CHECK(int(std::count_if(sequences::list().begin(), sequences::list().end(), [&](const auto& x) { return std::string(x.id) == q.id; })) == 1);
+    }
+    for (uint64_t n = 1; n < 40; ++n) ids.push_back(sequences::growId(n * 7919));
+    for (size_t k = 0; k < ids.size(); ++k)
+        for (int lane = 0; lane < 6; ++lane) {
+            Seed s = makeBaseSeed();
+            s.randomSeed = k * 31;
+            s.genome[gene::Key] = float(k % 12) / 12.0f + 0.01f;
+            s.genome[gene::Scale] = float(k % 7) / 7.0f + 0.01f;
+            s.turns = k % 3 ? 4 : 0;
+            s.turnSeed = k;
+            if (lane >= 3) s.voices[size_t(lane - 3)].on = true;
+            s.sequences[size_t(lane)] = ids[k];
+            sanitise(s);
+            CHECK(s.sequences[size_t(lane)] == ids[k]);
+            const auto snap = buildSnapshot(s, Stage::Wachsen);
+            int notes = 0;
+            for (const auto& n : snap.notes) {
+                if (laneOf(n.part) != lane) continue;
+                ++notes;
+                if (n.pitch < 24 || n.pitch > 110) ++odd;
+                if (n.lengthBeats >= 0.9 && !voices::inChord(snap.arrangement.chords[voices::chordAt(snap.arrangement, n.startBeat)].chord, n.pitch)) ++odd;
+                if (!voices::inKey(snap.arrangement, n.pitch) && !voices::inChord(snap.arrangement.chords[voices::chordAt(snap.arrangement, n.startBeat)].chord, n.pitch)) ++odd;
+            }
+            ++all;
+            first += notes > 0;
+            CHECK(seedFromJson(toJson(s))->sequences[size_t(lane)] == ids[k]);
+        }
+    CHECK(odd == 0);
+    CHECK(first == all);
+    if (odd || first != all) std::printf("  sequences: %d odd notes, %d of %d play\n", odd, first, all);
+}
+
 int main() {
     testListen();
+    testDrums();
+    testSequences();
     testLines();
     testStageFollowsSongPosition();
     testPhasePath();

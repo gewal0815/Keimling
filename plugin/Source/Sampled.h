@@ -6,6 +6,7 @@
 #include "Genes.h"
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace km
@@ -21,8 +22,10 @@ struct Body
     int loopA = -1, loopB = -1;
     std::array<float, 12> chroma {};
     float gain = 1;
+    std::vector<std::shared_ptr<const Body>> zones;     // an instrument: one recording per stretch of keys, lowest first
 
-    int size() const { return (int) own[0].size(); }
+    int size() const { return (int) own[0].size(); }     // own[1] empty = mono
+    const std::shared_ptr<const Body>* zoneFor (int note) const;    // null = none, it plays itself
     // How far to move it for these pitch classes (bit 0 = C) or for one note.
     float shiftFor (int note) const;
     float shiftFor (unsigned pitchClasses, int lowest) const;

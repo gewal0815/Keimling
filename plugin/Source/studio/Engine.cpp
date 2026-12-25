@@ -802,6 +802,7 @@ void Engine::renderTrack (const Graph::Node& nd, float* L, float* R, int n)
 {
     auto& t = *nd.t;
     t.takePatch();
+    if (offline.load (std::memory_order_relaxed)) t.synth.provide();   // a bounce does not wait for the timer
     auto& ev = t.bev;
     // Einfügesortierung: stabil, die Liste ist fast sortiert. std::stable_sort würde hier Speicher anfordern
     for (size_t i = 1; i < ev.size(); ++i)

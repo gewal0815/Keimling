@@ -67,6 +67,7 @@ Rendered render (const Scene& sc, float seconds, const std::function<bool()>& ca
         auto syn = std::make_unique<Synth>();
         syn->prepare (rate);
         syn->setPatch (extra ? sc.more[p - 3].sound : sc.sound[p]);
+        syn->provide();
         std::vector<float> L ((size_t) total), R ((size_t) total);
         size_t next = 0;
         for (int at = 0; at < total;)
@@ -133,7 +134,7 @@ static String geneText (const Genome& g)
     struct Show { int gene; const char* name; };
     static const Show show[] = {
         { O1W, "osc1 wave (0 sine, 1 triangle, 2 saw, 3 square)" }, { O1U, "unison voices" }, { O2L, "osc2 level" }, { O3L, "osc3 level" }, { SUB, "sub level" },
-        { NL, "noise level" }, { FM, "FM amount (0-8)" }, { F1T, "filter type (0 low-pass, 1 band-pass, 2 high-pass)" }, { F1C, "cutoff Hz" }, { F1R, "resonance" },
+        { NL, "noise level" }, { FO, "wavefolder" }, { RS, "string resonator mix" }, { VW, "vowel filter mix" }, { CK, "attack click" }, { FM, "FM amount (0-8)" }, { F1T, "filter type (0 low-pass, 1 band-pass, 2 high-pass)" }, { F1C, "cutoff Hz" }, { F1R, "resonance" },
         { F1E, "filter envelope octaves" }, { AA, "attack s" }, { AD, "decay s" }, { AS, "sustain" }, { AR, "release s" }, { L1R, "LFO Hz" }, { L1C, "LFO to filter octaves" },
         { SP, "stereo width" }, { DR, "saturation" }, { CH, "chorus" }, { EM, "echo mix" }, { ET, "echo ms" } };
     String t;
@@ -161,7 +162,7 @@ String factsText (const Scene& sc, const keimling::Seed& s, const Rendered& r)
     {
         t << " Also in the mix, with sounds that stay as they are: ";
         for (size_t i = 0; i < sc.more.size(); ++i) t << (i ? ", " : "") << sc.more[i].name;
-        if (sc.kick) t << (sc.more.empty() ? "" : ", ") << "a kick drum on every beat (not in the recording)";
+        if (sc.kick) t << (sc.more.empty() ? "" : ", ") << "drums with a kick on every beat (not in the recording)";
         t << ". Leave them room.";
     }
     t << "\nDNA of the seed: " << geneText (sc.dna) << ".";
