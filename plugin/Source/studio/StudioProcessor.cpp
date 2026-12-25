@@ -1420,9 +1420,7 @@ void StudioProcessor::addDemoContent()
             if (s16 % 2 == 0) c.notes.push_back ({ t, 0.25, 42, s16 % 4 == 0 ? 0.6f : 0.4f });
         }
     drums.clips.push_back (c);
-    drums.sendA = 0.1f;
     auto keim = makeTrack (Inst::Keimling, "Keimling", 4);
-    keim.sendA = 0.25f;
     Clip k; k.id = newId().toStdString(); k.name = "Keimling"; k.gen = true; k.len = bars * 4;       // alle Phasen, wird beim Laden des Instruments gefüllt
     keim.clips.push_back (k);
     proj.tracks.push_back (keim);      // Keimling spielt im Takt des Arrangements

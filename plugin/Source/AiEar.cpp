@@ -1,5 +1,9 @@
 #include "AiEar.h"
+#include "Factory.h"
+#include "Kick.h"
 #include "Synth.h"
+
+#include <keimling/Accord.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -10,7 +14,9 @@ using namespace km;
 
 static String u8 (const std::string& s) { return String::fromUTF8 (s.c_str()); }
 static const char* const layerNames[] = { "bass", "pad", "arpeggio" };
-static const char* const earModel = "qwen/qwen3.8-omni-flash";
+static const char* const earModel = "qwen/qwen3.8-omni-flash";      // describes sounds, cheap and quick
+// Judges a whole piece. Of the models tried it alone heard a melody that was a semitone off (3 of 3; the one above 0 of 3).
+static const char* const songModel = "google/gemini-4-neon";
 static const juce::StringArray issues { "none", "too quiet", "too loud", "too dull", "too harsh", "muddy", "lifeless", "noisy", "out of tune", "does not fit" };
 
 static var obj (std::initializer_list<std::pair<const char*, var>> list)
@@ -321,6 +327,259 @@ double jevEarScore (const var& v)
     const double a = good ("analysis"), p = good ("plan");
     if (a < 0.0 || p < 0.0) return juce::jmax (a, p);
     return 0.5 * juce::jmin (a, p) + 0.25 * (a + p);   // one bad half cannot hide behind the other
+}
+
+// ---------------------------------------------------------------------------
+// The finished song
+// ---------------------------------------------------------------------------
+static const char* const laneNames[] = { "bass", "pad", "arpeggio", "harmony", "melody", "second_arpeggio" };
+static const char* const laneGerman[] = { "Bass", "Fläche", "Arpeggio", "Harmonie", "Melodie", "zweites Arpeggio" };
+static const juce::StringArray faults { "none", "too loud", "too quiet", "wrong notes", "too busy", "sound does not fit" };
+static int kindOfLane (int lane) { return lane < 3 ? lane : lane == 3 ? 1 : 2; }
+
+static Genome soundOf (const keimling::Seed& s, const Player& pl, int lane, float brightness)
+{
+    const auto& text = lane < 3 ? s.layerSounds[(size_t) lane] : s.voices[(size_t) lane - 3].sound;
+    Genome g = pl.own[(size_t) lane];
+    if (const auto* named = balancedSound (text, kindOfLane (lane))) g = *named;
+    else if (const auto grown = parseGrown (text); grown.on) g = grownSound (grown, pl.dna);
+    g[F1C] = juce::jlimit (0.0f, 1.0f, g[F1C] + (brightness - 0.5f) * 0.4f);
+    fitLane (g, kindOfLane (lane), pl.bpm, s.kick.on);
+    return g;
+}
+
+Take play (const keimling::Seed& s, const Player& pl, keimling::Stage stage, int fromBar, int bars, const std::function<bool()>& cancelled)
+{
+    using namespace keimling;
+    Take out;
+    constexpr int rate = 48000, block = 64;
+    const auto snap = buildSnapshot (s, stage, pl.density);
+    const double perBeat = 60.0 / juce::jlimit (20.0, 400.0, pl.bpm) * rate, first = fromBar * double (snap.beatsPerBar);
+    const int total = juce::roundToInt (bars * snap.beatsPerBar * perBeat) / 256 * 256;
+    std::vector<float> mixL ((size_t) total), mixR ((size_t) total), L ((size_t) total), R ((size_t) total);
+    auto halved = [] (const std::vector<float>& l, const std::vector<float>& r)
+    {
+        std::vector<float> m (l.size() / 2);
+        for (size_t i = 0; i < m.size(); ++i)
+        {
+            const size_t k = 2 * i, prev = k > 0 ? k - 1 : 0;
+            m[i] = 0.125f * (l[prev] + r[prev] + 2.0f * (l[k] + r[k]) + l[k + 1] + r[k + 1]);
+        }
+        return m;
+    };
+    struct Ev { int at, note; float vel; };
+    auto events = [&] (int lane)
+    {
+        std::vector<Ev> ev;
+        for (double loop = 0.0; loop < first + bars * snap.beatsPerBar; loop += juce::jmax (1.0, snap.loopLengthBeats))
+            for (const auto& n : snap.notes)
+            {
+                if (laneOf (n.part) != lane) continue;
+                const int a = juce::roundToInt ((loop + n.startBeat - first) * perBeat), b = juce::roundToInt ((loop + n.startBeat + n.lengthBeats - first) * perBeat);
+                if (a < 0 || a >= total) continue;
+                const int note = lane == 6 ? n.pitch : juce::jlimit (0, 127, n.pitch + pl.transpose);
+                ev.push_back ({ a, note, float (n.velocity) / 127.0f });
+                if (lane != 6) ev.push_back ({ juce::jmax (a + 1, b), note, 0.0f });
+            }
+        std::stable_sort (ev.begin(), ev.end(), [] (const Ev& a, const Ev& b) { return a.at != b.at ? a.at < b.at : a.vel < b.vel; });
+        return ev;
+    };
+    for (int lane = 0; lane < 6; ++lane)
+    {
+        const auto ev = events (lane);
+        if (ev.empty()) continue;
+        const float gain = lane < 3 ? pl.level[(size_t) lane] * s.trim[(size_t) lane] : s.voices[(size_t) lane - 3].level;
+        auto syn = std::make_unique<Synth>();
+        syn->prepare (rate);
+        syn->setPatch (soundOf (s, pl, lane, snap.brightness));
+        syn->provide();
+        size_t next = 0;
+        for (int at = 0; at < total;)
+        {
+            if (cancelled()) return out;
+            for (; next < ev.size() && ev[next].at <= at; ++next)
+                if (ev[next].vel > 0.0f) syn->noteOn (ev[next].note, ev[next].vel);
+                else syn->noteOff (ev[next].note);
+            const int to = juce::jmin (total, at + block, next < ev.size() ? ev[next].at : total);
+            syn->render (L.data() + at, R.data() + at, to - at);
+            at = to;
+        }
+        for (size_t i = 0; i < L.size(); ++i)
+        {
+            if (! std::isfinite (L[i]) || ! std::isfinite (R[i])) L[i] = R[i] = 0.0f;
+            L[i] *= gain; R[i] *= gain;
+            mixL[i] += L[i]; mixR[i] += R[i];
+        }
+        out.lane[(size_t) lane] = halved (L, R);
+    }
+    if (pl.reverb > 0.0f)
+    {
+        juce::Reverb rev;
+        rev.setSampleRate (rate);
+        juce::Reverb::Parameters rp;
+        rp.roomSize = 0.35f + 0.6f * pl.reverbSize;
+        rp.damping = 0.45f;
+        rp.wetLevel = pl.reverb * 0.45f;
+        rp.dryLevel = 0.5f;
+        rp.width = 1.0f;
+        rev.setParameters (rp);
+        rev.processStereo (mixL.data(), mixR.data(), total);
+    }
+    // The drums behind all effects, as in the plugin
+    std::vector<float> beat ((size_t) total), one ((size_t) total);
+    const auto hits = s.kick.on ? events (6) : std::vector<Ev> {};
+    for (int piece = -1; piece < kNumDrums && ! hits.empty(); ++piece)
+    {
+        KickPlayer player;
+        player.prepare (rate);
+        const auto* sample = piece < 0 ? kickSample (s.kick.sample) : kickSample (s.drums[(size_t) piece].sample, piece);
+        player.set (sample, piece < 0 ? s.kick.tune : 0.0f, piece < 0 ? s.kick.decay : 1.0f);
+        int at = 0;
+        auto until = [&] (int to) { if (to > at) player.render (one.data() + at, to - at); at = juce::jmax (at, to); };
+        for (const auto& h : hits)
+        {
+            if (drumOf (h.note) != piece) continue;
+            until (h.at);
+            player.noteOn (h.vel, h.note == kOpenHatNote);
+        }
+        until (total);
+        const float gain = piece < 0 ? s.kick.level : s.drums[(size_t) piece].level;
+        for (size_t i = 0; i < beat.size(); ++i) beat[i] += gain * one[i];
+    }
+    if (! hits.empty()) out.drums = halved (beat, beat);
+    for (size_t i = 0; i < beat.size(); ++i) { mixL[i] += beat[i]; mixR[i] += beat[i]; }
+    out.mix = halved (mixL, mixR);
+    out.rate = rate / 2;
+    return out;
+}
+
+double Verdict::score() const
+{
+    int bad = 0;
+    for (const auto f : fault) bad += f != Fault::none;
+    return juce::jlimit (0.0, 1.0, 0.045 * harmony + 0.03 * timing + 0.025 * together - 0.05 * bad);
+}
+bool Verdict::fine() const
+{
+    return harmony >= 7 && timing >= 7 && together >= 7 && std::all_of (fault.begin(), fault.end(), [] (Fault f) { return f == Fault::none; });
+}
+
+String hearBody (const keimling::Seed& s, const Player& pl, const Take& t)
+{
+    using namespace keimling;
+    const auto text = obj ({ { "type", "string" } });
+    juce::Array<var> marks, kinds;
+    for (int i = 0; i <= 10; ++i) marks.add (i);
+    for (const auto& f : faults) kinds.add (f);
+    const auto mark = obj ({ { "type", "integer" }, { "enum", marks } });
+    juce::Array<var> content;
+    auto say = [&] (const String& x) { content.add (obj ({ { "type", "text" }, { "text", x } })); };
+    auto sound = [&] (const std::vector<float>& x) { content.add (obj ({ { "type", "input_audio" }, { "input_audio", obj ({ { "data", wavBase64 (x, t.rate) }, { "format", "wav" } }) } })); };
+    auto rms = [] (const std::vector<float>& x) { return loudness (x); };
+    auto* tracks = new juce::DynamicObject();
+    const var trackProps (tracks);
+    juce::Array<var> need;
+    const auto& prog = progressions()[size_t (s.progression)];
+    String facts;
+    facts << "Style: " << (s.strain != "Basis" && ! s.strain.empty() ? u8 (s.strain) : *prog.group ? u8 (prog.group) : String ("electronic")) << ", " << juce::roundToInt (pl.bpm) << " BPM. Loudness:";
+    say ("The whole piece:");
+    sound (t.mix);
+    for (int lane = 0; lane < 6; ++lane)
+    {
+        auto x = t.lane[(size_t) lane];
+        if (x.empty() || rms (x) < -70.0f) continue;
+        const auto track = closedObject ({ { "heard", text }, { "problem", obj ({ { "type", "string" }, { "enum", kinds } }) } });
+        tracks->setProperty (laneNames[lane], track);
+        need.add (laneNames[lane]);
+        facts << " " << laneNames[lane] << " " << juce::roundToInt (rms (x)) << " dB,";
+        x.resize (juce::jmin (x.size(), size_t (t.rate * 4)));
+        float peak = 1e-4f;
+        for (const float v : x) peak = juce::jmax (peak, std::abs (v));
+        for (auto& v : x) v *= 0.5f / peak;
+        say (String (laneNames[lane]) + " alone, first seconds, turned up:");
+        sound (x);
+    }
+    if (! t.drums.empty()) facts << " drums " << juce::roundToInt (rms (t.drums)) << " dB.";
+    say (facts + "\nJudge the piece. Answer as JSON.");
+    const auto all = obj ({ { "type", "object" }, { "additionalProperties", false }, { "required", need }, { "properties", trackProps } });
+    const auto schema = closedObject ({ { "tracks", all }, { "harmony", mark }, { "timing", mark }, { "together", mark }, { "summary_german", text } });
+    const String sys = "You are a strict producer who checks a loop before release. You hear the whole piece, then each track alone. "
+                       "harmony 0 to 10: do all tracks play in the same key and fit the chords at every moment, 10 = no wrong note, 3 = clearly sour. "
+                       "timing 0 to 10: do all tracks start their notes with the drums, 10 = locked, 3 = clearly out of time. "
+                       "together 0 to 10: do sounds and levels make one piece of music in its style. "
+                       "For each track write in a few words what you hear, and its worst problem or none. Name a problem only when you really hear it. "
+                       "summary_german: one German sentence of at most 20 words on how the piece sounds.";
+    const juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", content } }) };
+    return juce::JSON::toString (obj ({ { "model", songModel }, { "messages", messages }, { "max_tokens", 1800 },
+        { "reasoning", obj ({ { "effort", "low" } }) },
+        { "response_format", obj ({ { "type", "json_schema" }, { "json_schema", obj ({ { "name", "verdict" }, { "strict", true }, { "schema", schema } }) } }) },
+        { "provider", obj ({ { "require_parameters", true }, { "data_collection", "deny" } }) } }), true);
+}
+
+bool readVerdict (const var& answer, Verdict& out, String& why)
+{
+    const var v = answer.isArray() && answer.size() > 0 ? answer[0] : answer;
+    auto mark = [&] (const char* name, int& to)
+    {
+        const auto x = v[name];
+        if (! (x.isInt() || x.isInt64() || x.isDouble())) { why = String ("no mark for ") + name; return false; }
+        to = juce::jlimit (0, 10, (int) x);
+        return true;
+    };
+    if (! mark ("harmony", out.harmony) || ! mark ("timing", out.timing) || ! mark ("together", out.together)) return false;
+    for (int lane = 0; lane < 6; ++lane)
+        out.fault[(size_t) lane] = Fault (juce::jmax (0, faults.indexOf (v["tracks"][laneNames[lane]]["problem"].toString())));
+    out.summary = tidy (v["summary_german"].toString(), 200);
+    return true;
+}
+
+String mend (keimling::Seed& s, const Verdict& v, uint64_t dice)
+{
+    using namespace keimling;
+    String done;
+    for (int lane = 0; lane < 6; ++lane)
+    {
+        const auto i = (size_t) lane;
+        const bool layer = lane < 3;
+        const bool here = layer ? s.parts[i] : s.voices[i - 3].on;
+        if (! here || v.fault[i] == Fault::none) continue;
+        auto louder = [&] (float by)
+        {
+            auto& x = layer ? s.trim[i] : s.voices[i - 3].level;
+            x = layer ? juce::jlimit (0.4f, 1.5f, x * by) : juce::jlimit (0.2f, 1.0f, x * by);
+        };
+        const char* what = nullptr;
+        switch (v.fault[i])
+        {
+            case Fault::none: break;
+            case Fault::tooLoud: louder (0.72f); what = "leiser"; break;
+            case Fault::tooQuiet: louder (1.35f); what = "lauter"; break;
+            case Fault::wrongNotes:     // back to chord tones only
+                s.lines.erase (std::remove_if (s.lines.begin(), s.lines.end(), [&] (const Line& l) { return laneOf (l.part) == lane; }), s.lines.end());
+                s.sequences[i] = lane == 0 ? "offbass" : lane == 1 ? "atem" : lane == 3 ? "" : lane == 4 ? "hymne" : "up16";
+                what = "neue Töne";
+                break;
+            case Fault::tooBusy:
+                if (layer)
+                {
+                    s.lines.erase (std::remove_if (s.lines.begin(), s.lines.end(), [&] (const Line& l) { return laneOf (l.part) == lane; }), s.lines.end());
+                    s.sequences[i] = lane == 0 ? "offbass" : lane == 1 ? "atem" : "offpluck";
+                }
+                else s.voices[i - 3].density *= 0.55f;
+                what = "ruhiger";
+                break;
+            case Fault::wrongSound:
+            {
+                auto& name = layer ? s.layerSounds[i] : s.voices[i - 3].sound;
+                name = workingSound (roleOfLane (lane), dice + i, name);
+                what = "anderer Klang";
+                break;
+            }
+        }
+        if (what != nullptr) done << (done.isEmpty() ? "" : ", ") << u8 (laneGerman[lane]) << ": " << u8 (what);
+    }
+    sanitise (s);
+    return done;
 }
 
 } // namespace ai

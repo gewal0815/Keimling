@@ -178,6 +178,7 @@ private:
     bool askEar(const std::array<bool, 3>& layers);   // the AI listens and makes new sounds
     bool askParts(std::vector<int> lanes);            // new lines for these lanes, against all that plays
     void growHere(const std::array<bool, 3>& layers);
+    std::shared_ptr<ai::Player> player() const;                                 // how a whole song sounds here
     std::shared_ptr<ai::Scene> scene(const std::array<bool, 3>& layers) const;  // what plays now
     void takeAi();                       // an answer has arrived
     void localVariation(bool everything);
@@ -207,6 +208,7 @@ private:
     ai::Job ai_;
     struct Asked { bool open = false, everything = false, listen = false, turns = false, node = false; std::array<bool, 3> layers{}; int slot = 0, edit = 0; std::vector<int> parts{}; };
     Asked asked_;
+    bool hearing_ = false;                 // as the UI knows it
     std::atomic<int> editCount_{0};                  // what the user changed; an answer to an older state is dropped
     std::atomic<float> songBpm_{120.0f};
     juce::String aiNote_;
@@ -258,6 +260,7 @@ private:
     struct LiveSlot {
         std::array<keimling::PlaySnapshot, keimling::kNumStages> stage;
         keimling::PhasePath path;
+        std::array<float, 3> trim{1.0f, 1.0f, 1.0f};
         km::Genome genes{};                          // own sound (the active slot uses the parameters)
         std::array<bool, kVoices> hasSound{};        // layer has its own sound ...
         std::array<km::Genome, kVoices> sound{};     // ... this one
@@ -321,11 +324,11 @@ private:
     bool laneAudible(int lane) const;
 
     // ---- Audio thread ----
-    void updatePatches(const LiveSlot&, int slot, int stage);
+    void updatePatches(const LiveSlot&, int slot, int stage, double bpm);
     void handleLive(const juce::MidiMessage&, int at, const LiveSlot*);
     Shared audioCopy;
     int audioSeen = 0;
-    std::array<float, km::NG + km::numMacros + 5> patchKey_{};  // everything the patches depend on
+    std::array<float, km::NG + km::numMacros + 6> patchKey_{};  // everything the patches depend on
     const LiveSlot* patchSlot_ = nullptr;
     km::Synth synths_[kVoices];
     std::array<keimling::Sequencer, kAst> astSeq_;

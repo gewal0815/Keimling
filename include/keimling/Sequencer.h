@@ -6,6 +6,7 @@
 // [ANNAHME] markers flag guesses that must be checked by ear.
 #pragma once
 
+#include "Accord.h"
 #include "Phases.h"
 
 #include <algorithm>
@@ -16,15 +17,8 @@
 
 namespace keimling {
 
-// One note as it is played: stage settings (density, octave, velocity, swing)
-// are already applied.
-struct PlayNote {
-    int pitch;          // MIDI 0..127
-    double startBeat;   // inside the loop
-    double lengthBeats;
-    int velocity;       // 1..127
-    Part part;
-};
+// PlayNote (Accord.h) is one note as it is played: stage settings (density, octave,
+// velocity, swing) are already applied.
 
 // Everything the audio thread needs for one seed in one stage. Immutable once built.
 struct PlaySnapshot {
@@ -89,6 +83,8 @@ inline int stageOctave(const StageSettings& st, int lane) { return lane >= 3 ? s
 inline Genome playGenome(const Seed& seed, Stage stage) {
     Genome g = seed.genomeFor(stage);
     g[gene::Complexity] = std::clamp(0.5f * (g[gene::Complexity] + seed.stage(stage).chordComplexity), 0.0f, 1.0f);
+    // With drums everything runs in their sixteenths, no triplets against them.
+    if (seed.kick.on && detail::geneIndex(g[gene::ArpRate], 3) == 2) g[gene::ArpRate] = 0.5f;
     return g;
 }
 
@@ -128,7 +124,8 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
     const uint64_t thinSeed = seed.randomSeed ^ (uint64_t(stage) << 56);
     const double swing = double(st.swing);
     const double loopLen = snap.loopLengthBeats;
-    const double raster = quantizeGrids()[size_t(std::clamp(seed.quantize, 0, int(quantizeGrids().size()) - 1))].beats;
+    const double chosen = quantizeGrids()[size_t(std::clamp(seed.quantize, 0, int(quantizeGrids().size()) - 1))].beats;
+    const double raster = chosen > 0.0 ? chosen : seed.kick.on ? 0.25 : 0.0;   // the drums play sixteenths, the others follow
     const auto& chords = snap.arrangement.chords;
     const double perBeat = seed.turns ? 4.0 : 2.0;  // the finest step a pad chord starts on
     size_t slot = 0;
@@ -209,6 +206,22 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
         snap.notes.push_back({pitch, start, len, vel, n.part});
     }
     if (everything) {
+        std::vector<PlayNote> byHand;
+        for (const auto& h : seed.hand) {
+            const int lane = laneOf(h.part);
+            if (h.bar >= seed.loopBars || lane < 0 || !(st.lanes >> lane & 1)) continue;
+            if (lane < 3 && !seed.parts[size_t(lane)]) continue;
+            if (h.part == Part::Kick ? !seed.kick.on : lane >= 3 && !seed.voices[size_t(lane - 3)].on) continue;
+            const double from = h.bar * snap.beatsPerBar, to = from + snap.beatsPerBar;
+            snap.notes.erase(std::remove_if(snap.notes.begin(), snap.notes.end(), [&](const PlayNote& n) { return n.part == h.part && n.startBeat >= from - 1e-6 && n.startBeat < to - 1e-6; }), snap.notes.end());
+            for (const auto& n : h.notes) {
+                const int pitch = h.part == Part::Kick ? (isDrumNote(n.pitch) ? n.pitch : kKickNote) : n.pitch + handKey(snap.arrangement.keyPc) + 12 * stageOctave(st, lane);
+                if (pitch < 0 || pitch > 127) continue;
+                byHand.push_back({pitch, from + n.at, n.length, std::clamp(int(std::lround(double(n.velocity) * 127.0 * velScale)), 1, 127), h.part});
+            }
+        }
+        // What the tracks were given separately has to agree now. Seeds of version 1 stay as they were.
+        if (as.stable) accord::settle(snap.notes, snap.arrangement, byHand);
         if (seed.kick.on && (st.lanes >> laneOf(Part::Kick) & 1)) {
             const double loud = 0.75 + 0.25 * double(st.velocity);
             if (st.drums & 1)
@@ -224,19 +237,10 @@ inline PlaySnapshot buildSnapshot(const Seed& seed, Stage stage, float densityOf
                 if (at < loopLen) snap.notes.push_back({n.pitch, at, n.lengthBeats, std::clamp(int(std::lround(double(n.velocity) * loud)), 1, 127), Part::Kick});
             }
         }
-        for (const auto& h : seed.hand) {
-            const int lane = laneOf(h.part);
-            if (h.bar >= seed.loopBars || lane < 0 || !(st.lanes >> lane & 1)) continue;
-            if (lane < 3 && !seed.parts[size_t(lane)]) continue;
-            if (h.part == Part::Kick ? !seed.kick.on : lane >= 3 && !seed.voices[size_t(lane - 3)].on) continue;
-            const double from = h.bar * snap.beatsPerBar, to = from + snap.beatsPerBar;
-            snap.notes.erase(std::remove_if(snap.notes.begin(), snap.notes.end(), [&](const PlayNote& n) { return n.part == h.part && n.startBeat >= from - 1e-6 && n.startBeat < to - 1e-6; }), snap.notes.end());
-            for (const auto& n : h.notes) {
-                const int pitch = h.part == Part::Kick ? (isDrumNote(n.pitch) ? n.pitch : kKickNote) : n.pitch + handKey(snap.arrangement.keyPc) + 12 * stageOctave(st, lane);
-                if (pitch < 0 || pitch > 127) continue;
-                snap.notes.push_back({pitch, from + n.at, n.length, std::clamp(int(std::lround(double(n.velocity) * 127.0 * velScale)), 1, 127), h.part});
-            }
-        }
+        for (const auto& h : seed.hand)
+            if (h.part == Part::Kick)
+                snap.notes.erase(std::remove_if(snap.notes.begin(), snap.notes.end(), [&](const PlayNote& n) { return n.part == h.part && int(n.startBeat / snap.beatsPerBar + 1e-6) == h.bar; }), snap.notes.end());
+        snap.notes.insert(snap.notes.end(), byHand.begin(), byHand.end());
     }
     std::stable_sort(snap.notes.begin(), snap.notes.end(),
                      [](const PlayNote& a, const PlayNote& b) { return a.startBeat < b.startBeat; });

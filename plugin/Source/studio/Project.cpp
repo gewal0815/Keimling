@@ -269,7 +269,7 @@ bool trackFromVar (const var& v, Track& t)
 var toVar (const Project& p, bool withStates)
 {
     auto o = obj();
-    set (o, "format", "keimling-studio"); set (o, "version", 2);
+    set (o, "format", "keimling-studio"); set (o, "version", 3);
     set (o, "uuid", juce::String (p.uuid)); set (o, "name", juce::String (p.name));
     set (o, "bpm", r4 (p.bpm)); set (o, "loopStart", r4 (p.loopStart)); set (o, "loopEnd", r4 (p.loopEnd));
     set (o, "loop", p.loop); set (o, "metronome", p.metronome); set (o, "bars", p.bars); set (o, "snap", r4 (p.snap));
@@ -328,6 +328,10 @@ bool fromVar (const var& v, Project& out)
     std::stable_sort (p.markers.begin(), p.markers.end(), [] (auto& x, auto& y) { return x.start < y.start; });
     if (auto* a = v["macros"].getArray())
         for (int i = 0; i < a->size() && i < numMacros; ++i) p.macros[(size_t) i] = (*a)[i].toString().toStdString();
+    // Bis Version 2 schickte ein neues Projekt Drums und Keimling in den Hall. Schlagzeug bleibt trocken, wer Hall will, dreht ihn auf.
+    if (num (v, "version", 1) < 3)
+        for (auto& t : p.tracks)
+            if ((t.inst == Inst::Drums && std::abs (t.sendA - 0.1f) < 1e-4f) || (t.inst == Inst::Keimling && std::abs (t.sendA - 0.25f) < 1e-4f)) t.sendA = 0.0f;
     // Bis Version 1 spielte eine Keimling-Spur ohne Clips von selbst mit. Jetzt stehen ihre Noten in einem Clip
     if (num (v, "version", 1) < 2)
         for (auto& t : p.tracks)

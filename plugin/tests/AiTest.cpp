@@ -1,5 +1,6 @@
 // Proposals from a language model, with a made-up OpenRouter instead of the real one:
 // good answers, broken ones, late ones, a wrong key, and what the user does meanwhile.
+#include "Factory.h"
 #include "PluginProcessor.h"
 
 #include <cstdio>
@@ -50,8 +51,9 @@ static String jevSays (double good)
 enum class World { Good, Broken, Prose, WrongKey, NoMoney, Offline, Slow, JevNo, JevDown };
 static std::atomic<int> world { 0 }, chats { 0 }, jevs { 0 };
 static std::atomic<int> lineAsks { 0 };
+static std::atomic<int> ears { 0 }, earMood { 0 };      // 0 = content, 1 = first complaints then content, 2 = after the change it likes it less
 static String lastAsk;      // read only while no request runs
-static std::atomic<bool> leaked { false }, heardSound { false };
+static std::atomic<bool> leaked { false }, heardSound { false }, heardSong { false };
 
 static ai::Reply fake (const String& url, const String& key, const String& body, int, const std::function<bool()>& cancelled)
 {
@@ -76,6 +78,21 @@ static ai::Reply fake (const String& url, const String& key, const String& body,
     const auto schema = juce::JSON::parse (body)["response_format"]["json_schema"]["schema"];
     const auto said = juce::JSON::parse (body)["messages"][1]["content"];
     const auto ask = said.toString();
+    if (schema["properties"].hasProperty ("together"))   // the finished song is played
+    {
+        const int time = ++ears;
+        --chats;
+        int clips = 0;
+        for (const auto& c : *said.getArray()) clips += c["input_audio"].isObject();
+        heardSong = clips >= 3;
+        const bool bad = earMood == 1 ? time % 2 == 1 : earMood == 2;
+        auto* tracks = new juce::DynamicObject();
+        const var list (tracks);
+        for (const auto& t : schema["properties"]["tracks"]["properties"].getDynamicObject()->getProperties())
+            tracks->setProperty (t.name, args ({ { "heard", "Ein Ton." }, { "problem", ! bad ? "none" : t.name.toString() == "arpeggio" ? "too loud" : t.name.toString() == "bass" ? "sound does not fit" : "none" } }));
+        const int mark = ! bad ? 9 : time % 2 == 1 ? 7 : 4;
+        return { 200, wrapped (juce::JSON::toString (args ({ { "tracks", list }, { "harmony", mark }, { "timing", 9 }, { "together", mark }, { "summary_german", "Klingt." } }))) };
+    }
     if (said.isArray())   // the model that listens
     {
         int clips = 0;
@@ -218,6 +235,33 @@ int aiTests()
     CHECK (p.harmonyVar()["key"] == h0["key"], "Gene würfeln lässt die Tonart stehen");
 
     CHECK (p.harmonyVar()["layers"][1].toString().startsWith ("dna:"), "Die neuen Klänge sind aus der DNA gewachsen");
+
+    // The finished song is played to the AI: content = nothing changes, a complaint is mended and heard again
+    {
+        CHECK (ears >= 2 && heardSong, "Nach Jev hört die KI das fertige Stück");
+        ears = 0;
+        CHECK (go (World::Good) && ears == 1 && note().contains ("passt zusammen"), "Gefällt es, bleibt alles");
+        auto was = p.harmonySeed();
+        earMood = 1; ears = 0;
+        CHECK (go (World::Good) && ears == 2 && note().contains (String::fromUTF8 ("Arpeggio: leiser")) && note().contains ("Bass: anderer Klang"), "Kritik: geändert und noch einmal angehört");
+        auto now = p.harmonySeed();
+        CHECK (now.trim[2] < was.trim[2] * 0.8f && now.layerSounds[0] != was.layerSounds[0] && km::balancedSound (now.layerSounds[0], 0) != nullptr, "Leiseres Arpeggio, Bass aus den geprüften Instrumenten");
+        p.command ("h.undo", {});
+        CHECK (p.harmonySeed().trim == was.trim && p.harmonySeed().layerSounds == was.layerSounds, "Rückgängig nimmt auch das zurück");
+        earMood = 2; ears = 0;
+        was = p.harmonySeed();
+        CHECK (go (World::Good) && ears == 2 && p.harmonySeed().trim == was.trim && note().contains ("nicht besser"), "Klingt die Änderung schlechter, bleibt die erste Fassung");
+        earMood = 0;
+        for (int st = 0; st < keimling::kNumStages; ++st)
+        {
+            const auto a = keimling::buildSnapshot (p.harmonySeed(), keimling::Stage (st));
+            for (int bar = 0; bar < a.arrangement.bars; ++bar)
+            {
+                const auto r = keimling::accord::measure (a.notes, a.arrangement, bar * 4.0, bar * 4.0 + 4.0);
+                CHECK (r.foreign < 1e-9 && r.rub < 1e-9, "Jeder Takt des KI-Stücks passt zum Akkord");
+            }
+        }
+    }
 
     // The AI listens: rendered sound goes out, new sounds come back, the notes stay
     {

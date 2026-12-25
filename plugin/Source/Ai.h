@@ -42,6 +42,7 @@ using Transport = std::function<Reply (const juce::String& url, const juce::Stri
 void setTransport (Transport);
 
 struct Scene;                                          // what the layers sound like now, AiEar.h
+struct Player;                                         // how a whole song is played, AiEar.h
 
 // One bar to think about: other chords for it, or other pitches for some of its notes.
 struct BarTask
@@ -84,6 +85,7 @@ struct Request
     uint64_t dice = 0;
     juce::String key, model;
     std::shared_ptr<const Scene> scene;   // for new sounds: "everything" or "listen"
+    std::shared_ptr<const Player> player; // set: the finished song is listened to and mended
     bool listen = false;         // the AI listens and only the sounds change
     BarTask bar;
     PartTask parts;              // lanes empty = no such task
@@ -96,6 +98,7 @@ struct Result
     juce::String note;           // for the user, in German
     double judge = 0.0, jev = 0.0;
     std::array<juce::String, 3> heard, issue;   // after listening: per layer
+    bool mended = false;         // sounds, levels or notes were changed after listening
     std::vector<keimling::Line> lines;   // for a PartTask, one for each lane
     std::vector<BarIdea> ideas;  // for a BarTask, the best first
     juce::String check;          // what the song had and what it lacked, in German
@@ -131,6 +134,7 @@ public:
     void check (const juce::String& key);              // is the key valid?
     void stop();                                       // returns at once, a late answer is dropped
     bool busy() const { return busy_.load(); }
+    bool listening() const { return busy_.load() && listening_.load(); }   // to the finished song
     bool take (Result&);                               // true once per finished question
 private:
     void run() override;
@@ -139,12 +143,13 @@ private:
     Result composeParts();
     bool findLines (Request, Result&);
     void writeSong (Result&);                          // the lines for a new song
+    void hear (Result&);                               // play the finished song to a model that listens, mend it
     Result listen();
     Result checkKey();
     std::vector<Reply> askAll (const juce::StringArray& urls, const juce::StringArray& bodies, int timeoutMs);
     Request req_;
     bool checking_ = false;
-    std::atomic<bool> busy_ { false }, done_ { false };
+    std::atomic<bool> busy_ { false }, done_ { false }, listening_ { false };
     Result result_;
 };
 

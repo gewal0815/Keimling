@@ -77,8 +77,8 @@ struct Kick {
     float level = 0.8f;    // 0..1
     float tune = 0.0f;     // -12..+12 semitones
     float decay = 1.0f;    // 0..1, 1 = as recorded
-    bool keyed = true;     // tuned to the key of the song
-    float room = 0.35f;    // 0..1, how far the other parts step back for a moment when it hits
+    bool keyed = false;    // tuned to the key of the song; off = the sample as it is
+    float room = 0.0f;     // 0..1, how far the other parts step back for a moment when it hits
 };
 
 struct Seed {
@@ -109,6 +109,7 @@ struct Seed {
     int quantize = 0;                     // index into quantizeGrids(), saved by its id
     // Sound per layer (bass, pad, arp): name of a factory sound, "" = the seed's own DNA sound.
     std::array<std::string, 3> layerSounds;
+    std::array<float, 3> trim{1.0f, 1.0f, 1.0f};  // 0.3..1.6, balance of bass, pad and arpeggio after listening
     std::array<bool, 3> parts{true, true, true};   // do bass, pad and arpeggio play at all?
     std::array<VoiceSettings, kNumVoices> voices;  // Harmony, Melody, Arp2
     std::vector<Line> lines;                       // composed lines take the place of what a part would play
@@ -173,28 +174,28 @@ inline StageSettings baseStage(Stage s) {
     StageSettings st;
     switch (s) {
         case Stage::Keimen:
-            st.lengthBars = 8;  st.density = 0.25f; st.velocity = 0.55f; st.octaveShift = -1;
+            st.lengthBars = 8;  st.density = 0.25f; st.velocity = 0.55f; st.octaveShift = 0;
             st.swing = 0.0f;    st.mutationRate = 0.02f; st.attackMs = 120.0f; st.releaseMs = 800.0f;
             st.brightness = 0.3f; st.chordComplexity = 0.2f;
             break;
         case Stage::Wachsen:
             st.lengthBars = 16; st.density = 0.5f;  st.velocity = 0.7f;  st.octaveShift = 0;
-            st.swing = 0.08f;   st.mutationRate = 0.05f; st.attackMs = 30.0f;  st.releaseMs = 400.0f;
+            st.swing = 0.0f;   st.mutationRate = 0.05f; st.attackMs = 30.0f;  st.releaseMs = 400.0f;
             st.brightness = 0.5f; st.chordComplexity = 0.5f;
             break;
         case Stage::Bluehen:
-            st.lengthBars = 16; st.density = 0.8f;  st.velocity = 0.85f; st.octaveShift = 1;
-            st.swing = 0.12f;   st.mutationRate = 0.1f;  st.attackMs = 5.0f;   st.releaseMs = 250.0f;
+            st.lengthBars = 16; st.density = 0.8f;  st.velocity = 0.85f; st.octaveShift = 0;
+            st.swing = 0.0f;   st.mutationRate = 0.1f;  st.attackMs = 5.0f;   st.releaseMs = 250.0f;
             st.brightness = 0.8f; st.chordComplexity = 0.8f;
             break;
         case Stage::Wuchern:
             st.lengthBars = 8;  st.density = 0.65f; st.velocity = 0.78f; st.octaveShift = 0;
-            st.swing = 0.1f;    st.mutationRate = 0.07f; st.attackMs = 15.0f;  st.releaseMs = 320.0f;
+            st.swing = 0.0f;    st.mutationRate = 0.07f; st.attackMs = 15.0f;  st.releaseMs = 320.0f;
             st.brightness = 0.65f; st.chordComplexity = 0.65f;
             break;
         case Stage::Welken:
             st.lengthBars = 8;  st.density = 0.3f;  st.velocity = 0.6f;  st.octaveShift = 0;
-            st.swing = 0.05f;   st.mutationRate = 0.03f; st.attackMs = 80.0f;  st.releaseMs = 900.0f;
+            st.swing = 0.0f;   st.mutationRate = 0.03f; st.attackMs = 80.0f;  st.releaseMs = 900.0f;
             st.brightness = 0.35f; st.chordComplexity = 0.6f;
             break;
     }
@@ -243,6 +244,7 @@ inline void sanitise(Seed& s) {
         v.gate = clampf(v.gate, 0.0f, 1.0f);
         v.octave = std::clamp(v.octave, -2, 2);
     }
+    for (auto& t : s.trim) t = clampf(t, 0.3f, 1.6f);
     s.kick.level = clampf(s.kick.level, 0.0f, 1.0f);
     s.kick.tune = clampf(s.kick.tune, -12.0f, 12.0f);
     s.kick.decay = clampf(s.kick.decay, 0.0f, 1.0f);
@@ -390,6 +392,9 @@ inline json::Value toJson(const Seed& s) {
     auto ls = json::Value::array();
     for (const auto& n : s.layerSounds) ls.push(n);
     o["layerSounds"] = std::move(ls);
+    auto trims = json::Value::array();
+    for (const float t : s.trim) trims.push(double(t));
+    o["trim"] = std::move(trims);
     auto hex = [&buf](uint64_t x) { std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(x)); return std::string(buf); };
     if (s.phaseShuffle) {
         o["phaseOrder"] = "wild";
@@ -433,6 +438,7 @@ inline json::Value toJson(const Seed& s) {
     kick["level"] = double(s.kick.level);
     kick["tune"] = double(s.kick.tune);
     kick["decay"] = double(s.kick.decay);
+    kick["raw"] = true;
     kick["keyed"] = s.kick.keyed;
     kick["room"] = double(s.kick.room);
     for (int i = 0; i < kNumDrums; ++i) {
@@ -548,6 +554,14 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
     readF(o, "chordChangeAmount", s.turnAmount);
     if (auto* r = o.find("chordChangeSeed"); r && r->isString()) s.turnSeed = std::strtoull(r->asString().c_str(), nullptr, 16);
     if (auto* q = o.find("quantize"); q && q->isString()) s.quantize = quantizeIndex(q->asString());
+    if (auto* arr = o.find("trim"); arr && arr->isArray()) {
+        size_t i = 0;
+        for (const auto& t : arr->items()) {
+            if (i >= s.trim.size()) break;
+            if (t.isNumber()) s.trim[i] = float(t.asNumber());
+            ++i;
+        }
+    }
     if (auto* arr = o.find("layerSounds"); arr && arr->isArray()) {
         size_t i = 0;
         for (const auto& n : arr->items()) {
@@ -591,6 +605,10 @@ inline std::optional<Seed> seedFromJson(const json::Value& o, std::string* error
         }
         readB(*k, "keyed", s.kick.keyed);
         readF(*k, "room", s.kick.room);
+        // Until 0.5.0 tuning and ducking were on without anyone asking. The drums are raw now.
+        bool raw = false;
+        readB(*k, "raw", raw);
+        if (!raw) { s.kick.keyed = false; s.kick.room = 0.0f; }
         for (int i = 0; i < kNumDrums; ++i)
             if (auto* j = k->find(drumId(i)); j && j->isObject()) {
                 auto& d = s.drums[size_t(i)];

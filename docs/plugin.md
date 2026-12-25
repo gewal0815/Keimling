@@ -86,12 +86,13 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 - [ANNAHME] Wuchern and Welken as fourth and fifth phase, their base values, the voices' sounds and levels, the kicks' levels:
   not judged by ear.
 
-## Drums, sequences, course of a song (`Drums.h`, `Sequences.h`, `Form.h`, `Instruments.*`, `FactoryScores.h`)
+## Drums, sequences, course of a song (`Drums.h`, `Sequences.h`, `Form.h`, `Instruments.*`)
 
 - Drums are one lane (channel 15) with four pieces: kick 36, clap 39, hats 42/46, shaker 70. `Seed::kick.on` switches the lane,
   `Seed::drums` holds hat, shaker, clap, `StageSettings::drums` says which pieces play in a phase (bit 0 = kick).
   `drums::grow` looks at what the other lanes play and puts the hats where there is room. Hits and room are never random per loop.
-- `Kick::keyed` tunes the kick to the key or its fifth, `Kick::room` is how far the other lanes step back per hit.
+- Drums are raw: after reverb and limiter, no panning, no echo. This is the owner's rule, effects on them belong to the arrangement.
+  `Kick::keyed` (tune to the key) and `Kick::room` (others step back per hit) exist, both are off until someone turns them on.
 - A sequence is text, one character a sixteenth, that names places in the chord. `grown:<n>` is crossed from three of the list.
   Who writes a lane: hand > composed line (AI) > sequence > own generator. Choosing a sequence drops the AI's line and the other way round.
 - `Form.h`: ten elements (lanes 0 to 5, then the drum pieces). `shapeSong` lets them enter and leave over the phases; used by the
@@ -103,8 +104,27 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
   the audio thread only notes the need, `Synth::provide()` fetches it. Whoever renders a `Synth` on its own must call
   `provide()` after `setPatch()`, else it measures another sound.
 - The sequencer goes on where the last block ended (`playedTo_`), host positions are rounded.
-- [ANNAHME] the drum levels, the room of the kick, the casting of the 81 factory Keimlinge, Welken being on in them,
+- [ANNAHME] the drum levels, the casting of the factory Keimlinge, Welken being on in them,
   the AI being allowed to add lanes. Nothing of this was judged by ear.
+
+## One harmony, one grid (`Accord.h`, `Factory.*`, `FactoryList.inc`)
+
+- `accord::settle` is the last step of `buildSnapshot`, whatever wrote the notes. Order: hand, pad, bass, arpeggio, harmony, melody,
+  second arpeggio. A carried note belongs to the chord, a short one between the beats may pass in steps, no semitone or minor ninth
+  between tracks, nothing rings into a chord it does not belong to. `accord::measure` gives the same as numbers per bar.
+- With drums on everything is on sixteenths (plus the common swing), triplets only if the user picks a triplet quantize.
+- `fitLane` limits attack, release and echo of a sound for its lane and tempo. `workingSounds(role)` is the list of instruments that
+  InstrumentTests measures: in tune over the range, there at once. The factory Keimlinge, the added voices and the listener use only those.
+- `FactoryList.inc` was bred: several candidates per place, all rules measured, then scored by a listening model, the best stayed.
+- [ANNAHME] nobody has judged the 64 by ear yet.
+
+## The finished song is heard (`ai::Job::hear`, `play`, `mend` in `AiEar.*`)
+
+- After Jev the peak phase is rendered offline (four bars) and played to `songModel` as single tracks and mix.
+  It names one fault per track. `mend` changes level, sound or line, the result is heard again, the higher score stays.
+- When a track was added, faults of the other tracks may only change their level.
+- `KeimlingProcessor::player()` returns null if parts of a song play: those never leave the computer.
+- Listening models did not notice wrong timing and only the chosen one noticed a wrong melody. So pitch and beat are never left to it.
 
 ## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
 - `h.variation` and `h.randomGenes` with `ai: true` ask OpenRouter if a key is stored and the switch is on. Without the flag

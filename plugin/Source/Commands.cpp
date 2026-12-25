@@ -814,6 +814,7 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
     sc.grow = layers;
     const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
     if (!ls) return out;
+    const double bpm = double(hostPlaying_.load() ? songBpm_.load() : pTempo->load());
     const auto stage = size_t(juce::jlimit(0, int(ls->stage.size()) - 1, playStage_.load()));
     const Genome own = patchAt(seed.genes, seed.locks, branches, selBranch(), selGrowth());
     for (size_t i = 0; i < size_t(kLayers); ++i) {
@@ -827,11 +828,12 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
             sc.source[i] = "grown from the DNA";
         }
         g[F1C] = juce::jlimit(0.0f, 1.0f, g[F1C] + (ls->stage[stage].brightness - 0.5f) * 0.4f);
+        fitLane(g, int(i), bpm, ls->kick.on);
         for (size_t m = 0; m < size_t(numMacros); ++m)
             for (const auto& t : shared.macros[m])
                 if (t.gene >= 0) g[size_t(t.gene)] = juce::jlimit(0.0f, 1.0f, g[size_t(t.gene)] + pMacro[m]->load() * t.depth);
         sc.sound[i] = g;
-        sc.gain[i] = laneAudible(int(i)) ? pLevel[i]->load() * branchGain_[i].load() : 0.0f;
+        sc.gain[i] = laneAudible(int(i)) ? pLevel[i]->load() * ls->trim[i] * branchGain_[i].load() : 0.0f;
     }
     for (size_t m = 0; m < size_t(numMacros); ++m)
         if (const float v = pMacro[m]->load(); v > 0.01f)
@@ -842,6 +844,7 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
         if (!ls->extra[i].on || !ls->hasSound[s] || !laneAudible(kLayers + int(i))) continue;
         Genome g = ls->grown[s].on ? grownSound(ls->grown[s], seed.genes)
                  : ls->onBranch[s].branch >= 0 ? patchAt(seed.genes, seed.locks, branches, ls->onBranch[s].branch, ls->onBranch[s].growth) : ls->sound[s];
+        fitLane(g, kindOf(kLayers + int(i)), bpm, ls->kick.on);
         sc.more.push_back({int(s), g, ls->extra[i].level * branchGain_[s].load(), names[i]});
     }
     sc.kick = ls->kick.on && laneAudible(6);
@@ -854,10 +857,30 @@ std::shared_ptr<ai::Scene> KeimlingProcessor::scene(const std::array<bool, 3>& l
     const auto& snap = complete(ls->stage[stage]) ? ls->stage[stage] : ls->stage[size_t(keimling::Stage::Bluehen)];
     for (const auto& n : snap.notes) if (n.part != keimling::Part::Kick) sc.notes.push_back(n);
     sc.loopBeats = snap.loopLengthBeats;
-    sc.bpm = double(hostPlaying_.load() ? songBpm_.load() : pTempo->load());
+    sc.bpm = bpm;
     sc.reverb = pReverb->load();
     sc.reverbSize = pRevSize->load();
     sc.transpose = int(pTranspose->load());
+    return out;
+}
+
+// Null when parts of a song play along: they never leave this computer.
+std::shared_ptr<ai::Player> KeimlingProcessor::player() const {
+    const auto ls = std::atomic_load(&live_[size_t(soundSlot_)]);
+    if (!ls || seed.song.isNotEmpty()) return nullptr;
+    auto out = std::make_shared<ai::Player>();
+    out->dna = seed.genes;
+    out->own.fill(patchAt(seed.genes, seed.locks, branches, selBranch(), selGrowth()));
+    for (int lane = 0; lane < 6; ++lane) {
+        const auto i = size_t(keimling::partOfLane(lane));
+        if (ls->hasSound[i]) out->own[size_t(lane)] = ls->onBranch[i].branch >= 0 ? patchAt(seed.genes, seed.locks, branches, ls->onBranch[i].branch, ls->onBranch[i].growth) : ls->sound[i];
+        if (lane < kLayers) out->level[i] = laneAudible(lane) ? pLevel[i]->load() * branchGain_[i].load() : 0.0f;
+    }
+    out->bpm = double(hostPlaying_.load() ? songBpm_.load() : pTempo->load());
+    out->reverb = pReverb->load();
+    out->reverbSize = pRevSize->load();
+    out->density = pDensity->load();
+    out->transpose = int(pTranspose->load());
     return out;
 }
 
@@ -905,6 +928,7 @@ bool KeimlingProcessor::askParts(std::vector<int> lanes) {
     const auto& prog = keimling::progressions()[size_t(s.progression)];
     q.parts.style = *prog.group ? juce::String::fromUTF8(prog.group) : u8(s.strain == "Basis" ? std::string("electronic") : s.strain);
     if (onAround) q.parts.around = onAround();
+    q.player = player();
     asked_ = {true, false, false, false, false, {}, soundSlot_, editCount_.load()};
     asked_.parts = lanes;
     ai_.start(std::move(q));
@@ -958,9 +982,9 @@ void KeimlingProcessor::joinSong(const HSeed& song, bool fresh, int taken) {
         }
         const bool all = want == 2;
         if (all) { s.voices[1].on = true; s.voices[1].octave = 1; s.voices[1].density = 0.35f; }
-        static const char* const sounds[3][4] = {{"Streicher", "Chor-Pad", "Glas-Pad", "Warmes Pad"},
-                                                 {"Trance-Zupfer", "Weicher Lead", "Pluck", "Rechteck-Lead"},
-                                                 {"Glitzer-Arp", "Arp-Pluck", "Tropen-Zupfer", "Spieluhr"}};
+        static const char* const sounds[3][4] = {{"Streicher", "Orgelnebel", "Glas-Pad", "Warmes Pad"},
+                                                 {"Falter-Lead", "Weicher Lead", "Vibraphon", "Rechteck-Lead"},
+                                                 {"Pluck", "Marimba", "Tropen-Zupfer", "Spieluhr"}};
         for (size_t i = 0; i < 3; ++i) {
             auto& x = s.voices[i];
             if (!x.on) continue;
@@ -993,6 +1017,7 @@ bool KeimlingProcessor::askAi(bool everything, bool turnsOnly) {
         if (onTaken) q.mayPlay &= ~(onTaken() & 63) | keimling::elementsOf(q.seed);
         if (onTaken && (onTaken() >> 6 & 1) && !q.seed.kick.on) q.mayPlay &= 63;
         if (onAround) q.parts.around = onAround();
+        q.player = player();
         const auto& prog = keimling::progressions()[size_t(q.seed.progression)];
         q.parts.style = *prog.group ? juce::String::fromUTF8(prog.group) : u8(q.seed.strain == "Basis" ? std::string("electronic") : q.seed.strain);
     }
@@ -1026,6 +1051,12 @@ void KeimlingProcessor::takeAi() {
                     if (const int lane = keimling::laneOf(l.part); lane >= 0 && lane < int(s.sequences.size())) s.sequences[size_t(lane)].clear();
                     s.lines.push_back(std::move(l));  // sanitise() keeps the last one of a part
                 }
+                if (!r.mended) return;
+                s.lines = r.seed.lines;
+                s.sequences = r.seed.sequences;
+                s.trim = r.seed.trim;
+                s.voices = r.seed.voices;
+                s.layerSounds = keepSnippets(s.layerSounds, r.seed.layerSounds);
             });
             tell(r.note);
         } else tell(r.note + " " + u8("Es bleibt bei der Linie von Keimling."));
@@ -1102,6 +1133,8 @@ void KeimlingProcessor::takeAi() {
         s.kick = r.seed.kick;
         s.drums = r.seed.drums;
         s.lines = r.seed.lines;
+        s.sequences = r.seed.sequences;
+        s.trim = r.seed.trim;
     });
     tell(r.check.isNotEmpty() ? r.check + (r.check.endsWithChar('.') ? " " : ". ") + r.note : r.note);
 }
@@ -1110,6 +1143,7 @@ juce::var KeimlingProcessor::aiVar() const {
     auto* o = new juce::DynamicObject();
     o->setProperty("busy", asked_.open);
     o->setProperty("listen", asked_.open && asked_.listen);
+    o->setProperty("hears", asked_.open && ai_.listening());   // the finished song is played to the AI
     o->setProperty("node", asked_.open && asked_.node);
     juce::Array<juce::var> parts;
     if (asked_.open) for (int l : asked_.parts) parts.add(l);
@@ -1588,15 +1622,16 @@ juce::var KeimlingProcessor::harmonyCommand(const juce::String& name, const juce
             std::lock_guard<std::mutex> lock(bankMutex_);
             auto s = makeFactorySeed(f);
             km::Seed snd = makeInitSeed();
-            if (const auto* g = balancedSound(factoryPadSound(f), 1)) {
+            if (const auto* g = balancedSound(f.sounds[1], 1)) {
                 snd.genes = *g;
-                snd.name = juce::String::fromUTF8(factoryPadSound(f));
+                snd.name = juce::String::fromUTF8(f.sounds[1]);
             }
             s.soundJson = juce::JSON::toString(seedToVar(snd), true).toStdString();
             bank_.active() = std::move(s);
             loadSoundFromSlot(soundSlot_);
         }
-        if (pReverb->load() == 0.0f) setParam("reverb", 0.3f);  // made with some room in mind
+        if (pReverb->load() == 0.0f) setParam("reverb", 0.2f);  // made with a little room in mind; the drums stay dry
+        if (!trackMode() && !hostPlaying_.load()) setParam("tempo", f.bpm);
         return slotReplaced();
     }
     if (name == "h.reset") {

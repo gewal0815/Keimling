@@ -45,6 +45,36 @@ bool readAnalysis (const juce::var&, Analysis&, juce::String& why);
 juce::String jevEarBody (const Scene&, const juce::String& facts, const Analysis&);
 double jevEarScore (const juce::var& answer);      // 0..1, below 0 = no usable answer
 
+// ---------------------------------------------------------------------------
+// The finished song. After Jev has agreed on paper, Keimling plays it to itself, a model
+// listens to every track alone and to all together, and what does not belong is changed.
+// ---------------------------------------------------------------------------
+struct Player                                      // what a seed alone does not know
+{
+    km::Genome dna {};
+    std::array<km::Genome, 6> own {};              // the sound of a lane that has no name of its own
+    std::array<float, 3> level { 1, 1, 1 };        // faders of bass, pad and arpeggio
+    double bpm = 120.0;
+    float reverb = 0.3f, reverbSize = 0.5f, density = 0.0f;
+    int transpose = 0;
+};
+struct Take { std::array<std::vector<float>, 6> lane; std::vector<float> drums, mix; int rate = 24000; };   // mono
+Take play (const keimling::Seed&, const Player&, keimling::Stage, int fromBar, int bars, const std::function<bool()>& cancelled);
+
+enum class Fault { none, tooLoud, tooQuiet, wrongNotes, tooBusy, wrongSound };
+struct Verdict
+{
+    int harmony = 0, timing = 0, together = 0;     // 0..10
+    std::array<Fault, 6> fault {};
+    juce::String summary;                          // German
+    double score() const;                          // 0..1
+    bool fine() const;                             // nothing to change
+};
+juce::String hearBody (const keimling::Seed&, const Player&, const Take&);
+bool readVerdict (const juce::var&, Verdict&, juce::String& why);
+// Changes what the listener did not like. Returns in German what was done, empty = nothing.
+juce::String mend (keimling::Seed&, const Verdict&, uint64_t dice);
+
 // Ten numbers 0..10 per layer, also used by "Gene würfeln".
 juce::var characterSchema();
 const char* traitHelp();                           // what the numbers mean

@@ -289,8 +289,6 @@ String requestBody (const Request& q, int direction)
     st.set ("loudness", number (3, 10));
     st.set ("brightness", number (1, 10));
     st.set ("chord_colour", number (0, 9));
-    st.set ("octave", number (-1, 1));
-    st.set ("swing", number (0, 4));
     for (const char* n : { "keimen", "wachsen", "bluehen" }) p.set (n, object (st));   // Wuchern follows from its neighbours
     if (q.everything)
     {
@@ -452,7 +450,7 @@ static bool readCourse (const var& course, const Request& q, Seed& out, String& 
         if (all >> i & 1) out.parts[i] = true;
         auto& x = out.voices[i];
         if (! (all >> (3 + i) & 1) || x.on) continue;
-        static const char* const first[] = { "Streicher", "Trance-Zupfer", "Glitzer-Arp" };
+        static const char* const first[] = { "Streicher", "Weicher Lead", "Pluck" };
         x.on = true;
         if (x.sound.empty()) x.sound = first[i];
         if (x.dice == 0) x.dice = q.dice + i + 1;
@@ -559,8 +557,7 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
         st.velocity = float (level (x, "loudness", 3, 10)) / 10.0f;
         st.brightness = float (level (x, "brightness", 1, 10)) / 10.0f;
         st.chordComplexity = float (level (x, "chord_colour", 0, 9)) / 10.0f;
-        st.octaveShift = level (x, "octave", -1, 1);
-        st.swing = float (level (x, "swing", 0, 4)) / 10.0f;
+        // Swing and octave stay what they are in the whole song: a phase of its own beat or register falls out of it.
     }
     {   // Wuchern lies between growing and blooming
         const auto &a = out.stage (Stage::Wachsen), &b = out.stage (Stage::Bluehen);
@@ -570,8 +567,6 @@ bool applyProposal (const var& v, const Request& q, Seed& out, std::array<km::Ch
         st.velocity = mid (a.velocity, b.velocity);
         st.brightness = mid (a.brightness, b.brightness);
         st.chordComplexity = mid (a.chordComplexity, b.chordComplexity);
-        st.octaveShift = a.octaveShift;
-        st.swing = mid (a.swing, b.swing);
     }
     if (q.song && ! readCourse (v["course"], q, out, why)) return false;
     if (q.everything)
@@ -1191,6 +1186,14 @@ Result Job::composeParts()
     if (! findLines (req_, res)) return res;
     res.ok = true;
     res.note = res.jev < 0.0 ? u8 ("Von der KI an das Stück angepasst, nur mit festen Regeln geprüft") : u8 ("Von der KI an das Stück angepasst, von Jev geprüft");
+    res.seed = req_.seed;
+    for (const auto& l : res.lines)
+    {
+        if (const int lane = laneOf (l.part); lane >= 0 && lane < (int) res.seed.sequences.size()) res.seed.sequences[(size_t) lane].clear();
+        res.seed.lines.push_back (l);
+    }
+    sanitise (res.seed);
+    hear (res);
     return res;
 }
 
@@ -1216,6 +1219,48 @@ void Job::writeSong (Result& song)
     }
     else song.note << u8 (", die Linien spielt Keimling selbst");
     for (const auto& l : lines.log) song.log.add (l);
+}
+
+// Jev reads, it does not hear. So the finished song is played to a model that does, at its peak where
+// everybody plays. What it does not like is changed and played once more, and the better version stays.
+// Pitch and beat need no ear: accord::settle() has put every note into the chord and on the grid.
+void Job::hear (Result& r)
+{
+    if (! req_.player) return;
+    const auto gone = [this] { return threadShouldExit(); };
+    auto judged = [&] (const Seed& s, Verdict& v) -> bool
+    {
+        const auto take = play (s, *req_.player, s.stage (Stage::Bluehen).on ? Stage::Bluehen : s.currentStage, 0, juce::jmin (4, s.loopBars), gone);
+        if (gone()) return false;
+        const auto answers = askAll ({ chatUrl }, { hearBody (s, *req_.player, take) }, 30000);
+        if (gone()) return false;
+        String why;
+        if (answers[0].status == 200 && readVerdict (answerOf (answers[0]), v, why)) return true;
+        r.log.add ("ear: " + (why.isEmpty() ? "status " + String (answers[0].status) : why));
+        if (answers[0].status != 200) r.note << u8 (". Angehört hat es die KI nicht: ") << troubleText (answers);
+        return false;
+    };
+    listening_ = true;
+    Verdict first, second;
+    if (judged (r.seed, first))
+    {
+        r.log.add ("ear " + String (first.score(), 2));
+        // A track was added: the others keep their notes and sounds, only the balance may move.
+        for (int lane = 0; lane < 6 && ! req_.parts.lanes.empty(); ++lane)
+            if (auto& f = first.fault[(size_t) lane]; f > Fault::tooQuiet && std::find (req_.parts.lanes.begin(), req_.parts.lanes.end(), lane) == req_.parts.lanes.end()) f = Fault::none;
+        auto better = r.seed;
+        const auto done = mend (better, first, req_.dice);
+        if (done.isEmpty()) r.note << u8 (". Die KI hat das Stück angehört, es passt zusammen");
+        else if (judged (better, second) && second.score() >= first.score() - 0.02)
+        {
+            r.log.add ("ear again " + String (second.score(), 2));
+            r.seed = std::move (better);
+            r.mended = true;
+            r.note << u8 (". Nach dem Anhören geändert: ") << done;
+        }
+        else if (! gone()) r.note << u8 (". Die KI hat das Stück angehört, eine Änderung klang nicht besser");
+    }
+    listening_ = false;
 }
 
 Result Job::compose()
@@ -1288,6 +1333,8 @@ Result Job::compose()
                 if (q.turnsOnly) res.note = anyJev ? u8 ("Akkordwechsel von der KI, von Jev geprüft") : u8 ("Akkordwechsel von der KI, nur mit festen Regeln geprüft");
                 else res.note = anyJev ? u8 ("KI-Vorschlag, von Jev geprüft") : u8 ("KI-Vorschlag, nur mit festen Regeln geprüft");
                 if (q.song) writeSong (res);
+                if (threadShouldExit()) return {};
+                if (q.song) hear (res);
                 if (threadShouldExit()) return {};
                 return res;
             }

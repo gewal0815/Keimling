@@ -181,9 +181,10 @@ static void testVoices() {
         s.randomSeed = rng.next();
         s.turns = k % 3 == 0 ? 8 : 0;
         const auto stage = Stage(k % kNumStages);
-        const auto plain = buildSnapshot(s, stage);
+        s.kick.on = true;  // the drums put the others on their grid, so they are there from the start
+        auto plain = buildSnapshot(s, stage);
+        plain.notes.erase(std::remove_if(plain.notes.begin(), plain.notes.end(), [](const PlayNote& n) { return n.part == Part::Kick; }), plain.notes.end());
         for (auto& v : s.voices) { v.on = true; v.density = float(rng.uniform()); v.feel = float(rng.uniform()); v.dice = rng.next(); }
-        s.kick.on = true;
         const auto all = buildSnapshot(s, stage);
         std::vector<PlayNote> rest;
         std::array<int, kNumLanes> count{};
@@ -322,6 +323,48 @@ static void testListen() {
     CHECK(hearHarmony({{60, 0.0, 1.0}, {60, 1.0, 1.0}, {60, 2.0, 1.0}, {60, 3.0, 1.0}, {60, 40.0, 1.0}, {61, 4000.0, 1.0}}, s));  // odd input stays in range
 }
 
+// Whatever the tracks come from: with drums they stand on the sixteenths, belong to the
+// chord and never rub.
+static void testAccord() {
+    for (int k = 0; k < 600; ++k) {
+        Seed s = makeBaseSeed();
+        Rng rng(uint64_t(k) + 77);
+        for (auto& g : s.genome) g = float(rng.uniform());
+        s.loopBars = 4 + k % 13;
+        s.randomSeed = rng.next();
+        s.turns = k % 4 == 0 ? 8 : 0;
+        s.kick.on = true;
+        for (auto& v : s.voices) { v.on = rng.chance(0.8); v.density = float(rng.uniform()); v.feel = float(rng.uniform()); v.dice = rng.next(); }
+        for (int lane = 0; lane < 6; ++lane) if (rng.chance(0.4)) s.sequences[size_t(lane)] = sequences::growId(rng.next());
+        if (k % 3 == 0) {  // a line that knows neither chord nor grid
+            Line l{Part::Melody, 2, {}};
+            for (int i = 0; i < 14; ++i) l.notes.push_back({i % 2, 4.0 * rng.uniform(), 0.2 + 2.0 * rng.uniform(), 60 + int(24.0 * rng.uniform()), 0.8f});
+            std::sort(l.notes.begin(), l.notes.end(), [](const LineNote& a, const LineNote& b) { return a.bar != b.bar ? a.bar < b.bar : a.at < b.at; });
+            s.lines.push_back(l);
+        }
+        for (int st = 0; st < kNumStages; ++st) {
+            const auto snap = buildSnapshot(s, Stage(st));
+            const auto r = accord::measure(snap.notes, snap.arrangement, 0.0, snap.loopLengthBeats);
+            CHECK(r.notes > 0 && r.late < 1e-9 && r.rub < 1e-9 && r.foreign < 1e-9);
+            int low = 0;
+            for (const auto& n : snap.notes) low += n.part != Part::Kick && n.part != Part::Bass && n.pitch < 48;
+            CHECK(low == 0);
+        }
+    }
+    // Written notes stay where they were put, the others make room.
+    Seed s = makeBaseSeed();
+    s.kick.on = true;
+    s.voices[1].on = true;
+    s.hand.push_back({0, Part::Melody, {{61, 0.1, 3.0, 0.8f}}});
+    const auto snap = buildSnapshot(s, Stage::Bluehen);
+    int mine = 0;
+    for (const auto& n : snap.notes) {
+        if (n.part == Part::Melody && n.startBeat < 4.0) { ++mine; CHECK(std::abs(n.startBeat - 0.1) < 1e-9); continue; }
+        if (n.part != Part::Kick && n.startBeat < 3.0) CHECK(!accord::rubs(n.pitch, 61 + handKey(snap.arrangement.keyPc)));
+    }
+    CHECK(mine == 1);
+}
+
 // Hat, shaker and clap: in every phase, each on its own switch, and they listen to the song.
 static void testDrums() {
     Seed s = makeBaseSeed();
@@ -345,7 +388,7 @@ static void testDrums() {
     s.hand.push_back({0, Part::Kick, {{kClapNote, 0.5, 0.25, 0.8f}, {kKickNote, 0.0, 0.25, 0.8f}, {17, 1.0, 0.25, 0.8f}}});
     CHECK(count(Stage::Bluehen, kClapNote) == 1 && count(Stage::Bluehen, kKickNote) == (s.loopBars - 1) * 4 + 2);
     const auto back = seedFromJson(toJson(s));
-    CHECK(back && !back->drums[2].on && back->stage(Stage::Bluehen).drums == 9 && back->hand[0].notes.size() == 3 && back->kick.keyed);
+    CHECK(back && !back->drums[2].on && back->stage(Stage::Bluehen).drums == 9 && back->hand[0].notes.size() == 3 && !back->kick.keyed && back->kick.room == 0.0f);
     // A file from before the drums keeps its kick alone.
     auto old = toJson(s);
     auto kick = json::Value::object();
@@ -399,6 +442,7 @@ static void testSequences() {
 
 int main() {
     testListen();
+    testAccord();
     testDrums();
     testSequences();
     testLines();

@@ -312,7 +312,7 @@ juce::var KeimlingProcessor::nodeCommand(const juce::String& name, const juce::v
             auto& x = s.voices[i];
             if (k == "on") {
                 x.on = bool(a["v"]);
-                static const char* const first[] = {"Streicher", "Trance-Zupfer", "Glitzer-Arp"};
+                static const char* const first[] = {"Streicher", "Weicher Lead", "Pluck"};
                 if (x.on && x.sound.empty()) x.sound = first[i];
                 if (x.on && x.dice == 0) x.dice = r;
             }

@@ -1,7 +1,9 @@
 // Test des Keimling-Instruments ohne Oberfläche: Parameter <-> Gene, Slots mit eigenem Klang,
 // Phasen nach Songposition, Akkorde wählen und festhalten, Tasten-Akkorde, Undo, Zustand.
+#include "Ear.h"
 #include "Factory.h"
 #include "PluginProcessor.h"
+#include "Synth.h"
 #include "Recipes.h"
 #include "song/Gentle.h"
 #include <memory>
@@ -377,6 +379,139 @@ int main (int argc, char** argv)
         CHECK (p.harmonyVar()["name"].toString() == juce::String::fromUTF8 (km::factorySeeds()[km::factorySeeds().size() - 2].name), "Undo holt den vorigen Keimling zurück");
     }
 
+    // ---------- Alles passt zusammen: Raster, Akkorde, geprüfte Instrumente ----------
+    {
+        // Every bar of every phase of every seed, as measured, not as intended.
+        int late = 0, foreign = 0, rub = 0, wrongSound = 0, wet = 0;
+        for (const auto& f : km::factorySeeds())
+        {
+            const auto s = km::makeFactorySeed (f);
+            for (int st = 0; st < keimling::kNumStages; ++st)
+            {
+                const auto a = keimling::buildSnapshot (s, keimling::Stage (st));
+                const double per = a.arrangement.beatsPerBar;
+                for (int bar = 0; bar < a.arrangement.bars; ++bar)
+                {
+                    const auto r = keimling::accord::measure (a.notes, a.arrangement, bar * per, (bar + 1) * per);
+                    late += r.late > 0; foreign += r.foreign > 1e-9; rub += r.rub > 0;
+                }
+            }
+            using R = km::Role;
+            const std::vector<km::Role> allowed[] = { { R::Bass }, { R::Pad, R::Keys }, { R::Pluck, R::Keys }, { R::Harmony, R::Keys, R::Pluck }, { R::Lead, R::Pluck, R::Keys } };
+            for (size_t k = 0; k < f.sounds.size(); ++k)
+            {
+                const std::string name (f.sounds[k]);
+                bool known = name.empty();
+                for (const auto role : allowed[k]) for (const auto* w : km::workingSounds (role)) known = known || name == w;
+                if (! known) { ++wrongSound; std::printf ("   %s: %s ist nicht geprüft\n", f.name, f.sounds[k]); }
+            }
+            wet += s.kick.room > 0 || s.kick.keyed;
+        }
+        std::printf ("   %d Keimlinge: %d Takte neben dem Raster, %d mit fremden Tönen, %d mit Reibung\n", (int) km::factorySeeds().size(), late, foreign, rub);
+        CHECK (late == 0, "Jeder Ton aller Keimlinge liegt auf dem Raster des Schlagzeugs");
+        CHECK (foreign == 0 && rub == 0, "Jeder tragende Ton gehört zum Akkord, nichts reibt sich");
+        CHECK (wrongSound == 0 && wet == 0, "Nur geprüfte Instrumente, Schlagzeug unbearbeitet");
+
+        // Each instrument: at pitch over its whole range, and there when the drum is.
+        int out = 0;
+        const int notes[3][3] = { { 31, 40, 50 }, { 52, 62, 74 }, { 60, 74, 88 } };
+        for (const auto role : { km::Role::Bass, km::Role::Pad, km::Role::Keys, km::Role::Harmony, km::Role::Pluck, km::Role::Lead })
+            for (const auto* name : km::workingSounds (role))
+            for (const int layer : { 0, 1, 2 })
+            {
+                if (! (role == km::Role::Bass ? layer == 0 : role == km::Role::Pad ? layer == 1 : role == km::Role::Keys ? layer > 0 : layer == 2)) continue;
+                const auto* found = km::balancedSound (name, layer);
+                if (found == nullptr) { ++out; std::printf ("   %s fehlt\n", name); continue; }
+                auto g = *found;
+                km::fitLane (g, layer, 124, true);
+                for (const int note : notes[layer])
+                {
+                    const float tune = km::listen (g, note, 1.0f).tune;
+                    auto y = std::make_unique<km::Synth>();
+                    y->prepare (48000); y->setPatch (g); y->provide(); y->noteOn (note, 0.75f);
+                    std::vector<float> L (24000), R (24000);
+                    y->render (L.data(), R.data(), 24000);
+                    std::vector<double> e;
+                    for (size_t i = 0; i + 240 <= L.size(); i += 240) { double q = 0; for (size_t j = i; j < i + 240; ++j) q += L[j] * L[j] + R[j] * R[j]; e.push_back (std::sqrt (q / 480)); }
+                    const double top = *std::max_element (e.begin(), e.end());
+                    const auto ms = 5 * (std::find_if (e.begin(), e.end(), [&] (double x) { return x >= top * 0.4; }) - e.begin());
+                    if (tune < 0.94f || ms > (layer == 0 ? 25 : 80) || top < 1e-3) { ++out; std::printf ("   %s, Note %d: Stimmung %.2f, Einsatz %d ms\n", name, note, tune, (int) ms); }
+                }
+            }
+        CHECK (out == 0, "Jedes geprüfte Instrument ist gestimmt und setzt sofort ein");
+    }
+    {   // Neue Variation, presets, dice and swing: whatever is pressed, it still agrees
+        const auto qPtr = std::make_unique<KeimlingProcessor>(); auto& q = *qPtr;
+        int off = 0, clash = 0, bars = 0;
+        for (int i = 0; i < (int) recipe::factory().size() * 2; ++i)
+        {
+            if (i % 6 == 0) q.command ("h.factory", args ({ { "i", i * 5 % (int) km::factorySeeds().size() } }));
+            q.command ("h.recipe", args ({ { "i", i % (int) recipe::factory().size() } }));
+            q.command (i % 3 == 2 ? "h.randomGenes" : "h.variation", {});
+            for (int v = 0; v < 3; ++v) if (i % 4 == v) q.command ("h.voice", args ({ { "i", v }, { "k", "on" }, { "v", true } }));
+            if (i % 5 == 0) q.command ("h.sequence", args ({ { "i", i % 3 }, { "id", "grow" } }));
+            const auto s = q.harmonySeed();
+            for (int st = 0; st < keimling::kNumStages; ++st)
+            {
+                const auto a = keimling::buildSnapshot (s, keimling::Stage (st));
+                const double per = a.arrangement.beatsPerBar;
+                for (int bar = 0; bar < a.arrangement.bars; ++bar, ++bars)
+                {
+                    const auto r = keimling::accord::measure (a.notes, a.arrangement, bar * per, (bar + 1) * per);
+                    if (r.foreign > 1e-9 || r.rub > 0) { if (clash++ < 5) std::printf ("   %s Phase %d Takt %d: fremd %.2f, Reibung %.2f\n", recipe::factory()[(size_t) i % recipe::factory().size()].name, st, bar + 1, r.foreign, r.rub); }
+                }
+                if (s.kick.on) for (const auto& n : a.notes)
+                {
+                    const double x = std::floor (n.startBeat * 2.0 + 1e-6) / 2.0;     // the drums' own steps, swing included
+                    double best = 1;
+                    for (const double b : { x, x + 0.25, x + 0.5 }) best = std::min (best, std::abs (b + keimling::seq_detail::swingShift (b, s.stages[(size_t) st].swing) - n.startBeat));
+                    if (x > 0) best = std::min (best, std::abs (x - 0.25 + keimling::seq_detail::swingShift (x - 0.25, s.stages[(size_t) st].swing) - n.startBeat));
+                    if (best > 0.02 && off++ < 5) std::printf ("   %s Phase %d: Spur %d bei %.3f neben dem Schlagzeug\n", recipe::factory()[(size_t) i % recipe::factory().size()].name, st, (int) n.part, n.startBeat);
+                }
+            }
+        }
+        std::printf ("   Vorlagen und Variationen: %d Takte, %d unstimmig, %d Töne neben dem Schlagzeug\n", bars, clash, off);
+        CHECK (clash == 0 && off == 0, "Auch nach Vorlage, Variation und Würfeln passt jeder Takt");
+    }
+    {   // Drums stay raw: same samples with all effects open; and every lane sounds together with the kick
+        auto takeLane = [&] (const char* solo, float reverb, int block)
+        {
+            const auto q = std::make_unique<KeimlingProcessor>();
+            Head h; q->setPlayHead (&h); q->prepareToPlay (48000, block);
+            q->command ("h.factory", args ({ { "i", 2 } }));
+            host (*q, "reverb", reverb); host (*q, "reverbSize", reverb);
+            for (const char* id : { "soloBass", "soloPad", "soloArp", "soloHarm", "soloMel", "soloArp2", "soloKick" }) host (*q, id, juce::String (id) == solo ? 1.0f : 0.0f);
+            q->syncNow();
+            juce::AudioBuffer<float> b (2, block);
+            juce::MidiBuffer m;
+            for (int i = 0; i < 40; ++i) { m.clear(); q->processBlock (b, m); q->syncNow(); }
+            h.beat = 16.0; h.playing = true;     // second phase or later: everybody may play
+            for (const auto st : { keimling::Stage::Keimen, keimling::Stage::Wachsen, keimling::Stage::Wuchern }) h.beat += 4.0 * q->harmonySeed().stage (st).lengthBars;
+            h.beat -= 16.0;
+            std::vector<float> x;
+            while (x.size() < 48000 * 4) { m.clear(); q->processBlock (b, m); for (int i = 0; i < block; ++i) x.push_back (b.getSample (0, i)); h.beat += block * h.bpm / 60.0 / 48000.0; }
+            x.resize (48000 * 4);
+            q->setPlayHead (nullptr);
+            return x;
+        };
+        const auto dry = takeLane ("soloKick", 0.0f, 256), open = takeLane ("soloKick", 1.0f, 256);
+        float diff = 0, loud = 0;
+        for (size_t i = 0; i < dry.size(); ++i) { diff = std::max (diff, std::abs (dry[i] - open[i])); loud = std::max (loud, std::abs (dry[i])); }
+        CHECK (loud > 0.2f && diff < 1e-6f, "Schlagzeug bleibt trocken, auch mit offenem Hall");
+        auto starts = [] (const std::vector<float>& x) { float top = 0; for (size_t i = 0; i < 24000; ++i) top = std::max (top, std::abs (x[i])); size_t i = 0; while (i < 24000 && std::abs (x[i]) < top * 0.05f) ++i; return top > 1e-3f ? (int) i : -1; };
+        const int kick = starts (dry);
+        int apart = 0, heard = 0;
+        for (const char* id : { "soloBass", "soloPad", "soloArp", "soloHarm", "soloMel" })
+        {
+            const int at = starts (takeLane (id, 0.0f, 256)), other = starts (takeLane (id, 0.0f, 441));
+            std::printf ("   %s: %d Samples nach der Eins (Kick %d)\n", id, at, kick);
+            if (at < 0) continue;
+            ++heard;
+            apart = std::max ({ apart, std::abs (at - kick), std::abs (at - other) });
+        }
+        CHECK (heard >= 3 && apart < 480, "Alle Spuren klingen innerhalb von 10 ms mit dem Kick");
+    }
+
     // ---------- Zustand ----------
     {
         p.command ("h.lockAll", args ({ { "s", 1 } }));
@@ -454,7 +589,7 @@ int main (int argc, char** argv)
         q.command ("h.variation", {}); q.syncNow();
         CHECK (calls == 0, "Meldung wartet, bis die Bewegung ruht");
         settle(); CHECK (calls == 1, "Neue Variation wird gemeldet");
-        for (int i = 0; i < 5; ++i) q.command ("h.gene", args ({ { "i", 4 }, { "v", 0.1 * i } }));
+        for (int i = 0; i < 5; ++i) q.command ("h.gene", args ({ { "i", 4 }, { "v", 0.05 * i } }));
         settle(); CHECK (calls == 2, "Eine Reglerbewegung ist eine Meldung");
         q.command ("h.set", args ({ { "k", "name" }, { "v", "Anders" } }));
         q.command ("h.layer", args ({ { "i", 1 }, { "name", "ast:3:0.8" } }));
