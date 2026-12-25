@@ -1,4 +1,13 @@
-**Neu in 0.2.1: Musik läuft weiter, während ein Lied getrennt wird**
+**Neu in 0.3.0: Akkorde wechseln auch im Takt**
+
+- Rechtsklick auf „Neue Variation“ öffnet die Einstellungen dazu. Jede Auswahl spielt sofort und lässt sich zurücknehmen.
+- Akkordwechsel auf 1/2, 1/4, 1/8 oder 1/16. Der Grundakkord auf der Eins bleibt, Bass, Pad und Arpeggio folgen jedem Wechsel.
+- Quantisieren von Aus bis 1/128, gerade, triolisch und punktiert.
+- 36 Vorlagen für EDM, Elektronisch, Trance, House, Techno und mehr. Eigene speichern, laden und löschen.
+- Mit KI-Schlüssel (Mehr, KI) schreibt auch die KI Akkordwechsel, Jev prüft sie.
+- Behoben: die rote Fehlermeldung über der Kopfzeile bei langen Schleifen.
+
+**Seit 0.2.1: Musik läuft weiter, während ein Lied getrennt wird**
 
 - Die Trennung rechnet jetzt in einem eigenen Programm im Hintergrund, mit niedrigem Vorrang und eigenem Speicher. Einige Prozessorkerne bleiben immer für Audio frei. Dafür dauert ein Lied etwas länger. Abbrechen wirkt sofort.
 - Oben steht, wie viele Aussetzer es in der letzten Minute gab und woher sie kommen: Rechenzeit, System unterbricht, Treiber/USB oder beim Laden.
