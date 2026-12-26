@@ -1,5 +1,6 @@
 // Plain asserts, no test framework. Run: ctest or ./test_seed
 #include "keimling/seed/SeedBank.h"
+#include <keimling/Sequencer.h>
 
 #include <clocale>
 #include <cstdio>
@@ -134,15 +135,15 @@ static void testBankAndClock() {
     CHECK(restored.activeSlot() == 5 && restored.seed(5).uuid == id);
     CHECK(!restored.setState("garbage") && restored.seed(5).genome[0] == 0.5f);
 
-    // Clock: Keimen 8 bars -> Wachsen 16 -> Bluehen 16 -> Keimen
+    // Clock: Keimen 8 bars -> Wachsen 16 -> Wuchern 8 -> Bluehen 16 -> Welken 8 -> Keimen
     Seed s = makeBaseSeed();
     StageClock c;
     int changes = 0;
-    for (int bar = 0; bar < 8 + 16 + 16; ++bar) changes += c.onBarEnd(s);
-    CHECK(changes == 3 && s.currentStage == Stage::Keimen);
+    for (int bar = 0; bar < 8 + 16 + 8 + 16 + 8; ++bar) changes += c.onBarEnd(s);
+    CHECK(changes == 5 && s.currentStage == Stage::Keimen);
     s.loopStages = false;
     for (int bar = 0; bar < 100; ++bar) c.onBarEnd(s);
-    CHECK(s.currentStage == Stage::Bluehen);
+    CHECK(s.currentStage == Stage::Welken);
     fs::remove_all(dir);
 }
 
@@ -164,7 +165,7 @@ static void testGermanLocale() {
 static void testVersion2Fields() {
     Seed s = makeBaseSeed("Zwei");
     s.progression = progressionIndex("jazz");
-    s.fixedChords = {{3, 1, 4, 10}, {0, 0, 0, 8}, {3, 1, 5, 9}, {200, 0, 0, 0}, {1, 0, 9, 0}};
+    s.fixedChords = {{3, 8, 4, 10}, {0, 0, 0, 8}, {3, 8, 5, 9}, {200, 0, 0, 0}, {1, 0, 9, 0}};
     s.layerSounds = {"Sub-Bass", "", "Harfe"};
     sanitise(s);
     CHECK(s.fixedChords.size() == 2);                       // out of range dropped, same place: last one wins
@@ -172,7 +173,33 @@ static void testVersion2Fields() {
     auto t = seedFromJsonText(toJson(s).dump(2));
     CHECK(t.has_value());
     CHECK(t->progression == s.progression && t->stableChords && t->layerSounds == s.layerSounds);
-    CHECK(t->fixedChords.size() == 2 && t->fixedChords[1].bar == 3 && t->fixedChords[1].half == 1 && t->fixedChords[1].typeIndex == 9);
+    CHECK(t->fixedChords.size() == 2 && t->fixedChords[1].bar == 3 && t->fixedChords[1].pos == 8 && t->fixedChords[1].typeIndex == 9);
+
+    // A written progression: one chord per bar, a broken one is dropped as a whole.
+    CHECK(t->composed.empty());
+    s.composed = {{0, 0, 0, 0}, {7, 1, 5, 1}, {2, 0, 3, 0}};
+    sanitise(s);
+    CHECK(s.composed.size() == 3 && s.composed[1].bar == 1 && s.composed[1].pos == 0);
+    t = seedFromJsonText(toJson(s).dump());
+    CHECK(t && t->composed.size() == 3 && t->composed[1].degree == 5 && t->composed[1].typeIndex == 1);
+    s.stableChords = s.phrased = true;
+    s.fixedChords.clear();
+    s.loopBars = 7;
+    const auto written = buildSnapshot(s, Stage::Keimen).arrangement.chords;
+    CHECK(written.size() == 7 && written[3].chord.degree == 0 && written[4].chord.degree == 5 && written[5].chord.degree == 3);
+    // More chords in a bar: kept in their bar, out of order or a wrong place becomes a bar of its own.
+    s.composed = {{0, 0, 0, 0}, {0, 6, 3, 0}, {0, 12, 4, 0}, {1, 0, 5, 1}};
+    sanitise(s);
+    CHECK(s.composed.size() == 4 && s.composed[2].bar == 0 && s.composed[2].pos == 12 && s.composed[3].bar == 1);
+    t = seedFromJsonText(toJson(s).dump());
+    CHECK(t && t->composed.size() == 4 && t->composed[1].pos == 6);
+    const auto inside = buildSnapshot(s, Stage::Keimen).arrangement.chords;
+    CHECK(inside.size() == 7 + 2 * 4 && inside[1].startBeat == 1.5 && inside[1].chord.degree == 3 && inside[4].bar == 2);
+    s.composed.resize(3);
+    s.composed = {{0, 0, 0, 0}, {1, 0, 5, 1}, {2, 0, 3, 0}};
+    s.composed[2].degree = 9;
+    sanitise(s);
+    CHECK(s.composed.empty());
 
     // Version 1: the last 8 genes had no effect, so they are neutral now, and the chords stay as they were.
     auto old = seedFromJsonText(R"({"format":"keimling-seed","version":1,"genome":[0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,0,0.1,0.2,0.3,0.4,0.5,0.9,0.9,0.9,0.9,0.9,0.9,0.9,0.9]})");

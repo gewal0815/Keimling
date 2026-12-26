@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(keimling VERSION 0.1.0 LANGUAGES C CXX)
+project(keimling VERSION 0.6.1 LANGUAGES C CXX)
 
 # Header-only chord engine. Link `keimling::chords` from the plugin target.
 add_library(keimling_chords INTERFACE)
@@ -32,6 +32,15 @@ if(KEIMLING_BUILD_TESTS)
     target_compile_options(test_seed PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
   endif()
   add_test(NAME test_seed COMMAND test_seed)
+
+  add_executable(test_variation tests/test_variation.cpp)
+  target_link_libraries(test_variation PRIVATE keimling::seed)
+  if(MSVC)
+    target_compile_options(test_variation PRIVATE /W4 /WX /permissive- /utf-8)
+  else()
+    target_compile_options(test_variation PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
+  endif()
+  add_test(NAME test_variation COMMAND test_variation)
 
   add_executable(test_sequencer tests/test_sequencer.cpp)
   target_link_libraries(test_sequencer PRIVATE keimling::seed)

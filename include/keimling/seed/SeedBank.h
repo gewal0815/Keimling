@@ -16,7 +16,7 @@ namespace keimling {
 
 constexpr int kNumSeedSlots = 8;
 
-// Counts bars and moves a seed through Keimen -> Wachsen -> Bluehen.
+// Counts bars and moves a seed through the stages that are switched on.
 struct StageClock {
     int barInStage = 0;
 
@@ -25,8 +25,10 @@ struct StageClock {
         if (!seed.autoAdvance) return false;
         if (++barInStage < seed.stage(seed.currentStage).lengthBars) return false;
         barInStage = 0;
-        if (seed.currentStage == Stage::Bluehen && !seed.loopStages) return false;  // stay in bloom
-        seed.currentStage = Seed::nextStage(seed.currentStage);
+        const Stage next = seed.nextStage(seed.currentStage);
+        auto rank = [](Stage s) { return std::find(kStageOrder.begin(), kStageOrder.end(), int(s)); };
+        if (!seed.loopStages && rank(next) <= rank(seed.currentStage)) return false;  // stay in the last one
+        seed.currentStage = next;
         return true;
     }
     void reset(Seed& seed) { barInStage = 0; seed.currentStage = Stage::Keimen; }

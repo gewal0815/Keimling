@@ -75,6 +75,16 @@ const std::array<GeneDef, NG>& geneDefs()
         { "f1s", "Filter 1 Steilheit",   1, 0.0f,   Map::Step, 0, 2,      "slope", true },
         { "dft", "Analog-Drift",         0, 0.15f,  Map::Lin,  0, 1,      "%",    true },
         { "vf",  "Anschlag → Filter",    1, 0.25f,  Map::Lin,  0, 1,      "%",    true },
+
+        { "ins", "Quelle",               0, 0.0f,   Map::Step, 0, numSources, "inst", false },
+        { "pw",  "Pulsbreite",           0, 0.5f,   Map::Lin,  0.05f, 0.95f, "%", true },
+        { "fo",  "Wellenfalter",         0, 0.0f,   Map::Lin,  0, 1,      "%",    true },
+        { "ck",  "Anschlag-Klick",       0, 0.0f,   Map::Lin,  0, 1,      "%",    true },
+        { "rs",  "Saite",                0, 0.0f,   Map::Lin,  0, 1,      "%",    true },
+        { "rd",  "Saite Ausklang",       0, 0.6f,   Map::Exp,  0.05f, 10, "s",    true },
+        { "rb",  "Saite Helligkeit",     0, 0.6f,   Map::Lin,  0, 1,      "%",    true },
+        { "vw",  "Stimme",               1, 0.0f,   Map::Lin,  0, 1,      "%",    true },
+        { "vv",  "Vokal",                1, 0.0f,   Map::Lin,  0, 4,      "vokal", true },
     }};
     return d;
 }

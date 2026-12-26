@@ -37,7 +37,9 @@ Ziel: Wer Cubase kennt, findet sich ohne Anleitung zurecht. Keimling ist dabei e
 | 1. Automation | Automationsspuren unter jeder Spur für Kanal, Synth, Drums, Inserts, VST- und Keimling-Parameter; Punkte setzen, ziehen, frei zeichnen; **R** liest, **W** schreibt Reglerbewegungen beim Abspielen, auch aus den Fenstern von Keimling und VSTs | ✅ umgesetzt |
 | 2. Audio-Spuren | WAV/AIFF/FLAC importieren, vom Interface aufnehmen, Clips mit Wellenform, Fades, Lautstärke je Clip · Takes beim Aufnehmen im Cycle | ✅ umgesetzt |
 | 3. Mischen und Routing | **Ausgang** je Spur: Master oder eine **Gruppe**, Gruppen auch in Gruppen · beliebig viele **FX-Kanäle** neben Hall und Delay, jede Spur mit eigenem Send-Regler (bis 8) · **Sidechain** am Kompressor, auch von einer stummen Spur · Mixer im unteren Bereich andockbar · Spur **einfrieren** und auftauen | ✅ umgesetzt |
-| 4. Komposition | Tempo-Spur, Taktarten außer 4/4, Marker, Akkordspur, die Keimling und andere Spuren steuert, MIDI-Import und -Export | geplant |
+| 3a. Zoom | Arrangement und Key-Editor zoomen getrennt, in Breite und Höhe: **G/H**, **Umschalt+G/H**, Schieberegler, Bildlaufleisten, Strg+Mausrad (mit Umschalt: Höhe), im Lineal nach oben oder unten ziehen, Werkzeug **Lupe** · ganzes Projekt (**Umschalt+F**), Auswahl (**Alt+S**), gewählte Spur groß (**Z**), Zoom zurück (**Alt+Z**) · Ansicht wird im Projekt gespeichert | ✅ umgesetzt |
+| 4. Marker und MIDI | Marker und Bereiche unter dem Lineal, Sprung mit Umschalt+N/B und Umschalt+1–9 · MIDI-Dateien importieren und exportieren | ✅ umgesetzt |
+| 4. Komposition | Tempo-Spur, Taktarten außer 4/4, Akkordspur, die Keimling und andere Spuren steuert | geplant |
 | 5. Ausgabe | Export einzelner Spuren (Stems), schneller als Echtzeit, FLAC | geplant |
 
 ## Technik

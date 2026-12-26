@@ -209,7 +209,55 @@ static void keimlingTests()
     auto inst = [&] (const juce::String& id) { return dynamic_cast<KeimlingProcessor*> (p.instrumentOf (id)); };
     CHECK (trk (a).name == "Keimling" && trk (b).name == "Keimling 2", "Keimlinge bekommen eigene Namen");
     CHECK (trk (a).clips.size() == 1 && trk (a).clips[0].notes.size() > 8 && trk (b).clips[0].notes.size() > 8, "neue Keimling-Spur hat ihre Noten als Clip");
-    CHECK (inst (a) != inst (b) && key (a) != key (b), "zwei Keimlinge sind getrennt und haben eigene Akkorde");
+    CHECK (inst (a) != inst (b) && key (a) != key (b), "zwei Keimlinge sind getrennt und spielen Verschiedenes");
+    {
+        auto chords = [&] (const juce::String& id) { std::string s; auto v = inst (id)->command ("h.chords", args ({ { "s", 2 } })); for (auto& c : *v["chords"].getArray()) s += c[2].toString().toStdString() + " "; return s; };
+        CHECK (chords (a) == chords (b) && inst (a)->harmonyVar()["key"] == inst (b)->harmonyVar()["key"], "der neue Keimling übernimmt Tonart und Akkorde des Stücks");
+        CHECK ((inst (a)->lanesInUse() & inst (b)->lanesInUse()) == 0 && inst (b)->lanesInUse() != 0, "er spielt, was noch fehlt");
+        const auto around = inst (b)->onAround();
+        CHECK (around.contains ("bass:") && ! around.contains ("Keimling"), "die KI bekommt die Noten der anderen Spuren, keine Namen");
+        auto settleAll = [&] { juce::Thread::sleep (170); for (auto& t : p.project().tracks) if (auto* k = inst (t.id)) k->syncNow(); p.pumpMessages(); };
+        // Eine Phase kommt dazu, der Clip wächst mit; ein Sprung führt im Song dorthin
+        CHECK (trk (a).clips[0].len >= inst (a)->naturalBeats() - 1e-6, "der Clip reicht für alle Phasen");
+        const auto len = trk (a).clips[0].len;
+        inst (a)->command ("h.stageSet", args ({ { "s", 3 }, { "k", "lengthBars" }, { "v", 16 } }));
+        juce::Thread::sleep (170); inst (a)->syncNow(); p.pumpMessages();
+        CHECK (trk (a).clips[0].len > len && (int) inst (a)->harmonyVar()["clipShort"] == 0, "längeres Wuchern: der Clip wächst mit");
+        p.command ("clip", args ({ { "track", a }, { "clip", juce::String (trk (a).clips[0].id) }, { "len", 32 } })); settleAll();
+        CHECK ((int) inst (a)->harmonyVar()["clipShort"] == 8, "zu kurzer Clip wird gemeldet");
+        inst (a)->command ("h.fitClip", {}); settleAll();
+        CHECK (trk (a).clips[0].len > len && (int) inst (a)->harmonyVar()["clipShort"] == 0, "Clip verlängern");
+        // Auch ein altes Projekt: laden, dann eine Phase einschalten
+        inst (a)->command ("h.stageSet", args ({ { "s", 4 }, { "k", "on" }, { "v", false } }));
+        juce::Thread::sleep (170); inst (a)->syncNow(); p.pumpMessages();
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        auto old = std::make_unique<StudioProcessor>(); old->prepareToPlay (48000, 256); old->setStateInformation (mb.getData(), (int) mb.getSize());
+        auto* k = dynamic_cast<KeimlingProcessor*> (old->instrumentOf (a));
+        double was = 0; for (auto& t : old->project().tracks) if (juce::String (t.id) == a) was = t.clips[0].len;
+        k->command ("h.stageSet", args ({ { "s", 4 }, { "k", "on" }, { "v", true } }));
+        juce::Thread::sleep (170); k->syncNow(); old->pumpMessages();
+        double now = 0; for (auto& t : old->project().tracks) if (juce::String (t.id) == a) now = t.clips[0].len;
+        CHECK (now >= was + 4, "nach dem Laden: eine neue Phase verlängert den Clip");
+    }
+    {
+        // Ein Stück aus MIDI-Noten: der neue Keimling hört Tonart und Akkorde heraus
+        auto q = std::make_unique<StudioProcessor>(); q->prepareToPlay (48000, 256); q->command ("new", {});
+        for (bool gone = true; gone;) { gone = false; for (auto& t : q->project().tracks) if (t.inst == Inst::Keimling) { q->command ("delTrack", args ({ { "id", juce::String (t.id) } })); gone = true; break; } }
+        const auto lead = q->command ("addTrack", args ({ { "inst", "synth" } }))["id"].toString();
+        for (auto& t : q->project().tracks)
+            if (juce::String (t.id) == lead)
+            {
+                Clip c; c.id = "midi"; c.len = 32;
+                const int roots[] = { 57, 53, 60, 55 }, third[] = { 3, 4, 4, 4 };        // Am F C G
+                for (int b = 0; b < 8; ++b) for (int n : { 0, third[b % 4], 7 }) c.notes.push_back ({ b * 4.0, 4.0, roots[b % 4] + n, 0.8f });
+                t.clips.push_back (c);
+            }
+        const auto id = q->command ("addTrack", args ({ { "inst", "keimling" } }))["id"].toString();
+        auto* k = dynamic_cast<KeimlingProcessor*> (q->instrumentOf (id));
+        juce::String s; auto v = k->command ("h.chords", args ({ { "s", 2 } })); for (auto& c : *v["chords"].getArray()) s << c[2].toString() << " ";
+        std::printf ("   aus MIDI gehört: %s\n", s.toRawUTF8());
+        CHECK (s.startsWith ("Am"), "der neue Keimling spielt die Akkorde der MIDI-Spur");
+    }
 
     auto settle = [&] { juce::Thread::sleep (170); for (auto& t : p.project().tracks) if (auto* k = inst (t.id)) k->syncNow(); p.pumpMessages(); };      // Keimling meldet eine Änderung, sobald sie zur Ruhe kommt
     auto matches = [&] (const juce::String& id) { const auto w = inst (id)->trackNotes (trk (id).clips[0].len); auto& n = trk (id).clips[0].notes; return w.size() == n.size() && std::all_of (w.begin(), w.end(), [&] (auto& x) { return std::any_of (n.begin(), n.end(), [&] (auto& y) { return x.pitch == y.pitch && std::abs (x.start - y.t) < 1e-6; }); }); };
@@ -448,6 +496,117 @@ static void sendTests()
 }
 
 // Einfrieren: klingt gleich, das Instrument ist entladen, die Spur gesperrt
+// Marker und MIDI-Dateien: hinaus und wieder herein ergibt dieselben Noten
+static void midiFileTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    p.command ("transport", args ({ { "bpm", 97 } }));
+    const auto synth = p.command ("addTrack", args ({ { "inst", "synth" }, { "name", juce::String::fromUTF8 ("Fläche") } }))["id"].toString();
+    const auto drums = p.command ("addTrack", args ({ { "inst", "drums" }, { "name", "Beat" } }))["id"].toString();
+    auto put = [&] (const juce::String& t, double start, std::vector<std::array<double, 4>> ns)
+    {
+        juce::Array<juce::var> l; for (auto& n : ns) { juce::Array<juce::var> a { n[0], n[1], (int) n[2], n[3] }; l.add (a); }
+        return p.command ("addClip", args ({ { "track", t }, { "start", start }, { "len", 8 }, { "notes", l } }))["id"].toString();
+    };
+    put (synth, 4, { { 0, 1.5, 60, 0.5 }, { 0, 4, 64, 1 }, { 6, 9, 67, 0.25 }, { 8, 1, 70, 1 } });       // die letzte liegt hinter dem Clip-Ende, die davor ragt hinaus
+    put (synth, 20, { { 1.0 / 3, 0.25, 72, 0.8 } });
+    const auto muted = put (synth, 40, { { 0, 1, 30, 1 } });
+    p.command ("clip", args ({ { "track", synth }, { "clip", muted }, { "mute", true } }));
+    put (drums, 0, { { 0, 0.25, 36, 1 }, { 1, 0.25, 38, 1 } });
+    p.project().tracks[0].clips[0].ctl.push_back ({ 2, 128, 0.75f });
+    p.project().tracks[0].clips[0].ctl.push_back ({ 3, 1, 1.0f });
+
+    const auto m1 = p.command ("marker", args ({ { "start", 16 }, { "name", "Refrain" } }))["id"].toString();
+    p.command ("marker", args ({ { "start", 0 }, { "name", "Intro" } }));
+    p.command ("marker", args ({ { "start", 32 }, { "end", 48 } }));
+    auto& mk = p.project().markers;
+    CHECK (mk.size() == 3 && mk[0].name == "Intro" && mk[1].name == "Refrain" && mk[2].end == 48, "Marker sortiert, mit Bereich");
+    p.command ("marker", args ({ { "id", m1 }, { "start", 64 } }));
+    CHECK (mk[2].name == "Refrain" && mk[1].end == 48, "Marker verschoben");
+    p.command ("marker", args ({ { "id", m1 }, { "del", true } }));
+    CHECK (mk.size() == 2, "Marker gelöscht");
+    p.command ("undo", {});
+    CHECK (p.project().markers.size() == 3 && ! p.command ("marker", args ({ { "id", "gibtsnicht" }, { "start", 1 } })).isObject(), "Undo bringt ihn zurück");
+    auto pv = p.projectVar(); p.applyProjectVar (pv);
+    CHECK (p.project().markers.size() == 3 && p.project().markers[2].name == "Refrain" && p.project().markers[1].end == 48, "Marker gespeichert und geladen");
+
+    // Cycle, Klick und Raster legen keinen Undo-Schritt an und bleiben bei Undo stehen
+    p.command ("track", args ({ { "id", synth }, { "vol", 0.3 } }));
+    const int steps = (int) p.command ("project", {})["undo"];
+    p.command ("transport", args ({ { "loop", false }, { "loopStart", 8 }, { "loopEnd", 24 }, { "metronome", true }, { "snap", 0.25 } }));
+    p.command ("view", args ({ { "view", args ({ { "ppb", 77 } }) } }));
+    CHECK ((int) p.command ("project", {})["undo"] == steps, "Cycle, Klick und Raster sind kein Undo-Schritt");
+    p.command ("undo", {});
+    CHECK (p.project().tracks[0].vol > 0.5f && ! p.project().loop && p.project().loopEnd == 24 && p.project().metronome && p.project().snap == 0.25, "Undo nimmt die Bearbeitung zurück, nicht den Cycle");
+    pv = p.projectVar(); p.applyProjectVar (pv);
+    CHECK ((int) p.project().view["ppb"] == 77, "Ansicht wird mit dem Projekt gespeichert");
+
+    p.command ("new", {}); p.command ("undo", {});
+    CHECK (! p.project().tracks.empty() && ! p.project().loop && (int) p.project().view["ppb"] == 77, "Undo nach „Neues Projekt“ bringt auch Cycle und Ansicht zurück");
+
+    const auto f = juce::File::createTempFile (".mid");
+    CHECK (p.command ("exportMidi", args ({ { "path", f.getFullPathName() } })).isObject() && f.getSize() > 100, "MIDI-Datei geschrieben");
+    auto qMem = std::make_unique<StudioProcessor>(); auto& q = *qMem; q.prepareToPlay (48000, 256);
+    q.command ("new", {}); while (! q.project().tracks.empty()) q.command ("delTrack", args ({ { "id", juce::String (q.project().tracks[0].id) } }));
+    CHECK (q.command ("importMidi", args ({ { "path", f.getFullPathName() } })).isObject(), "MIDI-Datei gelesen");
+    const auto& b = q.project();
+    CHECK (b.tracks.size() == 2 && b.tracks[0].name == juce::String::fromUTF8 ("Fläche").toStdString() && b.tracks[0].inst == Inst::Synth && b.tracks[1].inst == Inst::Drums, "eine Spur je Stimme, Kanal 10 wird Drums");
+    CHECK (std::abs (b.bpm - 97) < 0.01 && b.markers.size() == 3 && b.markers[0].name == "Intro", "leeres Projekt übernimmt Tempo und Marker");
+    if (b.tracks.size() == 2)
+    {
+        const auto& n = b.tracks[0].clips[0].notes;
+        auto has = [&] (double t, double len, int pitch, double vel) { return std::any_of (n.begin(), n.end(), [&] (const Note& x) { return std::abs (x.t - t) < 0.001 && std::abs (x.len - len) < 0.002 && x.pitch == pitch && std::abs (x.vel - vel) < 0.01; }); };
+        CHECK (n.size() == 4 && has (4, 1.5, 60, 0.5) && has (4, 4, 64, 1) && has (10, 2, 67, 0.25) && has (20 + 1.0 / 3, 0.25, 72, 0.8), "Noten an ihrem Platz, am Clip-Ende gekürzt, stumme Clips fehlen");
+        const auto& c = b.tracks[0].clips[0].ctl;
+        CHECK (c.size() == 2 && c[0].num == 128 && std::abs (c[0].val - 0.75f) < 0.001f && std::abs (c[0].t - 6) < 0.001 && c[1].num == 1, "Pitchbend und Controller bleiben");
+    }
+    // eine einzelne Spur in eine vorhandene; Tempo und Marker bleiben dann, wie sie sind
+    CHECK (p.command ("exportMidi", args ({ { "path", f.getFullPathName() }, { "track", drums } })).isObject(), "einzelne Spur exportiert");
+    q.command ("transport", args ({ { "bpm", 140 } }));
+    const juce::String into (q.project().tracks[0].id);
+    juce::MemoryBlock raw; f.loadFileAsData (raw);
+    CHECK (q.command ("importMidi", args ({ { "data", juce::Base64::toBase64 (raw.getData(), raw.getSize()) }, { "name", "beat.mid" }, { "track", into }, { "start", 12 } })).isObject()
+           && q.project().tracks.size() == 2 && q.project().tracks[0].clips.size() == 2 && q.project().tracks[0].clips[1].start == 12 && q.project().bpm == 140 && q.project().markers.size() == 3,
+           "in die gewählte Spur eingefügt");
+    const int v = q.version();
+    CHECK (! q.command ("importMidi", args ({ { "data", "AAAA" }, { "name", "x.mid" } })).isObject() && q.project().tracks.size() == 2 && q.version() == v, "kaputte Datei ändert nichts");
+    // abgeschnittene Dateien dürfen nichts zum Absturz bringen
+    for (size_t k = 0; k < raw.getSize(); k += 3) q.command ("importMidi", args ({ { "data", juce::Base64::toBase64 (raw.getData(), k) }, { "name", "x.mid" }, { "track", into } }));
+    CHECK (render (q, 0.2).finite, "abgeschnittene Dateien werden vertragen");
+    f.deleteFile();
+}
+
+// Wiedergabe mitten in einer langen Note, Cycle über einer Note, Clip löschen, während er klingt
+static void chaseTests()
+{
+    auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
+    p.command ("new", {});
+    while (! p.project().tracks.empty()) p.command ("delTrack", args ({ { "id", juce::String (p.project().tracks[0].id) } }));
+    p.command ("transport", args ({ { "bpm", 120 }, { "loop", false } }));
+    const auto id = p.command ("addTrack", args ({ { "inst", "synth" } }))["id"].toString();
+    juce::Array<juce::var> n { 0, 16, 60, 0.9 }, notes; notes.add (n);
+    auto clip = [&] { return p.command ("addClip", args ({ { "track", id }, { "start", 0 }, { "len", 16 }, { "notes", notes } }))["id"].toString(); };
+    auto c = clip();
+    p.command ("seek", args ({ { "beat", 6 } })); p.command ("play", {});
+    CHECK (render (p, 1.0).rms > 0.001, "Start mitten in einer langen Note: sie klingt");
+    p.command ("seek", args ({ { "beat", 30 } })); render (p, 6.0);
+    CHECK (render (p, 0.5).rms < 1e-4, "hinter dem Clip ist es still");
+    p.command ("seek", args ({ { "beat", 9 } }));
+    CHECK (render (p, 1.0).rms > 0.001, "Sprung in die Note während der Wiedergabe");
+    p.command ("delClip", args ({ { "track", id }, { "clip", c } })); render (p, 6.0);
+    CHECK (render (p, 0.5).rms < 1e-4, "gelöschter Clip lässt keine Note hängen");
+    clip(); p.command ("transport", args ({ { "loop", true }, { "loopStart", 4 }, { "loopEnd", 6 } })); p.command ("seek", args ({ { "beat", 4 } }));
+    render (p, 5.0);
+    CHECK (render (p, 1.0).rms > 0.001, "Cycle innerhalb einer Note: sie klingt in jedem Durchgang");
+    p.command ("stop", {}); render (p, 6.0);
+    CHECK (render (p, 0.5).rms < 1e-4, "Stopp beendet sie");
+    // Schläge klingen nicht nach
+    p.command ("setInstrument", args ({ { "id", id }, { "inst", "drums" } })); p.project().tracks[0].clips[0].notes = { { 0, 16, 36, 1.0f } };
+    p.command ("transport", args ({ { "loop", false } })); p.command ("seek", args ({ { "beat", 6 } })); p.command ("play", {});
+    CHECK (render (p, 0.5).rms < 1e-4, "Drums werden nicht nachgeholt");
+}
+
 static void freezeTests()
 {
     auto pMem = std::make_unique<StudioProcessor>(); auto& p = *pMem; p.prepareToPlay (48000, 256);
@@ -517,6 +676,8 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     groupTests();
     sendTests();
+    midiFileTests();
+    chaseTests();
     freezeTests();
     keimlingTests();
     audioClipTests();
@@ -526,7 +687,7 @@ int main (int argc, char** argv)
         int bad = 0, silent = 0; double lo = 1e9, hi = 0;
         for (auto& pr : km::factoryPresets())
         {
-            km::Synth s; s.prepare (48000); s.setPatch (pr.genes);
+            km::Synth s; s.prepare (48000); s.setPatch (pr.genes); s.provide();
             s.noteOn (pr.category == "Bass" ? 36 : 60, 0.8f);
             float L[256], R[256]; double sum = 0, cross = 0; float pk = 0, prev = 0;
             for (int b = 0; b < 375; ++b)   // 2 s
@@ -768,6 +929,13 @@ int main (int argc, char** argv)
         bool found = false;
         for (auto& c : p.project().tracks[3].clips) if (std::abs (c.start - 64) < 1e-6 && std::abs (c.len - 64) < 1e-6 && ! c.notes.empty()) found = true;
         CHECK (found, "Akkord-Generator schreibt 16 Takte ab Takt 17");
+        int empty = 0;
+        for (int i = 0; i < 60; ++i)
+        {
+            p.command ("chords", args ({ { "bars", 16 }, { "key", 0 }, { "scale", 0 }, { "start", 64 } }));
+            for (auto& t : p.project().tracks) for (auto& c : t.clips) if (std::abs (c.start - 64) < 1e-6 && c.notes.empty()) ++empty;
+        }
+        CHECK (empty == 0, "Akkord-Generator schreibt nie einen leeren Clip");
     }
 
     // ---------- Arrangement: mehrere Clips, Instrument wechseln, Automation (Befehle der Oberfläche) ----------

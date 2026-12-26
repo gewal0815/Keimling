@@ -2,7 +2,10 @@
 #include "StudioProcessor.h"
 #include "../Presets.h"
 #include "../PluginProcessor.h"
+#include "../Ai.h"
 #include <keimling/Arranger.h>
+#include <keimling/Listen.h>
+#include <keimling/Phases.h>
 #include <keimling/seed/Seed.h>
 #include <algorithm>
 #include <deque>
@@ -74,7 +77,7 @@ void StudioProcessor::prepareToPlay (double sr, int block)
     eng.prepare (sr, block);
     pool.setRate (sr);
     for (auto& r : rts) r->prepare (sr, eng.blockSize());
-    perf.load.store (0); perf.peak.store (0); perf.late.store (0);
+    perf.load.store (0);
     for (auto* c : { &eng.busA, &eng.busB, &eng.master }) for (auto& f : c->fx) f->prepare (sr, eng.blockSize());
 }
 
@@ -94,8 +97,6 @@ void StudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     const double budget = buffer.getNumSamples() / std::max (1.0, getSampleRate());
     const auto used = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) / std::max (1e-6, budget));
     perf.load.store (perf.load.load() + (used - perf.load.load()) * 0.05f);
-    if (used > perf.peak.load()) perf.peak.store (used);
-    if (used > 1.0f) perf.late.fetch_add (1);
 }
 
 int StudioProcessor::pluginLatency() const
@@ -129,7 +130,7 @@ std::unique_ptr<FxRT> makeFxRT (const FxSlot& s, PluginHost& host, juce::AudioPl
     {
         r->pluginXml = s.pluginXml;
         r->plug = host.create (s.pluginXml, sr, block, err);
-        if (r->plug) PluginHost::restoreState (*r->plug, s.pluginState.str());
+        if (r->plug) host.restoreState (*r->plug, s.pluginState.str());
         if (r->plug) r->plug->setPlayHead (head);       // Tempo und Position für Delays, LFOs, Sequenzer
     }
     else r->fx = createFx (s.kind);
@@ -200,6 +201,7 @@ void StudioProcessor::sync()
     for (auto& r : rts) old[r->id] = std::move (r);
     rts.clear();
     std::vector<std::unique_ptr<TrackRT>> next;
+    std::vector<std::string> fresh;                  // Keimling-Spuren, die gerade dazugekommen sind
     std::vector<FxPlan> plans;
     // Eingefrorene Spuren spielen ihre Datei; Fader, Sends und Ausgang kommen weiter aus dem Projekt
     std::deque<Track> frozen;
@@ -222,7 +224,7 @@ void StudioProcessor::sync()
             if (t.inst == Inst::Plugin && ! px.empty())
             {
                 r->plug = host.create (px, sr, block, err);
-                if (r->plug) PluginHost::restoreState (*r->plug, t.pluginState.str());
+                if (r->plug) host.restoreState (*r->plug, t.pluginState.str());
                 if (r->plug) r->plug->setPlayHead (&eng.playHead);
                 else if (err.isEmpty()) err = "Plugin konnte nicht geladen werden: " + juce::String (t.pluginName);
             }
@@ -240,12 +242,21 @@ void StudioProcessor::sync()
                 else
                 {
                     auto nm = obj(); set (nm, "k", "name"); set (nm, "v", juce::String (t.name)); k->command ("h.set", nm);     // im Fenster steht, zu welcher Spur er gehört
-                    if (std::any_of (proj.tracks.begin(), proj.tracks.end(), [&] (const Track& o) { return o.id != t.id && o.inst == Inst::Keimling; }))
-                        k->command ("h.variation", {});              // jeder weitere Keimling bekommt eigene Akkorde
+                    fresh.push_back (t.id);                          // hört sich gleich in das Stück ein
                 }
                 k->setTrackMode (true);                              // es klingt nur, was in den Clips der Spur steht
                 k->onChordsEdited = [this, id = juce::String (t.id)] { chordsEdited (id); };
                 k->onSendToTrack = [this, id = juce::String (t.id)] { editTag = {}; chordsEdited (id, true); };
+                k->onAround = [this, id = juce::String (t.id)] { return aroundKeimling (id); };
+                k->onTaken = [this, id = juce::String (t.id)]
+                {
+                    int bits = 0;
+                    for (auto& o : proj.tracks) if (juce::String (o.id) != id) if (auto* other = keimling (juce::String (o.id))) bits |= other->lanesInUse();
+                    return bits;
+                };
+                k->onJoin = [this, id = juce::String (t.id)] { auto* me = keimling (id); return me && joinKeimling (id, *me, false); };
+                k->onFitClip = [this, id = juce::String (t.id)] { fitKeimClip (id); };
+                k->onLocate = [this, id = juce::String (t.id)] (double beat) { locateKeimling (id, beat); };
                 k->onTransport = [this] { eng.playing.store (! eng.playing.load()); };
                 r->sub = std::move (k);
             }
@@ -261,6 +272,8 @@ void StudioProcessor::sync()
     for (size_t i = 0; i < next.size(); ++i)
         if (auto* k = dynamic_cast<KeimlingProcessor*> (next[i]->sub.get()))
         {
+            if (std::find (fresh.begin(), fresh.end(), next[i]->id) != fresh.end())
+                joinKeimling (juce::String (next[i]->id), *k, true, &next);
             fillKeimling (proj.tracks[i], *k);
             if (proj.tracks[i].keimState.empty()) captureKeimling (proj.tracks[i], *k);
         }
@@ -367,10 +380,12 @@ KeimlingProcessor* StudioProcessor::keimling (const juce::String& id)
 // Keimling-Clips, die noch nicht (oder nach dem Verlängern nicht ganz) gefüllt sind, aus dem Instrument füllen
 void StudioProcessor::fillKeimling (Track& t, KeimlingProcessor& k)
 {
+    // Nach dem Laden: damit der Clip mitwächst, wenn später eine Phase dazukommt
+    keimLen.try_emplace (juce::String (t.id), k.naturalBeats());
     for (auto& c : t.clips)
     {
         if (! c.gen) continue;
-        if (c.len <= 0) c.len = juce::jlimit (4.0, 512.0, k.naturalBeats());
+        if (c.len <= 0) c.len = juce::jlimit (4.0, maxKeimBeats, k.naturalBeats());
         if (c.genLen >= c.len - 1e-6) continue;
         for (auto& n : k.trackNotes (c.genPos + c.len))
         {
@@ -475,7 +490,7 @@ void StudioProcessor::showInKeimlinge()
             {
                 const double at = c->genPos + n.t;
                 if (n.t < -1e-6 || n.t >= c->len - 1e-6 || covered (at)) continue;
-                notes.push_back ({ n.ch >= 1 && n.ch <= 3 ? n.ch - 1 : -1, n.pitch, at, n.len, juce::roundToInt (n.vel * 127) });
+                notes.push_back ({ n.ch >= 1 && keimling::laneOf (keimling::Part (n.ch - 1)) >= 0 ? n.ch - 1 : -1, n.pitch, at, n.len, juce::roundToInt (n.vel * 127) });
                 mix (n.pitch * 16 + n.ch); mix (at); mix (n.len); mix (n.vel);
             }
             for (int b : c->hand) if (! covered (b * 4.0) && std::find (hand.begin(), hand.end(), b) == hand.end()) { hand.push_back (b); mix (b); }
@@ -500,7 +515,7 @@ void StudioProcessor::chordsEdited (const juce::String& id, bool everything)
     const auto now = juce::Time::getMillisecondCounter();
     if (editTag != id || now - editTime > 1000) edit();              // eine Reglerbewegung = ein Undo-Schritt
     editTag = id; editTime = now;
-    const double len = juce::jlimit (4.0, 512.0, k->naturalBeats()), before = keimLen.count (id) ? keimLen[id] : len;
+    const double len = juce::jlimit (4.0, maxKeimBeats, k->naturalBeats()), before = keimLen.count (id) ? keimLen[id] : len;
     int gens = 0; for (auto& c : t->clips) gens += c.gen;
     if (gens == 0)
     {
@@ -522,6 +537,121 @@ void StudioProcessor::chordsEdited (const juce::String& id, bool everything)
     captureKeimling (*t, *k);
     t->keimRev = ++keimRevs;
     changed();
+}
+
+// Der letzte Keimling-Clip der Spur wird so lang, dass jede Phase vorkommt.
+void StudioProcessor::fitKeimClip (const juce::String& id)
+{
+    auto* t = track (id); auto* k = keimling (id);
+    if (! t || ! k) return;
+    Clip* last = nullptr;
+    for (auto& c : t->clips) if (c.gen && (! last || c.genPos + c.len > last->genPos + last->len)) last = &c;
+    const double len = juce::jlimit (4.0, maxKeimBeats, k->naturalBeats());
+    if (! last || last->genPos + last->len >= len - 1e-6) return;
+    edit();
+    const double was = last->start + last->len;
+    last->len = len - last->genPos;
+    if (proj.loop && proj.loopEnd <= was + 1e-6) proj.loopEnd = last->start + last->len;       // sonst bliebe die Wiedergabe vor den neuen Phasen
+    fillKeimling (*t, *k);
+    keimLen[id] = len;
+    t->keimRev = ++keimRevs;
+    changed();
+}
+
+// Stelle im Ablauf des Keimlings -> Stelle im Song
+void StudioProcessor::locateKeimling (const juce::String& id, double beat)
+{
+    auto* t = track (id);
+    if (! t) return;
+    const Clip* at = nullptr;
+    for (auto& c : t->clips) if (c.gen && ! c.mute && beat >= c.genPos - 1e-6 && beat < c.genPos + c.len - 1e-6 && (! at || c.start < at->start)) at = &c;
+    if (at) eng.seekTo.store (std::max (0.0, at->start + beat - at->genPos));
+}
+
+// Was die anderen Spuren spielen, als Text für die KI: acht Takte, und zwar die mit den meisten Noten. Ohne Spurnamen.
+juce::String StudioProcessor::aroundKeimling (const juce::String& id)
+{
+    auto* t = track (id); auto* k = keimling (id);
+    if (! t || ! k) return {};
+    double from = 0, end = 0;
+    for (auto& c : t->clips) if (c.gen) { from = std::max (0.0, c.start - c.genPos); break; }
+    struct Part { juce::String name; std::vector<ai::TextNote> notes; };
+    std::vector<Part> parts;
+    static const char* const lanes[] = { "bass", "chords", "arpeggio", "counter voice", "melody", "second arpeggio" };
+    for (auto& o : proj.tracks)
+    {
+        if (juce::String (o.id) == id || o.mute || o.inst == Inst::Audio || isBus (o.inst)) continue;
+        std::map<int, std::vector<ai::TextNote>> by;
+        for (auto& c : o.clips)
+            if (! c.mute && ! c.isAudio())
+                for (auto& n : c.notes)
+                    if (n.t >= 0 && n.t < c.len)
+                    {
+                        const int lane = o.inst == Inst::Keimling && n.ch >= 1 ? keimling::laneOf (keimling::Part (n.ch - 1)) : -1;
+                        if (lane == 6) continue;
+                        by[lane].push_back ({ n.pitch, c.start + n.t - from, n.len });
+                        end = std::max (end, c.start + n.t - from);
+                    }
+        for (auto& [lane, notes] : by) parts.push_back ({ o.inst == Inst::Drums ? juce::String ("drums (MIDI notes)") : lane >= 0 ? juce::String (lanes[lane]) : juce::String ("instrument"), std::move (notes) });
+    }
+    const double step = std::max (1, k->harmonySeed().loopBars) * 4.0;      // sonst passten die Akkorde nicht zu den Takten
+    double best = 0; size_t most = 0;
+    for (double w = 0; w <= end; w += step)
+    {
+        size_t n = 0;
+        for (auto& p : parts) for (auto& x : p.notes) n += x.at >= w && x.at < w + 32;
+        if (n > most) { most = n; best = w; }
+    }
+    juce::String text;
+    for (size_t i = 0; i < parts.size() && i < 10; ++i)
+    {
+        auto& p = parts[i];
+        for (auto& x : p.notes) x.at -= best;
+        const auto line = ai::notesText (std::move (p.notes), 8, false, p.name.startsWith ("drums") ? 8 : 12);
+        if (line.isNotEmpty()) text << (text.isEmpty() ? "" : "\n") << p.name << ": " << line;
+    }
+    return text;
+}
+
+// Ein Keimling übernimmt Tonart, Akkorde und Phasen des Stücks. Eine neue Spur spielt dazu, was noch fehlt.
+bool StudioProcessor::joinKeimling (const juce::String& id, KeimlingProcessor& me, bool fresh, const std::vector<std::unique_ptr<TrackRT>>* list)
+{
+    KeimlingProcessor* first = nullptr;
+    int taken = 0;
+    auto live = [&] (const std::string& tid) -> KeimlingProcessor*
+    {
+        for (auto& r : list ? *list : rts) if (r && r->id == tid) return dynamic_cast<KeimlingProcessor*> (r->sub.get());
+        return nullptr;
+    };
+    const Clip* where = nullptr;
+    std::vector<keimling::HeardNote> heard;
+    for (auto& t : proj.tracks)
+    {
+        if (juce::String (t.id) == id) continue;
+        if (t.inst == Inst::Keimling)
+        {
+            auto* k = live (t.id);
+            if (! k) continue;
+            taken |= k->lanesInUse();
+            if (first) continue;
+            first = k;
+            for (auto& c : t.clips) if (c.gen && (! where || c.start < where->start)) where = &c;
+        }
+        else if (t.inst != Inst::Drums && t.inst != Inst::Audio && ! isBus (t.inst))
+            for (auto& c : t.clips)
+                if (! c.mute && ! c.isAudio())
+                    for (auto& n : c.notes) if (n.t >= 0 && n.t < c.len) heard.push_back ({ n.pitch, c.start + n.t, n.len });
+    }
+    if (first) me.joinSong (first->harmonySeed(), fresh, taken);
+    else
+    {
+        auto s = me.harmonySeed();
+        if (! keimling::hearHarmony (heard, s)) return false;               // nichts da, woran er sich anlehnen könnte
+        for (auto& n : heard) if (n.pitch < 48) { taken |= 1; break; }      // einen Bass gibt es schon
+        me.joinSong (s, fresh, fresh ? taken | 8 | 16 | 32 : 0);
+    }
+    if (auto* t = track (id); fresh && t && where && t->clips.size() == 1 && t->clips[0].notes.empty()) t->clips[0].start = std::max (0.0, where->start - where->genPos);
+    return true;
 }
 
 void StudioProcessor::rebuildCcMap()
@@ -575,7 +705,7 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     for (auto& r : rts) had.insert (r->id);
     for (auto& t : p.tracks) if (! t.frozen.empty() && (! canFreezeHere() || ! audioFile (t.frozen).existsAsFile())) t.frozen.clear();      // Datei fehlt oder das Tempo kommt von der DAW: die Spur spielt wieder selbst
     freezeQueue.clear(); cancelFreeze();
-    proj = std::move (p);
+    proj = std::move (p); proj.load = ++loads;
     autoApplied.clear(); autoTouch.clear();
     changed();
     // Weiterverwendete Instrumente und Effekte behalten sonst ihren jetzigen Klang statt des gespeicherten
@@ -583,14 +713,14 @@ bool StudioProcessor::applyProjectVar (const juce::var& v)
     {
         if (! had.count (proj.tracks[i].id)) continue;
         auto& t = proj.tracks[i]; auto& r = *rts[i];
-        if (r.plug) PluginHost::restoreState (*r.plug, t.pluginState.str());
+        if (r.plug) host.restoreState (*r.plug, t.pluginState.str());
         if (r.sub && ! t.keimState.empty())
         {
             juce::MemoryBlock mb;
             if (mb.fromBase64Encoding (t.keimState.str())) r.sub->setStateInformation (mb.getData(), (int) mb.getSize());
         }
         for (size_t k = 0; k < r.fx.size() && k < t.fx.size(); ++k)
-            if (r.fx[k]->plug) PluginHost::restoreState (*r.fx[k]->plug, t.fx[k].pluginState.str());
+            if (r.fx[k]->plug) host.restoreState (*r.fx[k]->plug, t.fx[k].pluginState.str());
     }
     return true;
 }
@@ -1009,6 +1139,7 @@ void StudioProcessor::timerCallback()
         applyProjectVar (juce::JSON::parse (s));
     }
     host.scanStep();
+    for (auto& r : rts) if (r && r->synth.lacking()) r->synth.provide();   // echo, chorus, string or recording that a sound needs for the first time
     watchKeimlinge();
     showInKeimlinge();
     emptyTrash();
@@ -1164,7 +1295,18 @@ void StudioProcessor::generateChords (const juce::var& a)
     keimling::ArrangerSettings s;
     s.bars = juce::jlimit (1, 128, (int) D (a["bars"], 8));
     s.seed = (uint64_t) (a["seed"].isVoid() ? r.nextInt64() : (juce::int64) a["seed"]);
-    const auto arr = keimling::Arranger::generate (g, s);
+    // Jede der drei Spuren soll etwas spielen: ganz seltene Ebenen gäben manchmal einen leeren Clip.
+    for (const int i : { keimling::gene::PadPresence, keimling::gene::ArpPresence }) g[(size_t) i] = 0.4f + 0.6f * g[(size_t) i];
+    auto arr = keimling::Arranger::generate (g, s);
+    for (int tries = 0; tries < 20; ++tries)
+    {
+        std::array<bool, 3> has {};
+        for (auto& n : arr.notes) has[(size_t) n.part] = true;
+        if (has[0] && has[1] && has[2]) break;
+        g[keimling::gene::ArpPresence] = g[keimling::gene::PadPresence] = 1.0f;
+        ++s.seed;
+        arr = keimling::Arranger::generate (g, s);
+    }
     const double start = std::max (0.0, D (a["start"], 0));
     const double len = arr.loopLengthBeats();
 
@@ -1265,9 +1407,11 @@ void StudioProcessor::addDemoContent()
 {
     proj.name = "Neues Projekt";
     proj.bpm = 110; proj.loopStart = 0; proj.loopEnd = 32;
+    const int bars = (int) keimling::phasePath (keimling::makeBaseSeed()).bars();       // ein ganzer Durchgang: Keimen bis Welken
+    proj.loopEnd = bars * 4;
     auto drums = makeTrack (Inst::Drums, "Drums", 0);
-    Clip c; c.id = newId().toStdString(); c.name = "Beat"; c.start = 0; c.len = 32;
-    for (int bar = 0; bar < 8; ++bar)
+    Clip c; c.id = newId().toStdString(); c.name = "Beat"; c.start = 0; c.len = bars * 4;
+    for (int bar = 0; bar < bars; ++bar)
         for (int s16 = 0; s16 < 16; ++s16)
         {
             const double t = bar * 4 + s16 * 0.25;
@@ -1276,10 +1420,8 @@ void StudioProcessor::addDemoContent()
             if (s16 % 2 == 0) c.notes.push_back ({ t, 0.25, 42, s16 % 4 == 0 ? 0.6f : 0.4f });
         }
     drums.clips.push_back (c);
-    drums.sendA = 0.1f;
     auto keim = makeTrack (Inst::Keimling, "Keimling", 4);
-    keim.sendA = 0.25f;
-    Clip k; k.id = newId().toStdString(); k.name = "Keimling"; k.gen = true; k.len = 32;       // wird beim Laden des Instruments gefüllt
+    Clip k; k.id = newId().toStdString(); k.name = "Keimling"; k.gen = true; k.len = bars * 4;       // alle Phasen, wird beim Laden des Instruments gefüllt
     keim.clips.push_back (k);
     proj.tracks.push_back (keim);      // Keimling spielt im Takt des Arrangements
     proj.tracks.push_back (drums);
@@ -1526,8 +1668,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
 
     // ---- lesen ----
     if (name == "meta") return meta();
-    if (name == "project") { auto v = toVar (proj, false); set (v, "v", ver.load()); set (v, "undo", (int) undoStack.size()); set (v, "redo", (int) redoStack.size()); return v; }
+    if (name == "project") { auto v = toVar (proj, false); set (v, "v", ver.load()); set (v, "load", proj.load); set (v, "undo", (int) undoStack.size()); set (v, "redo", (int) redoStack.size()); return v; }
     if (name == "tick") return tickVar();
+    if (name == "view") { proj.view = a["view"]; return true; }       // die Oberfläche merkt sich Zoom und Ausschnitt im Projekt
     if (name == "plugins") return host.listVar();
 
     if (blockedByFreeze (name, a)) return false;
@@ -1535,7 +1678,7 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (freezing && (name == "undo" || name == "redo" || name == "new" || (name == "transport" && ! a["bpm"].isVoid()))) cancelFreeze();
 
     // ---- Datei ----
-    if (name == "new") { freezeQueue.clear(); edit(); host.closeAll(); proj = makeDefaultProject(); if ((bool) a["demo"]) addDemoContent(); return done(); }
+    if (name == "new") { freezeQueue.clear(); edit(); host.closeAll(); proj = makeDefaultProject(); proj.load = ++loads; if ((bool) a["demo"]) addDemoContent(); return done(); }
     if (name == "rename") { edit(); proj.name = S (a["name"]).substring (0, 80).toStdString(); return done(); }
     if (name == "save")
     {
@@ -1593,6 +1736,13 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         to.push_back (std::move (proj));
         proj = std::move (from.back());
         from.pop_back();
+        // Cycle, Klick, Raster und Ansicht sind keine Bearbeitung: sie bleiben, wie sie gerade sind
+        const auto& now = to.back();
+        if (now.load == proj.load)
+        {
+            proj.loop = now.loop; proj.loopStart = now.loopStart; proj.loopEnd = now.loopEnd;
+            proj.metronome = now.metronome; proj.snap = now.snap; proj.bars = std::max (proj.bars, now.bars); proj.view = now.view;
+        }
         for (auto& t : proj.tracks)         // Akkorde geändert: der Keimling geht mit zurück, sonst zeigt sein Fenster etwas anderes als die Spur
         {
             auto it = revs.find (t.id);
@@ -1636,9 +1786,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
     if (name == "seek") { eng.seekTo.store (std::max (0.0, D (a["beat"]))); return okv(); }
     if (name == "transport")
     {
-        edit();
         if (! a["bpm"].isVoid())
         {
+            edit();
             const double was = proj.bpm;
             proj.bpm = juce::jlimit (20.0, 300.0, D (a["bpm"]));
             if (proj.bpm != was) for (auto& t : proj.tracks) t.frozen.clear();        // die Datei hat das alte Tempo
@@ -1652,6 +1802,66 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
         if (! a["snap"].isVoid()) proj.snap = juce::jlimit (0.0625, 16.0, D (a["snap"]));
         if (! a["bars"].isVoid()) proj.bars = juce::jlimit (4, 512, (int) D (a["bars"]));
         return done();
+    }
+
+    // ---- Marker ----
+    if (name == "marker")         // {[id], name, start, end, del}: ohne id ein neuer
+    {
+        const auto id = S (a["id"]).toStdString();
+        auto it = std::find_if (proj.markers.begin(), proj.markers.end(), [&] (const Marker& m) { return m.id == id; });
+        if (! id.empty() && it == proj.markers.end()) return false;
+        if (id.empty() && proj.markers.size() >= 500) return false;
+        edit();
+        Marker m;
+        if (id.empty()) { m.id = newId().toStdString(); m.name = "Marker " + std::to_string (proj.markers.size() + 1); }
+        else { m = *it; proj.markers.erase (it); }
+        const auto mid = m.id;
+        if (! (bool) a["del"])
+        {
+            if (! a["name"].isVoid()) m.name = S (a["name"]).trim().substring (0, 60).toStdString();
+            const double span = m.end - m.start;
+            if (! a["start"].isVoid()) { m.start = std::max (0.0, D (a["start"])); if (span > 0) m.end = m.start + span; }
+            if (! a["end"].isVoid()) m.end = D (a["end"]);
+            if (m.end <= m.start) m.end = -1;
+            proj.markers.insert (std::upper_bound (proj.markers.begin(), proj.markers.end(), m, [] (auto& x, auto& y) { return x.start < y.start; }), m);
+        }
+        changed();
+        auto o = okv(); set (o, "id", juce::String (mid)); return o;
+    }
+
+    // ---- MIDI-Dateien ----
+    if (name == "importMidi")     // {track, start} und data (Base64) mit name, oder path; ohne beides fragt ein Dateidialog
+    {
+        const auto id = S (a["track"]); const double start = std::max (0.0, D (a["start"]));
+        if (! a["data"].isVoid())
+        {
+            juce::MemoryOutputStream mo;
+            if (! juce::Base64::convertFromBase64 (mo, S (a["data"]))) return false;
+            juce::MemoryInputStream in (mo.getData(), mo.getDataSize(), false);
+            return importMidi (in, S (a["name"]).upToLastOccurrenceOf (".", false, false), id, start) ? okv() : var (false);
+        }
+        auto open = [this, id, start] (const juce::File& f)
+        {
+            juce::FileInputStream in (f);
+            return in.openedOk() && importMidi (in, f.getFileNameWithoutExtension(), id, start);
+        };
+        if (S (a["path"]).isNotEmpty()) return open (juce::File (S (a["path"]))) ? okv() : var (false);
+        chooser = std::make_unique<juce::FileChooser> ("MIDI-Datei importieren", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.mid;*.midi");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [open] (const juce::FileChooser& c) { if (c.getResult() != juce::File()) open (c.getResult()); });
+        return true;
+    }
+    if (name == "exportMidi")     // {[track], [path]}: ohne path fragt ein Dateidialog
+    {
+        const auto id = S (a["track"]);
+        if (S (a["path"]).isNotEmpty()) return exportMidi (juce::File (S (a["path"])), id) ? okv() : var (false);
+        const auto* t = id.isEmpty() ? nullptr : track (id);
+        const auto file = juce::File::createLegalFileName (juce::String (proj.name) + (t ? " - " + juce::String (t->name) : juce::String())) + ".mid";
+        using F = juce::FileBrowserComponent;
+        chooser = std::make_unique<juce::FileChooser> ("Als MIDI-Datei speichern", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (file), "*.mid");
+        chooser->launchAsync (F::saveMode | F::canSelectFiles | F::warnAboutOverwriting, [this, id] (const juce::FileChooser& c)
+                              { if (c.getResult() != juce::File()) exportMidi (c.getResult().withFileExtension ("mid"), id); });
+        return true;
     }
 
     // ---- Spuren ----
@@ -1705,6 +1915,9 @@ juce::var StudioProcessor::command (const juce::String& name, const juce::var& a
             if (auto* ids = a["route"].getArray())
                 for (auto& v : *ids) if (auto* r = track (S (v)); r && r->id != id && r->sends.size() < maxSends) r->sends.push_back ({ id, 0.5f });
         changed();
+        // Der neue Keimling hat Tonart und Akkorde des Stücks schon; mit KI schreibt sie seine Stimmen passend zu den anderen Spuren
+        if (inst == Inst::Keimling && ! host.offline)
+            if (auto* k = keimling (juce::String (id)); k && proj.tracks.size() > 1) { auto all = obj(); set (all, "all", true); k->command ("h.adapt", all); }
         auto o = okv(); set (o, "id", juce::String (id)); return o;
     }
     if (name == "delTrack")
