@@ -121,10 +121,12 @@ Events to the UI: `state` (sound), `harmony`, `pos` (play position).
 ## The finished song is heard (`ai::Job::hear`, `play`, `mend` in `AiEar.*`)
 
 - After Jev the peak phase is rendered offline (four bars) and played to `songModel` as single tracks and mix.
-  It names one fault per track. `mend` changes level, sound or line, the result is heard again, the higher score stays.
+  Three cheap listeners judge at once (`kListeners`), the middle score counts and a fault counts when
+  more than half name it (`agreed`). It names one fault per track. `mend` changes level, sound or line, the result is heard again, the higher score stays.
 - When a track was added, faults of the other tracks may only change their level.
 - `KeimlingProcessor::player()` returns null if parts of a song play: those never leave the computer.
-- Listening models did not notice wrong timing and only the chosen one noticed a wrong melody. So pitch and beat are never left to it.
+- Listening models did not notice wrong timing, and of those tried only gemini-4-neon noticed a melody a semitone off, at 1.8 cents
+  a listening. So pitch and beat are never left to them (`wrongNotes` is ignored) and the cheap meta/muse-ember-1.1 judges levels and sounds.
 
 ## Proposals from a language model (`Ai.h`, key in `AiKey.cpp`)
 - `h.variation` and `h.randomGenes` with `ai: true` ask OpenRouter if a key is stored and the switch is on. Without the flag

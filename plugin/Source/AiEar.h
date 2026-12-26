@@ -72,6 +72,9 @@ struct Verdict
 };
 juce::String hearBody (const keimling::Seed&, const Player&, const Take&);
 bool readVerdict (const juce::var&, Verdict&, juce::String& why);
+// One cheap listener errs now and then. Several are asked, a fault counts when more than half name it.
+constexpr int kListeners = 3;
+Verdict agreed (std::vector<Verdict>);
 // Changes what the listener did not like. Returns in German what was done, empty = nothing.
 juce::String mend (keimling::Seed&, const Verdict&, uint64_t dice);
 

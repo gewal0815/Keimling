@@ -15,8 +15,9 @@ using namespace km;
 static String u8 (const std::string& s) { return String::fromUTF8 (s.c_str()); }
 static const char* const layerNames[] = { "bass", "pad", "arpeggio" };
 static const char* const earModel = "qwen/qwen3.8-omni-flash";      // describes sounds, cheap and quick
-// Judges a whole piece. Of the models tried it alone heard a melody that was a semitone off (3 of 3; the one above 0 of 3).
-static const char* const songModel = "google/gemini-4-neon";
+// Judges a whole piece, kListeners times at once. 0.00015 dollars each and three seconds. It hears level faults as well as
+// gemini-4-neon, which costs 120 times more, but no wrong notes. Those are measured, not heard (accord::settle).
+static const char* const songModel = "meta/muse-ember-1.1";
 static const juce::StringArray issues { "none", "too quiet", "too loud", "too dull", "too harsh", "muddy", "lifeless", "noisy", "out of tune", "does not fit" };
 
 static var obj (std::initializer_list<std::pair<const char*, var>> list)
@@ -511,7 +512,7 @@ String hearBody (const keimling::Seed& s, const Player& pl, const Take& t)
                        "summary_german: one German sentence of at most 20 words on how the piece sounds.";
     const juce::Array<var> messages { obj ({ { "role", "system" }, { "content", sys } }), obj ({ { "role", "user" }, { "content", content } }) };
     return juce::JSON::toString (obj ({ { "model", songModel }, { "messages", messages }, { "max_tokens", 1800 },
-        { "reasoning", obj ({ { "effort", "low" } }) },
+        { "reasoning", obj ({ { "effort", "minimal" } }) },
         { "response_format", obj ({ { "type", "json_schema" }, { "json_schema", obj ({ { "name", "verdict" }, { "strict", true }, { "schema", schema } }) } }) },
         { "provider", obj ({ { "require_parameters", true }, { "data_collection", "deny" } }) } }), true);
 }
@@ -531,6 +532,21 @@ bool readVerdict (const var& answer, Verdict& out, String& why)
         out.fault[(size_t) lane] = Fault (juce::jmax (0, faults.indexOf (v["tracks"][laneNames[lane]]["problem"].toString())));
     out.summary = tidy (v["summary_german"].toString(), 200);
     return true;
+}
+
+Verdict agreed (std::vector<Verdict> all)
+{
+    if (all.empty()) return {};
+    std::stable_sort (all.begin(), all.end(), [] (const Verdict& a, const Verdict& b) { return a.score() < b.score(); });
+    Verdict out = all[(all.size() - 1) / 2];     // the middle one, the lower of two
+    for (size_t lane = 0; lane < out.fault.size(); ++lane)
+    {
+        auto said = [&] (Fault f) { return size_t (std::count_if (all.begin(), all.end(), [&] (const Verdict& v) { return v.fault[lane] == f; })); };
+        out.fault[lane] = Fault::none;
+        for (const auto& v : all)
+            if (v.fault[lane] != Fault::wrongNotes && said (v.fault[lane]) * 2 > all.size()) out.fault[lane] = v.fault[lane];
+    }
+    return out;
 }
 
 String mend (keimling::Seed& s, const Verdict& v, uint64_t dice)

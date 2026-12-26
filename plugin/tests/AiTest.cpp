@@ -80,7 +80,7 @@ static ai::Reply fake (const String& url, const String& key, const String& body,
     const auto ask = said.toString();
     if (schema["properties"].hasProperty ("together"))   // the finished song is played
     {
-        const int time = ++ears;
+        const int time = (++ears + ai::kListeners - 1) / ai::kListeners;     // which listening
         --chats;
         int clips = 0;
         for (const auto& c : *said.getArray()) clips += c["input_audio"].isObject();
@@ -238,19 +238,27 @@ int aiTests()
 
     // The finished song is played to the AI: content = nothing changes, a complaint is mended and heard again
     {
-        CHECK (ears >= 2 && heardSong, "Nach Jev hört die KI das fertige Stück");
+        CHECK (ears >= 2 * ai::kListeners && heardSong, "Nach Jev hört die KI das fertige Stück");
         ears = 0;
-        CHECK (go (World::Good) && ears == 1 && note().contains ("passt zusammen"), "Gefällt es, bleibt alles");
+        CHECK (go (World::Good) && ears == ai::kListeners && note().contains ("passt zusammen"), "Gefällt es, bleibt alles");
         auto was = p.harmonySeed();
+        {
+            ai::Verdict good, one, two;
+            good.harmony = good.timing = good.together = 9;
+            one = two = good; one.together = 4; one.fault[2] = two.fault[2] = ai::Fault::tooLoud; one.fault[0] = ai::Fault::wrongSound;
+            one.fault[1] = two.fault[1] = good.fault[1] = ai::Fault::wrongNotes;
+            const auto v = ai::agreed ({ one, good, two });
+            CHECK (v.together == 9 && v.fault[2] == ai::Fault::tooLoud && v.fault[0] == ai::Fault::none && v.fault[1] == ai::Fault::none, "Ein Fehler zählt, wenn ihn die Mehrheit hört");
+        }
         earMood = 1; ears = 0;
-        CHECK (go (World::Good) && ears == 2 && note().contains (String::fromUTF8 ("Arpeggio: leiser")) && note().contains ("Bass: anderer Klang"), "Kritik: geändert und noch einmal angehört");
+        CHECK (go (World::Good) && ears == 2 * ai::kListeners && note().contains (String::fromUTF8 ("Arpeggio: leiser")) && note().contains ("Bass: anderer Klang"), "Kritik: geändert und noch einmal angehört");
         auto now = p.harmonySeed();
         CHECK (now.trim[2] < was.trim[2] * 0.8f && now.layerSounds[0] != was.layerSounds[0] && km::balancedSound (now.layerSounds[0], 0) != nullptr, "Leiseres Arpeggio, Bass aus den geprüften Instrumenten");
         p.command ("h.undo", {});
         CHECK (p.harmonySeed().trim == was.trim && p.harmonySeed().layerSounds == was.layerSounds, "Rückgängig nimmt auch das zurück");
         earMood = 2; ears = 0;
         was = p.harmonySeed();
-        CHECK (go (World::Good) && ears == 2 && p.harmonySeed().trim == was.trim && note().contains ("nicht besser"), "Klingt die Änderung schlechter, bleibt die erste Fassung");
+        CHECK (go (World::Good) && ears == 2 * ai::kListeners && p.harmonySeed().trim == was.trim && note().contains ("nicht besser"), "Klingt die Änderung schlechter, bleibt die erste Fassung");
         earMood = 0;
         for (int st = 0; st < keimling::kNumStages; ++st)
         {

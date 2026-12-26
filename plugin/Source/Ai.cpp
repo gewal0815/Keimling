@@ -1232,12 +1232,22 @@ void Job::hear (Result& r)
     {
         const auto take = play (s, *req_.player, s.stage (Stage::Bluehen).on ? Stage::Bluehen : s.currentStage, 0, juce::jmin (4, s.loopBars), gone);
         if (gone()) return false;
-        const auto answers = askAll ({ chatUrl }, { hearBody (s, *req_.player, take) }, 30000);
+        juce::StringArray bodies;
+        for (int i = 0; i < kListeners; ++i) bodies.add (hearBody (s, *req_.player, take));
+        const auto answers = askAll ({ chatUrl }, bodies, 15000);
         if (gone()) return false;
-        String why;
-        if (answers[0].status == 200 && readVerdict (answerOf (answers[0]), v, why)) return true;
-        r.log.add ("ear: " + (why.isEmpty() ? "status " + String (answers[0].status) : why));
-        if (answers[0].status != 200) r.note << u8 (". Angehört hat es die KI nicht: ") << troubleText (answers);
+        std::vector<Verdict> all;
+        bool reached = false;
+        for (const auto& a : answers)
+        {
+            Verdict one;
+            String why;
+            reached = reached || a.status == 200;
+            if (a.status == 200 && readVerdict (answerOf (a), one, why)) all.push_back (one);
+            else r.log.add ("ear: " + (why.isEmpty() ? "status " + String (a.status) : why));
+        }
+        if (! all.empty()) { v = agreed (std::move (all)); return true; }
+        if (! reached) r.note << u8 (". Angehört hat es die KI nicht: ") << troubleText (answers);
         return false;
     };
     listening_ = true;

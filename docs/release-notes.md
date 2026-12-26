@@ -1,10 +1,14 @@
+**Neu nach 0.6.0: die KI kostet viel weniger**
+
+- Das fertige Stück hört jetzt ein viel günstigeres Modell an, dreimal gleichzeitig, und nur was die Mehrheit bemängelt, wird geändert. Eine „Neue Variation“ kostet meist um 0,3 Cent statt fast 4.
+
 **Neu in 0.6.0: alles klingt zusammen**
 
 - Kick und Schlagzeug sind trocken: kein Hall, kein Echo, keine Stimmung, kein Ducking. Effekte kommen erst im Arrangement dazu. Ältere Projekte: der voreingestellte Hall-Weg auf Drums und Keimling wird beim Öffnen auf null gesetzt, selbst eingestellte Werte bleiben.
 - Alle Spuren liegen auf dem Raster des Schlagzeugs. Bass, Fläche, Arpeggio, Harmonie und Melodie werden Ton für Ton aufeinander abgestimmt: lange Töne gehören zum Akkord, nichts reibt sich, nichts klingt in den nächsten Akkord. Das gilt auch ohne KI. Von Hand gesetzte Töne bleiben unberührt.
 - Klänge in Keimlingen und Spuren setzen sofort ein, enden vor dem nächsten Akkord, und ihr Echo läuft im Tempo.
 - Die 81 fertigen Keimlinge sind entfernt. 64 neue in acht Stilen: EDM, House, Techno, Trance, Future Bass, Synthwave, Elektronisch, Ruhig. Nur mit gemessenen Instrumenten, einzeln von einer hörenden KI geprüft. Eigene Keimlinge bleiben.
-- „Neue Variation“ und neue Spuren mit KI: Nach Jev hört eine zweite KI das fertige Stück an, ändert Lautstärke, Klang oder Linie einer Spur und hört noch einmal. Die bessere Fassung bleibt. Anhören kostet etwa 2 Cent je Mal. Teile eigener Lieder werden nie verschickt.
+- „Neue Variation“ und neue Spuren mit KI: Nach Jev hört eine zweite KI das fertige Stück an, ändert Lautstärke, Klang oder Linie einer Spur und hört noch einmal. Die bessere Fassung bleibt. Teile eigener Lieder werden nie verschickt.
 - Behoben: Zwei Vorlagen spielten Triolen gegen das Schlagzeug, und ein weiterwachsender Keimling konnte die Tonart wechseln.
 
 **Seit 0.5.0: Schlagzeug, Sequenzen, ganze Songs und ein größerer Klangkern**
