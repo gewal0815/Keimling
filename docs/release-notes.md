@@ -1,8 +1,8 @@
-**Neu nach 0.6.0: die KI kostet viel weniger**
+**Neu in 0.6.1: die KI kostet viel weniger**
 
 - Das fertige Stück hört jetzt ein viel günstigeres Modell an, dreimal gleichzeitig, und nur was die Mehrheit bemängelt, wird geändert. Eine „Neue Variation“ kostet meist um 0,3 Cent statt fast 4.
 
-**Neu in 0.6.0: alles klingt zusammen**
+**Seit 0.6.0: alles klingt zusammen**
 
 - Kick und Schlagzeug sind trocken: kein Hall, kein Echo, keine Stimmung, kein Ducking. Effekte kommen erst im Arrangement dazu. Ältere Projekte: der voreingestellte Hall-Weg auf Drums und Keimling wird beim Öffnen auf null gesetzt, selbst eingestellte Werte bleiben.
 - Alle Spuren liegen auf dem Raster des Schlagzeugs. Bass, Fläche, Arpeggio, Harmonie und Melodie werden Ton für Ton aufeinander abgestimmt: lange Töne gehören zum Akkord, nichts reibt sich, nichts klingt in den nächsten Akkord. Das gilt auch ohne KI. Von Hand gesetzte Töne bleiben unberührt.
